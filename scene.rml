@@ -1,0 +1,113 @@
+<Rive version="1" kind="fragment">
+    <Artboard defaultStateMachineId="0:7" viewModelId="0:40" styleId="0:5" clip="true"
+               width="1280" height="720" name="main" id="0:2">
+        <LayoutComponentStyle name="Artboard Style" id="0:5"/>
+
+        <Fill name="Background">
+            <SolidColor colorValue="FF000000" name="Color"/>
+        </Fill>
+
+        <LayoutComponent width="1280" height="720" name="Root" id="0:10" styleId="0:11">
+            <LayoutComponentStyle layoutWidthScaleType="fill" layoutHeightScaleType="fill"
+                widthUnitsValue="auto" heightUnitsValue="auto" name="Root Style" id="0:11"/>
+            <ScriptedLayout scriptAssetId="0:80" name="Game" id="0:12">
+                <FocusData canTouch="false"/>
+            </ScriptedLayout>
+        </LayoutComponent>
+
+        <StateMachine name="FocusMachine" id="0:7">
+            <StateMachineLayer name="Layer" id="0:8">
+                <AnyState x="-160" y="-120"/>
+                <ExitState x="120" y="-120"/>
+                <EntryState x="-160" y="120">
+                    <StateTransition stateToId="0:14"/>
+                </EntryState>
+                <AnimationState x="0" y="120" animationId="0:6" id="0:14">
+                    <FocusActionTarget targetId="0:12"/>
+                </AnimationState>
+            </StateMachineLayer>
+        </StateMachine>
+
+        <LinearAnimation loopValue="oneShot" duration="1" name="HoldFocus" id="0:6">
+            <KeyedObject objectId="0:12">
+                <KeyedProperty propertyKey="18">
+                    <KeyFrameDouble value="1" interpolationType="linear"/>
+                    <KeyFrameDouble value="1" interpolationType="linear" frame="1"/>
+                </KeyedProperty>
+            </KeyedObject>
+        </LinearAnimation>
+    </Artboard>
+
+    <DataEnumCustom name="Phase" id="0:70">
+        <DataEnumValue key="menu" value="Menu" id="0:74"/>
+        <DataEnumValue key="play" value="Play" id="0:75"/>
+        <DataEnumValue key="dead" value="Dead" id="0:76"/>
+        <DataEnumValue key="won" value="Won" id="0:77"/>
+        <DataEnumValue key="paused" value="Paused" id="0:83"/>
+    </DataEnumCustom>
+    <DataEnumCustom name="MonsterState" id="0:71">
+        <DataEnumValue key="patrol" value="Patrol" id="0:78"/>
+        <DataEnumValue key="investigate" value="Investigate" id="0:79"/>
+        <DataEnumValue key="hunt" value="Hunt" id="0:81"/>
+        <DataEnumValue key="search" value="Search" id="0:82"/>
+    </DataEnumCustom>
+
+    <ViewModel name="GameState" id="0:40" defaultInstanceId="0:41">
+        <ViewModelPropertyEnumCustom enumId="0:70" name="phase" id="0:42"/>
+        <ViewModelPropertyEnumCustom enumId="0:71" name="monsterState" id="0:43"/>
+        <ViewModelPropertyNumber name="breakersOn" id="0:44"/>
+        <ViewModelPropertyNumber name="stamina" id="0:45"/>
+        <ViewModelPropertyBoolean name="flashlightOn" id="0:46"/>
+        <ViewModelPropertyBoolean name="hidden" id="0:47"/>
+        <ViewModelPropertyNumber name="monsterDist" id="0:48"/>
+        <ViewModelPropertyNumber name="playerX" id="0:49"/>
+        <ViewModelPropertyNumber name="playerZ" id="0:50"/>
+        <ViewModelPropertyNumber name="monsterX" id="0:51"/>
+        <ViewModelPropertyNumber name="monsterZ" id="0:52"/>
+        <ViewModelPropertyString name="cursor" id="0:53"/>
+        <ViewModelPropertyNumber name="lookDX" id="0:54"/>
+        <ViewModelPropertyNumber name="lookDY" id="0:55"/>
+        <ViewModelPropertyBoolean name="pointerLock" id="0:56"/>
+        <ViewModelInstance name="Default" id="0:41" exports="true">
+            <ViewModelInstanceEnum propertyValue="0:74" viewModelPropertyId="0:42"/>
+            <ViewModelInstanceEnum propertyValue="0:78" viewModelPropertyId="0:43"/>
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:44"/>
+            <ViewModelInstanceNumber propertyValue="100" viewModelPropertyId="0:45"/>
+            <ViewModelInstanceBoolean propertyValue="false" viewModelPropertyId="0:46"/>
+            <ViewModelInstanceBoolean propertyValue="false" viewModelPropertyId="0:47"/>
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:48"/>
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:49"/>
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:50"/>
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:51"/>
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:52"/>
+            <ViewModelInstanceString propertyValue="arrow" viewModelPropertyId="0:53"/>
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:54"/>
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:55"/>
+            <ViewModelInstanceBoolean propertyValue="false" viewModelPropertyId="0:56"/>
+        </ViewModelInstance>
+    </ViewModel>
+
+    <FontAsset file="assets/VT323-Regular.ttf" name="vt323" id="0:60"/>
+    <AudioAsset file="assets/sfx/backroomsHum.wav" name="backroomsHum" id="0:90"/>
+    <AudioAsset file="assets/sfx/monStepPatrol.wav" name="monStepPatrol" id="0:91"/>
+    <AudioAsset file="assets/sfx/monStepFast.wav" name="monStepFast" id="0:92"/>
+    <AudioAsset file="assets/sfx/monBreath.wav" name="monBreath" id="0:93"/>
+    <AudioAsset file="assets/sfx/heartbeat.wav" name="heartbeat" id="0:94"/>
+    <AudioAsset file="assets/sfx/sprintNoise.wav" name="sprintNoise" id="0:95"/>
+    <AudioAsset file="assets/sfx/huntCue.wav" name="huntCue" id="0:96"/>
+    <AudioAsset file="assets/sfx/breakerClunk.wav" name="breakerClunk" id="0:97"/>
+    <AudioAsset file="assets/sfx/splash.wav" name="splash" id="0:98"/>
+    <AudioAsset file="assets/sfx/crunch.wav" name="crunch" id="0:99"/>
+    <AudioAsset file="assets/sfx/exitBuzzer.wav" name="exitBuzzer" id="0:100"/>
+    <AudioAsset file="assets/sfx/jumpscare.wav" name="jumpscare" id="0:101"/>
+    <AudioAsset file="assets/sfx/flashClick.wav" name="flashClick" id="0:102"/>
+    <AudioAsset file="assets/sfx/tensionDrone.wav" name="tensionDrone" id="0:103"/>
+    <AudioAsset file="assets/sfx/ambientCreep.wav" name="ambientCreep" id="0:104"/>
+    <AudioAsset file="assets/sfx/playerBreath.wav" name="playerBreath" id="0:105"/>
+    <ImageAsset file="assets/wraith_albedo.jpg" name="wraithAlbedo" id="0:110"/>
+    <BlobAsset file="assets/wraith_verts.bin" name="wraithVerts" id="0:111"/>
+    <BlobAsset file="assets/wraith_idx.bin" name="wraithIdx" id="0:112"/>
+    <BlobAsset file="assets/wraith_skel.bin" name="wraithSkel" id="0:113"/>
+
+    <ScriptAsset file="game.luau" name="game" id="0:80"/>
+</Rive>

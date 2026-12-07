@@ -1,0 +1,16 @@
+name: horror
+main: main
+artboard:
+  width: 1280
+  height: 720
+  background: "#000000"
+window:
+  statusBar: false
+cursor:
+  property: cursor
+logs:
+  file: build/rive.log
+  problems: build/problems.log
+pages:
+  workspaceId: 1718088
+  name: "horror"

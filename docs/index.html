@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Backrooms Horror</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #e6e2d8;
+      user-select: none;
+    }
+    #rive-canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      outline: none;
+    }
+    #lock-hint {
+      position: fixed;
+      left: 50%;
+      bottom: 20px;
+      transform: translateX(-50%);
+      padding: 8px 14px;
+      border-radius: 6px;
+      background: rgba(10, 10, 10, 0.78);
+      border: 1px solid rgba(230, 226, 216, 0.22);
+      font-size: 13px;
+      letter-spacing: 0.02em;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 180ms ease;
+    }
+    #lock-hint.visible {
+      opacity: 1;
+    }
+    #error-overlay {
+      position: fixed;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: rgba(0, 0, 0, 0.92);
+      text-align: center;
+    }
+    #error-overlay.visible {
+      display: flex;
+    }
+    #error-card {
+      max-width: 520px;
+      padding: 20px 24px;
+      border-radius: 8px;
+      background: #141414;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      line-height: 1.5;
+    }
+    #error-card h1 {
+      margin: 0 0 8px;
+      font-size: 18px;
+    }
+    #error-card p {
+      margin: 0;
+      font-size: 14px;
+      color: #bbb4a6;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="rive-canvas" tabindex="0"></canvas>
+  <div id="lock-hint">Click screen to lock mouse • Esc to unlock</div>
+  <div id="error-overlay">
+    <div id="error-card">
+      <h1>Unable to start WebGPU / Rive</h1>
+      <p id="error-message">This game requires a browser with WebGPU and WebGL2 enabled.</p>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/@rive-app/webgl2@latest"></script>
+  <script>
+    (() => {
+      const canvas = document.getElementById("rive-canvas");
+      const hint = document.getElementById("lock-hint");
+      const errorOverlay = document.getElementById("error-overlay");
+      const errorMessage = document.getElementById("error-message");
+
+      const showError = (msg) => {
+        errorMessage.textContent = msg;
+        errorOverlay.classList.add("visible");
+      };
+
+      let r = null;
+      let lookDX = null;
+      let lookDY = null;
+      let ptrLock = null;
+      let phaseProp = null;
+
+      const isLocked = () => document.pointerLockElement === canvas;
+
+      const syncLockState = () => {
+        const locked = isLocked();
+        if (ptrLock) {
+          ptrLock.value = locked;
+        }
+        const phase = phaseProp ? phaseProp.value : null;
+        if (phase === "play" && !locked) {
+          hint.classList.add("visible");
+        } else {
+          hint.classList.remove("visible");
+        }
+        if (locked && phase && phase !== "play" && document.exitPointerLock) {
+          document.exitPointerLock();
+        }
+      };
+
+      const requestLock = () => {
+        if (isLocked() || !canvas.requestPointerLock) return;
+        const phase = phaseProp ? phaseProp.value : null;
+        if (phase !== "play") return;
+        try {
+          const maybePromise = canvas.requestPointerLock();
+          if (maybePromise && typeof maybePromise.catch === "function") {
+            maybePromise.catch(() => {});
+          }
+        } catch (_) {
+          // Pointer lock can fail if not triggered by an active user gesture.
+        }
+      };
+
+      r = new rive.Rive({
+        src: "./horror.riv",
+        canvas,
+        stateMachine: "FocusMachine",
+        autoplay: true,
+        autoBind: true,
+        enableGPUCanvas: true,
+        useOffscreenRenderer: false,
+        onLoad: () => {
+          r.resizeDrawingSurfaceToCanvas();
+          canvas.focus();
+          const vmi = r.viewModelInstance;
+          if (vmi) {
+            lookDX = vmi.number("lookDX");
+            lookDY = vmi.number("lookDY");
+            ptrLock = vmi.boolean("pointerLock");
+            phaseProp = vmi.enum("phase");
+            if (phaseProp && typeof phaseProp.on === "function") {
+              phaseProp.on(() => syncLockState());
+            }
+          }
+          syncLockState();
+        },
+        onLoadError: (err) => {
+          showError("Failed to load horror.riv or initialize WebGPU (" + String(err) + ").");
+        },
+      });
+
+      window.addEventListener("resize", () => {
+        if (r) r.resizeDrawingSurfaceToCanvas();
+      });
+
+      canvas.addEventListener("click", () => {
+        canvas.focus();
+        syncLockState();
+        requestLock();
+      });
+
+      document.addEventListener("pointerlockchange", syncLockState);
+      document.addEventListener("pointerlockerror", syncLockState);
+
+      document.addEventListener("mousemove", (e) => {
+        if (!isLocked() || !lookDX || !lookDY) return;
+        const dx = e.movementX || 0;
+        const dy = e.movementY || 0;
+        // Ignore browser cursor-warp spikes on pointer-lock transitions.
+        if (Math.abs(dx) > 300 || Math.abs(dy) > 300) return;
+        lookDX.value += dx;
+        lookDY.value += dy;
+      });
+
+      setInterval(syncLockState, 250);
+    })();
+  </script>
+</body>
+</html>

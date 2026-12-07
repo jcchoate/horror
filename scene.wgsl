@@ -1,0 +1,793 @@
+// THE BACKROOMS — GPU scene render pass (Rive GPU canvas, Rive 1.9.2)
+//
+// The script uploads per frame:
+//   vertex buffer (slot 0)  world-space quads, one per visible box face:
+//       pos (vec4) | normal (vec4) | (mat, flag, 0, 0) (vec4), 64-byte
+//       stride, drawn as triangle strips of 4 vertices
+//   group 0 binding 0       the per-frame camera / flashlight uniform
+//
+// The vertex stage applies the perspective projection (near plane 0.05 m).
+// The hardware depth buffer (write on, compare less) is what stops walls
+// clipping out: the nearest surface always wins, with no sorting in the
+// script. The fragment stages then light every pixel.
+//
+// Two fragment stages, two pipelines from this one module:
+//   fsO  opaque surfaces — flashlight 3D spotlight + exponential distance
+//        fog + procedural wall / ceiling / floor / pillar / door patterns,
+//        depth write ON
+//   fsE  self-lit surfaces (breaker LEDs, exit sign, the thing's eyes) —
+//        distance-faded emissive colors, additive blend, depth write OFF
+//        (still depth-tested, so a wall hides the sign behind it)
+
+// The per-frame uniform. All six slots are vec4 (16-byte aligned) and are
+// written from the script with Vector:writeVec4 — a pure-vec4 layout is what
+// keeps every value on the byte offset the script writes to.
+struct U {
+    eye: vec4<f32>,      // 0   (x, y, z, -)   camera position (world)
+    fwd: vec4<f32>,      // 16  (x, y, z, -)   camera forward (unit)
+    right: vec4<f32>,    // 32  (x, y, z, -)
+    up: vec4<f32>,       // 48  (x, y, z, -)
+    p0: vec4<f32>,       // 64  (focal, viewportW, viewportH, time)
+    p1: vec4<f32>,       // 80  (flash, flicker, signOn, eyeGlow)
+    br: array<vec4<f32>, 4>, // 96  (bx, by, bz, active) x 4 powered breakers
+};
+
+@group(0) @binding(0) var<uniform> u: U;
+
+// material ids — must match MAT in game.luau
+const M_FLOOR = 0;
+const M_WALL = 1;
+const M_CEILING = 2;
+const M_PILLAR = 3;
+const M_CLOSET = 4;
+const M_DOOR = 5;
+const M_TILE = 6;
+const M_FRAME = 7;
+const M_LED = 8;    // 8..11 = the four breaker LEDs
+const M_SIGN = 12;  // exit sign
+const M_BODY = 13;  // the thing
+const M_EYES = 14;  // the thing's eyes
+const M_ITEM = 15;  // pickup tools, keys & hardware details
+const M_HAND = 16;  // first-person hands, sleeves & tool metals
+
+// base albedo per material (matches MATCOLOR in game.luau)
+const ALBEDO = array<vec3<f32>, 17>(
+    vec3<f32>(0.30, 0.26, 0.21),   // 0  damp carpet
+    vec3<f32>(0.62, 0.50, 0.26),   // 1  yellow wallpaper
+    vec3<f32>(0.42, 0.42, 0.40),   // 2  dropped ceiling
+    vec3<f32>(0.36, 0.34, 0.32),   // 3  concrete pillar
+    vec3<f32>(0.30, 0.34, 0.33),   // 4  steel utility locker / cabinet
+    vec3<f32>(0.36, 0.25, 0.16),   // 5  door / wood tabletop
+    vec3<f32>(0.30, 0.30, 0.28),   // 6  fallen tile
+    vec3<f32>(0.22, 0.23, 0.24),   // 7  dark steel frame / legs / racks
+    vec3<f32>(0.01, 0.01, 0.01),   // 8  LED (base ~black; fsE lights it)
+    vec3<f32>(0.01, 0.01, 0.01),   // 9  LED
+    vec3<f32>(0.01, 0.01, 0.01),   // 10 LED
+    vec3<f32>(0.01, 0.01, 0.01),   // 11 LED
+    vec3<f32>(0.01, 0.01, 0.01),   // 12 exit sign
+    vec3<f32>(0.14, 0.13, 0.17),   // 13 the thing
+    vec3<f32>(0.02, 0.02, 0.02),   // 14 the thing's eyes
+    vec3<f32>(0.85, 0.85, 0.85),   // 15 pickup items / keys / hardware
+    vec3<f32>(0.85, 0.85, 0.85),   // 16 hands, sleeves & tool metals
+);
+
+// per-material ambient multiplier (matches MATAmb in game.luau)
+const MATABS = array<f32, 8>(1.0, 1.25, 0.70, 0.95, 1.0, 1.0, 1.0, 1.0);
+
+// the light (must match the constants in game.luau)
+const AMBIENT = 0.06;
+const BEAMGAIN = 2.6;
+const COS_IN = 0.98480775;     // cos(10 deg) — bright core of the beam
+const COS_OUT = 0.8660254;     // cos(30 deg) — soft edge of the beam
+const COS_SPILL = 0.64278761;  // cos(50 deg) — dim spill past the edge
+const ATT_IN = 2.5;            // full strength out to here (m)
+const ATT_OUT = 11.0;          // ... faded to nothing by here (m)
+const FOGD = 0.22;             // exponential distance fog density
+
+// projection planes (must match NEAR / FARP in game.luau)
+const PN = 0.05;
+const PF = 32.0;
+const PNA = PF / (PF - PN);
+const PNB = -(PF * PN) / (PF - PN);
+
+struct VIn {
+    @location(0) pos: vec4<f32>,     // world position (w unused)
+    @location(1) normal: vec4<f32>,  // world face/smooth normal (w unused)
+    @location(2) mf: vec4<f32>,      // x = material id, y = flag, zw = local uv
+};
+
+struct VOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) wp: vec3<f32>,      // world position (the fragment lights from it)
+    @location(1) normal: vec3<f32>,
+    @location(2) mat: f32,
+    @location(3) flag: f32,
+    @location(4) uv: vec2<f32>,
+};
+
+@vertex
+fn vs(i: VIn) -> VOut {
+    var o: VOut;
+    // world -> view (the script's cull uses the same basis: x right, y up,
+    // z forward) -> perspective. Clip w and z carry the near/far planes so
+    // the hardware depth test compares real distances. Faces whose corners
+    // poke past the near plane are clamped, not clipped: the 0.35 m player
+    // radius keeps the eye off the walls, so the sliver is never seen.
+    let rel = i.pos.xyz - u.eye.xyz;
+    let zc = dot(rel, u.fwd.xyz);
+    let xc = dot(rel, u.right.xyz);
+    let yc = dot(rel, u.up.xyz);
+    o.pos = vec4<f32>(xc * (2.0 * u.p0.x / u.p0.y), yc * (2.0 * u.p0.x / u.p0.z), PNA * zc + PNB, zc);
+    o.wp = i.pos.xyz;
+    o.normal = i.normal.xyz;
+    o.mat = i.mf.x;
+    o.flag = i.mf.y;
+    o.uv = i.mf.zw;
+    return o;
+}
+
+// deterministic 0..1 hash helpers
+fn hash01(n: f32) -> f32 {
+    let s = sin(n * 12.9898) * 43758.5453;
+    return s - floor(s);
+}
+
+fn hash2(p: vec2<f32>) -> f32 {
+    let h = dot(p, vec2<f32>(127.1, 311.7));
+    return fract(sin(h) * 43758.5453123);
+}
+
+// smooth 2D value noise and 3-octave FBM
+fn vnoise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = hash2(i);
+    let b = hash2(i + vec2<f32>(1.0, 0.0));
+    let c = hash2(i + vec2<f32>(0.0, 1.0));
+    let d = hash2(i + vec2<f32>(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+fn fbm3(p: vec2<f32>) -> f32 {
+    var v = 0.0;
+    var amp = 0.5;
+    var q = p;
+    for (var k = 0; k < 3; k = k + 1) {
+        v += amp * vnoise(q);
+        q = q * 2.07 + vec2<f32>(13.7, 7.3);
+        amp *= 0.5;
+    }
+    return v;
+}
+
+struct SurfTex {
+    tint: vec3<f32>,
+    bump: vec2<f32>, // tangent-space normal offsets (du, dv)
+    specPow: f32,
+    specAmp: f32,
+    emissive: vec3<f32>,
+};
+
+// Multi-layered procedural textures in world space (or local mesh uv for viewmodels/items).
+// Returns an RGB multiplier plus surface bump, specular params, and subtle emissive glow.
+fn evalSurface(mi: i32, flag: f32, wp: vec3<f32>, n: vec3<f32>, luv: vec2<f32>, hiFade: f32) -> SurfTex {
+    var out: SurfTex;
+    out.tint = vec3<f32>(1.0);
+    out.bump = vec2<f32>(0.0);
+    out.specPow = 16.0;
+    out.specAmp = 0.0;
+    out.emissive = vec3<f32>(0.0);
+
+    // Pick clean 2D surface coordinates (u, v) for any axis-aligned box face;
+    // wrap vertical Y modulo FLOOR_H (3.6 m) so Floor 2 keeps baseboards, louvers & AO
+    var uv = wp.xz;
+    if (abs(n.y) < 0.5) {
+        let u = select(wp.x, wp.z, abs(n.x) > 0.5);
+        let fy = wp.y - floor(max(wp.y, 0.0) / 3.6) * 3.6;
+        uv = vec2<f32>(u, fy);
+    }
+
+    if (mi == M_WALL) {
+        let u = uv.x;
+        let y = uv.y;
+
+        // Vertical wallpaper strips (0.60 m wide) with subtle sheet variation & seam groove
+        let stripId = floor(u / 0.60);
+        let stripU = fract(u / 0.60);
+        let seam = 1.0 - smoothstep(0.0, 0.022, min(stripU, 1.0 - stripU));
+        let stripVar = 0.94 + 0.11 * hash01(stripId * 19.3 + 5.1);
+
+        // Classic Backrooms repeating wallpaper motif: alternating diamond/chevron + vertical stripe
+        let cell = fract(vec2<f32>(u / 0.24, y / 0.30)) - 0.5;
+        let chev = abs(abs(cell.x) * 1.15 + abs(cell.y) * 0.85 - 0.30);
+        let motifLine = 1.0 - smoothstep(0.025, 0.075, chev);
+        let centerDot = 1.0 - smoothstep(0.05, 0.11, length(cell * vec2<f32>(1.2, 0.85)));
+        let stripeTrack = 1.0 - smoothstep(0.04, 0.10, abs(cell.x));
+        let motif = max(motifLine * 0.85, max(centerDot * 0.9, stripeTrack * 0.45));
+
+        // Fine paper grain + low-frequency damp / mildew water-stain blotches
+        let damp = smoothstep(0.46, 0.78, fbm3(vec2<f32>(u * 0.55, y * 0.72 + 2.1)));
+        let waterCreep = smoothstep(0.65, 0.08, y + (fbm3(vec2<f32>(u * 1.4, 1.7)) - 0.5) * 0.45);
+        let grain = (vnoise(uv * 28.0) - 0.5) * 0.10 * hiFade;
+
+        // Ambient occlusion at floor & ceiling corners
+        let cornerAO = smoothstep(0.08, 0.36, y) * smoothstep(3.04, 2.74, y);
+        let ao = mix(0.62, 1.0, cornerAO);
+
+        // Baseboard molding (bottom ~18 cm above floor y=0.08)
+        let isBaseboard = 1.0 - smoothstep(0.24, 0.265, y);
+        let moldLip = exp(-pow((y - 0.25) * 85.0, 2.0));
+
+        // Warm yellowed wallpaper shaded by pattern + sickly olive-brown water stains
+        let paperCol = vec3<f32>(1.04, 1.01, 0.88) * stripVar * (1.0 - motif * 0.16) * (1.0 - seam * 0.24);
+        let stainCol = mix(vec3<f32>(1.0), vec3<f32>(0.58, 0.55, 0.42), damp * 0.65 + waterCreep * 0.45);
+        let boardCol = vec3<f32>(0.42, 0.36, 0.28) * (0.90 + 0.15 * vnoise(vec2<f32>(u * 6.0, y * 24.0)));
+
+        var col = paperCol * stainCol * (1.0 + grain) * ao;
+        col = mix(col, boardCol * (0.72 + 0.28 * ao), isBaseboard);
+        col *= (1.0 - moldLip * 0.25);
+
+        // Tangential bump from wallpaper seam, embossed pattern, and baseboard edge
+        let seamGrad = (smoothstep(0.03, 0.0, stripU) - smoothstep(0.97, 1.0, stripU)) * 0.28;
+        let motifGradX = sign(cell.x) * motifLine * 0.14 * hiFade;
+        let motifGradY = sign(cell.y) * motifLine * 0.10 * hiFade;
+        out.tint = col;
+        out.bump = vec2<f32>(seamGrad + motifGradX + (vnoise(uv * 22.0) - 0.5) * 0.07 * hiFade, moldLip * 0.45 + motifGradY);
+        return out;
+    }
+
+    if (mi == M_FLOOR) {
+        // Commercial office carpet tiles (0.75 m squares) with alternating fiber nap direction
+        let tCoord = uv / 0.75;
+        let tId = floor(tCoord);
+        let tFrac = fract(tCoord);
+        let alt = (i32(tId.x + tId.y) % 2) == 0;
+        let tileSeam = 1.0 - smoothstep(0.0, 0.018, min(min(tFrac.x, 1.0 - tFrac.x), min(tFrac.y, 1.0 - tFrac.y)));
+        let tileShift = 0.95 + 0.09 * hash2(tId * 3.7);
+
+        // Directional carpet fiber weave (faded cleanly in the distance to avoid shimmer)
+        let napCoord = select(vec2<f32>(uv.y, uv.x), uv, alt);
+        let rib = sin(napCoord.x * 75.0) * 0.5 + 0.5;
+        let fiber = (vnoise(napCoord * vec2<f32>(42.0, 18.0)) - 0.5) * 0.24 + (rib - 0.5) * 0.10;
+
+        // Irregular damp water puddles + dark moldy stains across the floor
+        let puddleField = fbm3(uv * 0.48 + vec2<f32>(4.2, 9.1));
+        let wet = smoothstep(0.50, 0.72, puddleField);
+        let grime = fbm3(uv * 1.85);
+
+        var col = vec3<f32>(tileShift * (1.0 - tileSeam * 0.14));
+        col *= (1.0 + fiber * hiFade) * (0.86 + 0.28 * grime);
+        // Darken & slightly cool/green-tint damp soaked patches
+        col = mix(col, col * vec3<f32>(0.48, 0.50, 0.44), wet * 0.80);
+
+        let seamGx = (smoothstep(0.02, 0.0, tFrac.x) - smoothstep(0.98, 1.0, tFrac.x)) * 0.12;
+        let seamGz = (smoothstep(0.02, 0.0, tFrac.y) - smoothstep(0.98, 1.0, tFrac.y)) * 0.12;
+        out.tint = col;
+        out.bump = vec2<f32>(seamGx, seamGz) + vec2<f32>(rib - 0.5, vnoise(uv * 36.0) - 0.5) * 0.14 * (1.0 - wet * 0.65) * hiFade;
+        return out;
+    }
+
+    if (mi == M_CEILING) {
+        // Acoustic drop-ceiling grid (1.0 m T-bars) with mineral pinholes and sparse organic leak stains
+        let cId = floor(uv);
+        let cFrac = fract(uv);
+        let edgeDist = min(min(cFrac.x, 1.0 - cFrac.x), min(cFrac.y, 1.0 - cFrac.y));
+        let tbar = 1.0 - smoothstep(0.018, 0.034, edgeDist);
+        let tileTint = 0.94 + 0.10 * hash2(cId * 7.3);
+
+        // Acoustic perforated speckle
+        let speckle = smoothstep(0.62, 0.85, vnoise(uv * 48.0)) * 0.22 * hiFade;
+
+        // Occasional irregular brown water-leak stains (~15% of tiles, ragged outline)
+        let hasLeak = step(0.85, hash2(cId * 1.73 + vec2<f32>(11.0, 23.0)));
+        let warp = (fbm3(uv * 3.8) - 0.5) * 0.22;
+        let leakOff = (vec2<f32>(hash2(cId), hash2(cId + 5.0)) - 0.5) * 0.30;
+        let leakR = length(cFrac - 0.5 + leakOff) + warp;
+        let stainRing = smoothstep(0.34, 0.20, leakR) * smoothstep(0.05, 0.18, leakR) * hasLeak;
+        let stainCore = smoothstep(0.22, 0.0, leakR) * hasLeak;
+
+        var col = vec3<f32>(tileTint) * (1.0 - speckle);
+        col = mix(col, vec3<f32>(0.68, 0.58, 0.40), stainCore * 0.50 + stainRing * 0.68);
+        // Slightly brighter metallic T-bar grid frame
+        col = mix(col, vec3<f32>(0.66, 0.66, 0.64), tbar * 0.85);
+
+        let lipGx = (smoothstep(0.035, 0.015, cFrac.x) - smoothstep(0.965, 0.985, cFrac.x)) * 0.25;
+        let lipGz = (smoothstep(0.035, 0.015, cFrac.y) - smoothstep(0.965, 0.985, cFrac.y)) * 0.25;
+        out.tint = col;
+        out.bump = vec2<f32>(lipGx, lipGz) + (vec2<f32>(vnoise(uv * 40.0), vnoise(uv * 40.0 + 7.1)) - 0.5) * 0.10 * hiFade;
+        return out;
+    }
+
+    if (mi == M_PILLAR) {
+        // Rough poured concrete with vertical drip streaks, form joints, and base dampness
+        let u = uv.x;
+        let y = uv.y;
+        let formSeam = 1.0 - smoothstep(0.0, 0.025, abs(fract(y / 1.0) - 0.5) * 2.0);
+        let concrete = fbm3(vec2<f32>(u * 4.5, y * 4.5));
+        let drips = smoothstep(0.54, 0.82, fbm3(vec2<f32>(u * 6.0, y * 0.55)));
+        let grit = (vnoise(uv * 34.0) - 0.5) * 0.16 * hiFade;
+        let ao = smoothstep(0.08, 0.36, y) * smoothstep(3.04, 2.74, y);
+
+        var col = vec3<f32>(0.84 + 0.34 * concrete + grit) * (1.0 - formSeam * 0.16);
+        col *= mix(vec3<f32>(1.0), vec3<f32>(0.64, 0.62, 0.56), drips * 0.55);
+        col *= mix(0.65, 1.0, ao);
+
+        out.tint = col;
+        out.bump = vec2<f32>(vnoise(uv * 28.0) - 0.5, vnoise(uv * 28.0 + 9.2) - 0.5) * 0.22 * hiFade;
+        return out;
+    }
+
+    if (mi == M_DOOR) {
+        // Wooden exit door with vertical grain & dark recessed paneling
+        let u = uv.x;
+        let y = uv.y;
+        let grain = vnoise(vec2<f32>(u * 26.0, y * 3.5));
+        let plank = 1.0 - smoothstep(0.0, 0.02, abs(fract(u / 0.25) - 0.5));
+        let frameEdge = smoothstep(0.10, 0.16, y) * smoothstep(2.45, 2.38, y);
+        var col = vec3<f32>(0.84 + 0.30 * grain) * (1.0 - plank * 0.18) * mix(0.76, 1.0, frameEdge);
+        out.tint = col;
+        out.bump = vec2<f32>((grain - 0.5) * 0.18 * hiFade, 0.0);
+        return out;
+    }
+
+    if (mi == M_TILE) {
+        // Fallen acoustic ceiling tiles on the floor
+        let speckle = smoothstep(0.60, 0.85, vnoise(uv * 42.0)) * 0.24 * hiFade;
+        let stain = fbm3(uv * 2.5);
+        out.tint = vec3<f32>(0.88 + 0.22 * stain) * (1.0 - speckle);
+        return out;
+    }
+
+    if (mi == M_CLOSET) {
+        // Brushed industrial steel locker: flag > 0.5 = front door panel with vent louvers
+        let u = uv.x;
+        let y = uv.y;
+        let brush = (vnoise(vec2<f32>(u * 8.0, y * 45.0)) - 0.5) * 0.14 * hiFade;
+        let rust = smoothstep(0.55, 0.85, fbm3(uv * 2.2)) * 0.22;
+        var col = vec3<f32>(0.96 + brush) * mix(vec3<f32>(1.0), vec3<f32>(0.68, 0.54, 0.42), rust);
+        var bumpY = 0.0;
+        if (flag > 0.5 && abs(n.y) < 0.5) {
+            let inUpperVent = step(1.48, y) * step(y, 1.88);
+            let inLowerVent = step(0.28, y) * step(y, 0.54);
+            let ventZone = max(inUpperVent, inLowerVent);
+            let slat = 1.0 - smoothstep(0.0, 0.18, abs(fract(y / 0.055) - 0.5));
+            let louver = ventZone * slat;
+            col *= (1.0 - louver * 0.65);
+            bumpY = louver * 0.35 * hiFade;
+            // Door lip bevel around top/bottom of locker
+            let edgeShadow = smoothstep(0.08, 0.20, y) * smoothstep(2.15, 2.02, y);
+            col *= mix(0.65, 1.0, edgeShadow);
+        }
+        out.tint = col;
+        out.bump = vec2<f32>(brush * 0.5, bumpY);
+        return out;
+    }
+
+    if (mi == M_FRAME) {
+        // Dark brushed metal rack uprights, bench legs, and door frames
+        let sheen = (vnoise(vec2<f32>(uv.x * 28.0, uv.y * 8.0)) - 0.5) * 0.18 * hiFade;
+        let rivet = step(0.92, sin(uv.y * 18.0)) * 0.12 * hiFade;
+        out.tint = vec3<f32>(0.92 + sheen + rivet);
+        out.bump = vec2<f32>(sheen * 0.6, rivet * 0.4);
+        return out;
+    }
+
+    if (mi == M_ITEM) {
+        let fId = i32(round(flag));
+        var col = vec3<f32>(0.80, 0.84, 0.88);
+        if (fId == 1) {
+            // Translucent fluted amber-yellow acetate screwdriver handle with black grip flutes
+            let flute = cos(luv.x * 37.69911); // 6 flutes around circumference
+            let gripBand = smoothstep(0.14, 0.24, luv.y) * smoothstep(0.92, 0.82, luv.y);
+            let stripe = smoothstep(0.55, 0.88, flute) * gripBand;
+            col = mix(vec3<f32>(0.98, 0.72, 0.10), vec3<f32>(0.18, 0.16, 0.14), stripe * 0.72);
+            col *= (0.90 + 0.14 * vnoise(luv * vec2<f32>(18.0, 24.0)));
+            out.bump = vec2<f32>(sin(luv.x * 37.69911) * gripBand * 0.28, 0.0);
+            out.specPow = 48.0;
+            out.specAmp = 0.55;
+        } else if (fId == 2) {
+            // Molded red rubberized bolt-cutter grips with diamond knurling
+            let k1 = abs(fract(luv.x * 14.0 + luv.y * 18.0) - 0.5);
+            let k2 = abs(fract(luv.x * 14.0 - luv.y * 18.0) - 0.5);
+            let knurl = smoothstep(0.18, 0.42, k1 * k2 * 4.0);
+            let scuff = fbm3(luv * vec2<f32>(10.0, 14.0));
+            col = vec3<f32>(0.82, 0.14, 0.12) * (0.82 + 0.24 * knurl) * (0.86 + 0.22 * scuff);
+            out.bump = vec2<f32>((k1 - 0.25) * 0.30, (k2 - 0.25) * 0.30);
+            out.specPow = 24.0;
+            out.specAmp = 0.26;
+        } else if (fId == 3) {
+            // Glowing glass/ceramic power fuse with coiled filament core
+            let coil = smoothstep(0.45, 0.92, sin(luv.y * 56.0 + luv.x * 6.28318));
+            let streak = vnoise(vec2<f32>(luv.x * 12.0, luv.y * 32.0));
+            col = mix(vec3<f32>(0.16, 0.62, 0.78), vec3<f32>(0.55, 0.96, 1.00), coil * 0.8 + streak * 0.2);
+            out.bump = vec2<f32>(0.0, cos(luv.y * 56.0) * 0.18);
+            out.specPow = 64.0;
+            out.specAmp = 0.75;
+            out.emissive = vec3<f32>(0.10, 0.44, 0.54) * (0.55 + 0.45 * coil);
+        } else if (fId == 4) {
+            // Forged hex crowbar: chipped safety red-orange enamel exposing bare dark steel
+            let chip = smoothstep(0.60, 0.76, fbm3(luv * vec2<f32>(9.0, 28.0)));
+            let tipWear = smoothstep(0.84, 0.98, luv.y) + smoothstep(0.14, 0.02, luv.y);
+            let wear = clamp(chip * 0.65 + tipWear * 0.90, 0.0, 1.0);
+            let paintCol = vec3<f32>(0.88, 0.26, 0.09) * (0.88 + 0.22 * vnoise(luv * 18.0));
+            let steelCol = vec3<f32>(0.56, 0.60, 0.65) * (0.85 + 0.25 * vnoise(luv * 32.0));
+            col = mix(paintCol, steelCol, wear);
+            out.bump = vec2<f32>((vnoise(luv * 28.0) - 0.5) * 0.16, wear * 0.14);
+            out.specPow = mix(28.0, 56.0, wear);
+            out.specAmp = mix(0.32, 0.72, wear);
+        } else if (fId == 5) {
+            // Antique brass safe key with tarnished recesses
+            let tarnish = smoothstep(0.45, 0.78, fbm3(luv * vec2<f32>(12.0, 18.0)));
+            let brush = (vnoise(vec2<f32>(luv.x * 16.0, luv.y * 44.0)) - 0.5) * 0.14;
+            col = mix(vec3<f32>(0.96, 0.76, 0.24), vec3<f32>(0.56, 0.44, 0.18), tarnish * 0.55) + brush;
+            out.bump = vec2<f32>(brush * 0.7, 0.0);
+            out.specPow = 54.0;
+            out.specAmp = 0.76;
+        } else if (fId == 6) {
+            // Burnished gold-brass master key
+            let brush = (vnoise(vec2<f32>(luv.x * 14.0, luv.y * 48.0)) - 0.5) * 0.12;
+            let patina = smoothstep(0.55, 0.85, fbm3(luv * 14.0)) * 0.22;
+            col = vec3<f32>(1.00, 0.90, 0.52) * (1.0 - patina) + brush;
+            out.bump = vec2<f32>(brush * 0.6, 0.0);
+            out.specPow = 64.0;
+            out.specAmp = 0.86;
+        }
+        out.tint = col;
+        return out;
+    }
+
+    if (mi == M_HAND) {
+        let fId = i32(round(flag));
+        var col = vec3<f32>(0.76, 0.55, 0.43); // 0 realistic skin tone
+        if (fId == 0) {
+            // Subtle skin pores, knuckle/fingertip warm blush, joint crease lines & light grime
+            let pores = (vnoise(luv * vec2<f32>(34.0, 48.0)) - 0.5) * 0.065;
+            let grime = smoothstep(0.52, 0.82, fbm3(luv * vec2<f32>(7.0, 11.0))) * 0.16;
+            let j1 = exp(-pow((luv.y - 0.36) * 14.0, 2.0));
+            let j2 = exp(-pow((luv.y - 0.68) * 16.0, 2.0));
+            let tipWarm = smoothstep(0.76, 0.98, luv.y);
+            let blush = max(j1 * 0.45, max(j2 * 0.55, tipWarm * 0.65));
+            let crease = exp(-pow((luv.y - 0.41) * 32.0, 2.0)) + exp(-pow((luv.y - 0.72) * 34.0, 2.0));
+            col = mix(vec3<f32>(0.78, 0.58, 0.46), vec3<f32>(0.84, 0.54, 0.44), blush * 0.62);
+            col *= (1.0 + pores) * (1.0 - grime) * (1.0 - crease * 0.08);
+            out.bump = vec2<f32>((vnoise(luv * 38.0) - 0.5) * 0.12, (vnoise(luv * 38.0 + 5.1) - 0.5) * 0.12 - crease * 0.18);
+            out.specPow = 18.0;
+            out.specAmp = 0.16;
+        } else if (fId == 1) {
+            // Dark tactical jacket sleeve weave + stitched ribbed cuff
+            let wx = sin(luv.x * 180.0);
+            let wy = sin(luv.y * 120.0);
+            let weave = (wx * wy) * 0.08 + (vnoise(luv * vec2<f32>(24.0, 18.0)) - 0.5) * 0.10;
+            let cuff = smoothstep(0.76, 0.84, luv.y);
+            let rib = sin(luv.x * 110.0) * cuff * 0.16;
+            let seam = exp(-pow((luv.y - 0.79) * 55.0, 2.0));
+            col = vec3<f32>(0.14, 0.16, 0.19) * (1.0 + weave + rib * 0.6) * (1.0 - seam * 0.35);
+            out.bump = vec2<f32>(wx * 0.14 + rib * 0.45, wy * 0.14 + seam * 0.30);
+            out.specPow = 8.0;
+            out.specAmp = 0.05;
+        } else if (fId == 2) {
+            // Anisotropic brushed steel blades, shanks & collars
+            let brush = (vnoise(vec2<f32>(luv.x * 10.0, luv.y * 58.0)) - 0.5) * 0.16;
+            let oil = smoothstep(0.55, 0.85, fbm3(luv * 8.0)) * 0.18;
+            col = vec3<f32>(0.64, 0.68, 0.72) * (1.0 - oil) + brush;
+            out.bump = vec2<f32>(brush * 0.7, 0.0);
+            out.specPow = 58.0;
+            out.specAmp = 0.82;
+        } else if (fId == 3) {
+            // Knurled anodized aluminum flashlight barrel + cooling fins
+            let inGrip = smoothstep(0.16, 0.22, luv.y) * smoothstep(0.68, 0.62, luv.y);
+            let k1 = abs(fract(luv.x * 16.0 + luv.y * 22.0) - 0.5);
+            let k2 = abs(fract(luv.x * 16.0 - luv.y * 22.0) - 0.5);
+            let knurl = inGrip * (smoothstep(0.15, 0.45, k1 * k2 * 4.0) - 0.5);
+            let fins = step(0.70, luv.y) * step(luv.y, 0.86) * sin(luv.y * 130.0) * 0.22;
+            col = vec3<f32>(0.18, 0.19, 0.22) * (1.0 + knurl * 0.32 + fins * 0.4);
+            out.bump = vec2<f32>(knurl * 0.45, fins * 0.45);
+            out.specPow = 38.0;
+            out.specAmp = 0.48;
+        } else if (fId == 4) {
+            // Crimson thumb power switch / tactical accent
+            col = vec3<f32>(0.74, 0.15, 0.13) * (0.90 + 0.16 * vnoise(luv * 24.0));
+            out.specPow = 28.0;
+            out.specAmp = 0.32;
+        } else if (fId == 5) {
+            // Parabolic flashlight reflector + glass lens
+            let rings = sin(luv.y * 44.0) * 0.15;
+            col = vec3<f32>(0.90, 0.93, 0.96) * (0.85 + rings);
+            out.specPow = 72.0;
+            out.specAmp = 0.90;
+            if (u.p1.x > 0.5) {
+                out.emissive = vec3<f32>(0.95, 0.92, 0.78) * (0.85 * u.p1.y);
+            }
+        } else if (fId == 6) {
+            // Industrial electrical breaker cabinet enamel + yellow/black high-voltage hazard header
+            let grit = (vnoise(luv * 24.0) - 0.5) * 0.10;
+            let rust = smoothstep(0.58, 0.85, fbm3(luv * 5.0)) * 0.24;
+            var baseCol = vec3<f32>(0.29, 0.32, 0.34) * (1.0 + grit) * mix(vec3<f32>(1.0), vec3<f32>(0.68, 0.52, 0.38), rust);
+            let hazBand = smoothstep(0.79, 0.82, luv.y) * smoothstep(0.95, 0.92, luv.y) * smoothstep(0.12, 0.16, luv.x) * smoothstep(0.88, 0.84, luv.x);
+            let stripe = step(0.5, fract((luv.x * 5.0 + luv.y * 5.0)));
+            let hazCol = mix(vec3<f32>(0.10, 0.10, 0.10), vec3<f32>(0.92, 0.72, 0.10), stripe);
+            col = mix(baseCol, hazCol, hazBand * 0.90);
+            out.bump = vec2<f32>(grit * 0.6, 0.0);
+            out.specPow = 28.0;
+            out.specAmp = 0.32;
+        }
+        out.tint = col;
+        return out;
+    }
+
+    return out;
+}
+
+// Low flickering warm light emitted around activated breakers (contained per floor)
+fn evalBreakerGlow(wp: vec3<f32>, n: vec3<f32>, twoSided: bool) -> vec3<f32> {
+    var glow = vec3<f32>(0.0);
+    for (var k = 0; k < 4; k = k + 1) {
+        let b = u.br[k];
+        if (b.w > 0.01) {
+            let bv = b.xyz - wp;
+            if (abs(bv.y) < 2.6) {
+                let bd = length(bv);
+                if (bd < 5.2) {
+                    let att = pow(1.0 - smoothstep(0.35, 5.2, bd), 1.65);
+                    let ldir = bv / max(bd, 0.01);
+                    let rawDot = dot(n, ldir);
+                    let ndl = select(max(rawDot, 0.0), abs(rawDot), twoSided);
+                    let flk = 0.88 + 0.12 * sin(u.p0.w * 19.0 + f32(k) * 2.3) * cos(u.p0.w * 6.7 + f32(k));
+                    glow += vec3<f32>(1.12, 0.86, 0.50) * (0.72 * b.w * flk * att * (0.42 + 0.58 * ndl));
+                }
+            }
+        }
+    }
+    return glow;
+}
+
+@fragment
+fn fsO(v: VOut) -> @location(0) vec4<f32> {
+    let mi = i32(clamp(v.mat, 0.0, 16.0));
+    let dvec = v.wp - u.eye.xyz;
+    let d = max(length(dvec), 0.01);
+    let L = dvec / d;
+    let hiFade = 1.0 - smoothstep(2.5, 9.5, d);
+
+    let surf = evalSurface(mi, v.flag, v.wp, v.normal, v.uv, hiFade);
+
+    // Build bumped world normal: tangent basis for smooth curved meshes, axis-aligned for world boxes
+    var nBump = normalize(v.normal);
+    if (mi == M_HAND || mi == M_ITEM) {
+        let upRef = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(nBump.y) > 0.92);
+        let tang = normalize(cross(upRef, nBump));
+        let bitan = cross(nBump, tang);
+        nBump = normalize(nBump + tang * surf.bump.x + bitan * surf.bump.y);
+    } else if (abs(v.normal.y) > 0.5) {
+        nBump = normalize(v.normal + vec3<f32>(surf.bump.x, 0.0, surf.bump.y));
+    } else if (abs(v.normal.x) > 0.5) {
+        nBump = normalize(v.normal + vec3<f32>(0.0, surf.bump.y, surf.bump.x));
+    } else {
+        nBump = normalize(v.normal + vec3<f32>(surf.bump.x, surf.bump.y, 0.0));
+    }
+
+    // the flashlight as a true 3D spot at the eye: a cone around the camera
+    // forward, distance attenuation, and a bumped lambert term off the surface
+    var beam = 0.0;
+    if (u.p1.x > 0.5) {
+        let dotf = dot(u.fwd.xyz, L);
+        let core = smoothstep(COS_OUT, COS_IN, dotf);
+        let cone = core + 0.3 * (1.0 - core) * smoothstep(COS_SPILL, COS_OUT, dotf);
+        let att = 1.0 - smoothstep(ATT_IN, ATT_OUT, d);
+        var lam = -dot(nBump, L);
+        if (lam < 0.0) { lam = 0.0; }
+        beam = BEAMGAIN * cone * att * u.p1.y * (0.25 + 0.75 * lam);
+    }
+    var ambM = 1.0;
+    if (mi < 8) { ambM = MATABS[mi]; }
+    // Subtle dark-adaptation close to the player when the flashlight is off (e.g. hiding under a bench)
+    let darkAdapt = select(0.0, 0.075 * (1.0 - smoothstep(1.5, 5.5, d)), u.p1.x < 0.5);
+    let amb = (AMBIENT * ambM + darkAdapt) * (1.0 + 0.18 * nBump.y);
+    let brGlow = evalBreakerGlow(v.wp, nBump, false);
+    let fog = exp(-FOGD * d);
+    // Subtle metallic sheen on pickup tools/keys + warm foreground lighting ONLY for held viewmodel distance (< 0.90m)
+    let itemSheen = select(0.0, 0.14 * (1.0 - smoothstep(1.5, 6.5, d)), mi == M_ITEM);
+    let isView = (mi == M_HAND || mi == M_ITEM) && d < 0.90;
+    var fgFill = vec3<f32>(0.0);
+    var specTerm = 0.0;
+    if (mi == M_HAND || mi == M_ITEM) {
+        let ndv = clamp(-dot(nBump, L), 0.0, 1.0);
+        // Overhead key/bounce specular + camera flashlight specular
+        let rimDir = normalize(vec3<f32>(u.up.x * 0.75 - u.right.x * 0.25, u.up.y * 0.75 + 0.45, u.up.z * 0.75 - u.right.z * 0.25));
+        let halfRim = normalize(rimDir - L);
+        let rimSpec = pow(max(dot(nBump, halfRim), 0.0), surf.specPow * 0.65) * 0.45;
+        let camSpec = pow(ndv, surf.specPow) * select(0.22, u.p1.y * 0.75, u.p1.x > 0.5);
+        specTerm = (camSpec + rimSpec) * surf.specAmp * (1.0 - smoothstep(1.0, 8.0, d));
+        if (isView) {
+            let wrap = clamp((-dot(nBump, L) + 0.35) / 1.35, 0.08, 1.0);
+            let fres = pow(1.0 - ndv, 2.8) * 0.22;
+            let fLight = select(0.16 * wrap + fres, (0.34 + 0.36 * wrap + fres) * u.p1.y, u.p1.x > 0.5);
+            // Warm subsurface reddish-orange tint on skin wrap edge
+            let sssTint = select(vec3<f32>(1.0), vec3<f32>(1.06, 0.94, 0.88), mi == M_HAND && round(v.flag) < 0.5);
+            fgFill = sssTint * fLight;
+        }
+    }
+    let lit = ALBEDO[mi] * ((vec3<f32>(amb + beam + itemSheen) + fgFill + brGlow) * fog) * surf.tint;
+    let c = lit + vec3<f32>(specTerm * fog) + surf.emissive * fog;
+    return vec4<f32>(c, 1.0);
+}
+
+@fragment
+fn fsE(v: VOut) -> @location(0) vec4<f32> {
+    let mi = i32(clamp(v.mat, 0.0, 14.0));
+    let d = max(length(v.wp - u.eye.xyz), 0.01);
+    var c = vec3<f32>(0.0);
+    if (mi >= M_LED && mi < M_SIGN) {
+        let fade = 1.0 - 0.85 * smoothstep(6.0, 18.0, d);
+        if (v.flag > 0.5) {
+            c = vec3<f32>(40.0, 230.0, 60.0) * (fade / 255.0);         // solid green
+        } else {
+            let idx = f32(mi - M_LED);
+            let blink = select(0.12, 1.0, sin(u.p0.w * 5.0 + idx * 1.7) > 0.1);
+            c = vec3<f32>(230.0, 22.0, 14.0) * (blink * fade / 255.0);  // red blink
+        }
+    } else if (mi == M_SIGN) {
+        let fade = 1.0 - 0.7 * smoothstep(8.0, 22.0, d);
+        if (v.flag > 2.5) {
+            c = vec3<f32>(30.0, 235.0, 70.0) * (fade / 255.0);          // Floor 2 exit powered
+        } else if (v.flag > 1.5) {
+            c = vec3<f32>(180.0, 28.0, 20.0) * (fade * 0.65 / 255.0);  // Floor 2 exit sealed
+        } else if (u.p1.z > 0.5) {
+            c = vec3<f32>(30.0, 235.0, 70.0) * (fade / 255.0);          // Floor 1 exit sign
+        }
+    } else {
+        let fade = 1.0 - 0.7 * smoothstep(3.0, 16.0, d);
+        c = vec3<f32>(220.0, 210.0, 190.0) * (fade * u.p1.w / 255.0); // the eyes
+    }
+    return vec4<f32>(c, 1.0);
+}
+
+// ---------------------------------------------------------------------------
+// The Wraith (GPU-skinned 3D character mesh from wraith.glb)
+// ---------------------------------------------------------------------------
+
+struct WraithU {
+    posScale: vec4<f32>, // (mx, my, mz, scale)
+    rotMisc: vec4<f32>,  // (sinYaw, cosYaw, time, jumpscareFlash)
+    bones: array<mat4x4<f32>, 69>,
+};
+
+@group(1) @binding(0) var<uniform> wu: WraithU;
+@group(1) @binding(1) var wTex: texture_2d<f32>;
+@group(1) @binding(2) var wSamp: sampler;
+
+struct WMIn {
+    @location(0) pos_u: vec4<f32>,
+    @location(1) nrm_v: vec4<f32>,
+    @location(2) joints: vec4<f32>,
+    @location(3) weights: vec4<f32>,
+};
+
+struct WMOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) wp: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) lp: vec3<f32>,
+};
+
+@vertex
+fn vsM(i: WMIn) -> WMOut {
+    var o: WMOut;
+    let s = wu.posScale.w;
+    let sy = wu.rotMisc.x;
+    let cy = wu.rotMisc.y;
+
+    let j = vec4<u32>(clamp(i.joints + vec4<f32>(0.5), vec4<f32>(0.0), vec4<f32>(68.0)));
+    let w = i.weights;
+    let skinM = wu.bones[j.x] * w.x + wu.bones[j.y] * w.y + wu.bones[j.z] * w.z + wu.bones[j.w] * w.w;
+    let localSkinned = (skinM * vec4<f32>(i.pos_u.xyz, 1.0)).xyz;
+    let lp = localSkinned * s;
+    let ln = (skinM * vec4<f32>(i.nrm_v.xyz, 0.0)).xyz;
+
+    let rx = lp.x * cy + lp.z * sy;
+    let rz = -lp.x * sy + lp.z * cy;
+    let wp = vec3<f32>(wu.posScale.x + rx, wu.posScale.y + lp.y, wu.posScale.z + rz);
+    let rel = wp - u.eye.xyz;
+    let zc = dot(rel, u.fwd.xyz);
+    let xc = dot(rel, u.right.xyz);
+    let yc = dot(rel, u.up.xyz);
+    o.pos = vec4<f32>(xc * (2.0 * u.p0.x / u.p0.y), yc * (2.0 * u.p0.x / u.p0.z), PNA * zc + PNB, zc);
+    o.wp = wp;
+    o.normal = normalize(vec3<f32>(ln.x * cy + ln.z * sy, ln.y, -ln.x * sy + ln.z * cy));
+    o.uv = vec2<f32>(i.pos_u.w, i.nrm_v.w);
+    // Use bind-pose coordinates so headMask always stays locked to skull vertices
+    o.lp = i.pos_u.xyz;
+    return o;
+}
+
+@fragment
+fn fsM(v: WMOut) -> @location(0) vec4<f32> {
+    let tex = textureSample(wTex, wSamp, v.uv).rgb;
+    let dvec = v.wp - u.eye.xyz;
+    let d = max(length(dvec), 0.01);
+    let L = dvec / d;
+    var beam = 0.0;
+    if (u.p1.x > 0.5) {
+        let dotf = dot(u.fwd.xyz, L);
+        let core = smoothstep(COS_OUT, COS_IN, dotf);
+        let cone = core + 0.3 * (1.0 - core) * smoothstep(COS_SPILL, COS_OUT, dotf);
+        let att = 1.0 - smoothstep(ATT_IN, ATT_OUT, d);
+        let lam = abs(dot(normalize(v.normal), L));
+        beam = BEAMGAIN * cone * att * u.p1.y * (0.35 + 0.65 * lam);
+    }
+    let scare = wu.rotMisc.w;
+    let headMask = smoothstep(1.36, 1.54, v.lp.y);
+    let headFace = smoothstep(-0.05, 0.08, v.lp.z);
+    // From afar, a dark shroud hides the body so mostly the dim red head is seen;
+    // as it closes in (< 10 m), the body emerges out of the darkness.
+    let bodyReveal = max(mix(0.06, 1.0, smoothstep(10.5, 4.2, d)), max(headMask, scare));
+
+    let darkAdapt = select(0.0, 0.08 * (1.0 - smoothstep(1.5, 5.5, d)), u.p1.x < 0.5);
+    let amb = (AMBIENT * 0.95 + darkAdapt) * (1.0 + 0.18 * v.normal.y);
+    let closeBounce = 1.0 + 2.4 * smoothstep(5.0, 1.4, d);
+    let brGlow = evalBreakerGlow(v.wp, normalize(v.normal), true);
+    let fog = exp(-FOGD * d);
+    // Keep the Wraith a dark, charred figure even at point-blank flashlight range
+    let wraithCol = tex * vec3<f32>(0.36, 0.33, 0.39);
+    let lit = wraithCol * ((vec3<f32>(beam) + brGlow) * bodyReveal + scare * 0.95) * fog;
+    let dark = wraithCol * (amb * closeBounce) * bodyReveal * fog;
+
+    // Dim eerie red emission restricted to the head, visible at long range
+    let headFade = 1.0 - 0.55 * smoothstep(5.0, 26.0, d);
+    let headEmit = vec3<f32>(0.42, 0.035, 0.025) * (0.40 + 0.60 * tex.r) * headMask * (0.55 + 0.45 * headFace) * headFade * (1.0 + scare * 0.8);
+    return vec4<f32>(lit + dark + headEmit, 1.0);
+}
+
+// ---------------------------------------------------------------------------
+// Dark cloud shroud billboard around the Wraith's body (leaves head exposed)
+// ---------------------------------------------------------------------------
+
+struct ShroudIn {
+    @location(0) pos_uv: vec4<f32>, // xyz = world pos, w = u (-1..1)
+    @location(1) misc: vec4<f32>,   // x = v (-1..1, -1 bottom .. +1 top), y = d, z = scare, w = 0
+};
+
+struct ShroudOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) suv: vec2<f32>,
+    @location(1) dist_scare: vec2<f32>,
+};
+
+@vertex
+fn vsS(i: ShroudIn) -> ShroudOut {
+    var o: ShroudOut;
+    let rel = i.pos_uv.xyz - u.eye.xyz;
+    let zc = dot(rel, u.fwd.xyz);
+    let xc = dot(rel, u.right.xyz);
+    let yc = dot(rel, u.up.xyz);
+    o.pos = vec4<f32>(xc * (2.0 * u.p0.x / u.p0.y), yc * (2.0 * u.p0.x / u.p0.z), PNA * zc + PNB, zc);
+    o.suv = vec2<f32>(i.pos_uv.w, i.misc.x);
+    o.dist_scare = vec2<f32>(i.misc.y, i.misc.z);
+    return o;
+}
+
+@fragment
+fn fsS(v: ShroudOut) -> @location(0) vec4<f32> {
+    let t = u.p0.w;
+    // Swirling shadow wisps moving upward around torso & legs
+    let w1 = sin(v.suv.x * 5.2 + t * 2.1 + sin(v.suv.y * 4.0 - t * 1.6));
+    let w2 = cos(v.suv.y * 6.5 - t * 3.1 + cos(v.suv.x * 4.8 + t * 1.3));
+    let wisp = 0.62 + 0.38 * (0.5 + 0.5 * w1 * w2);
+
+    // Elliptical body silhouette: dense around waist/chest, fades before the head (suv.y > 0.42)
+    let rx = v.suv.x * 1.15;
+    let ry = (v.suv.y + 0.15) * 1.1;
+    let r = sqrt(rx * rx + ry * ry);
+    let radial = 1.0 - smoothstep(0.28, 0.98, r);
+    let headClear = 1.0 - smoothstep(0.28, 0.72, v.suv.y);
+
+    // Thicker from afar to hide the body, thins when very close so the body shows through
+    let d = v.dist_scare.x;
+    let scare = v.dist_scare.y;
+    let distDensity = mix(0.92, 0.48, smoothstep(9.0, 2.8, d));
+    let alpha = clamp(radial * headClear * wisp * distDensity * (1.0 - clamp(scare, 0.0, 1.0)), 0.0, 0.94);
+    return vec4<f32>(0.01, 0.008, 0.014, alpha);
+}
+
