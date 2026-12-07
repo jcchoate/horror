@@ -145,6 +145,8 @@ type Game = {
     mSwirlT: number,
     mangle: number,
     mStuckT: number,
+    mProgPos: Vec3,
+    mNoProgT: number,
     mStepPhase: number,
 
     boxes: { Box },
@@ -522,7 +524,7 @@ local function boxSolidForY(self: Game, b: Box, y: number, isLos: boolean): bool
     if b.tag == "escapeDoor" and self.puz.escapeOpen then
         return false
     end
-    if isLos and b.tag == "low" then
+    if isLos and (b.tag == "low" or b.tag == "rail") then
         return false
     end
     return true
@@ -890,6 +892,8 @@ local function buildMaze(self: Game)
     addBox(self, 47.90, 0.48, 21.0, 0.08, 0.96, 0.08, MAT.frame, 0, false, "", 0)
     addBox(self, 45.10, FLOOR_H + 0.44, 16.2, 0.08, 0.88, 0.08, MAT.frame, 0, false, "", 0)
     addBox(self, 47.90, FLOOR_H + 0.44, 16.2, 0.08, 0.88, 0.08, MAT.frame, 0, false, "", 0)
+    -- Invisible low collider along the west stair rail so player/Wraith exit onto the upper landing (z <= 16.2)
+    addBox(self, 45.05, FLOOR_H + 0.44, 18.6, 0.14, 0.88, 4.80, MAT.frame, 0, true, "rail", 0)
 
     -- 3. Floor 2 structure (y = FLOOR_H = 3.6m, cols 0..14)
     local f2CeilY = FLOOR_H + WALLH + 0.04
@@ -1344,7 +1348,7 @@ local MON_PARTS = {
 -- an off-screen cull, and a fog-black cull.
 local function addBoxFaces(self: Game, b: Box, eye: Vec3, fwd: Vec3, right: Vec3, up: Vec3,
     w: number, h: number, focal: number, flash: boolean, flicker: number)
-    if (b.sx <= 0.021 and b.sy <= 0.021) or b.tag == "item"
+    if (b.sx <= 0.021 and b.sy <= 0.021) or b.tag == "item" or b.tag == "rail"
         or b.tag == "fuseCover" or b.tag == "fuseCore"
         or b.tag == "escapeChain" or b.tag == "wsChain" or b.tag == "escapeDeadbolt" then
         return
@@ -2814,7 +2818,8 @@ local function newGame(): Game
         noiseLevel = 0, lightExposure = 0, lightPos = v3(4.5, 0, 13.5),
         walkBobPhase = 0, walkBobAmp = 0,
         mpos = v3(37.5, 0, 7.5), mstate = MSTATE.patrol, mtarget = v3(31.5, 0, 7.5),
-        mheadYaw = 0, mstateT = 0, mlistenT = 0, mSwirlT = 0, mangle = 0, mStuckT = 0, mStepPhase = 0,
+        mheadYaw = 0, mstateT = 0, mlistenT = 0, mSwirlT = 0, mangle = 0, mStuckT = 0,
+        mProgPos = v3(37.5, 0, 7.5), mNoProgT = 0, mStepPhase = 0,
         boxes = {}, grid = {}, navBlocked = {}, waypoints = {}, waypoints2 = {}, breakers = {}, hazards = {}, closets = {},
         items = {}, intDoors = {}, heldItem = 0,
         puz = {
@@ -2892,6 +2897,8 @@ local function resetGame(self: Game)
     self.mSwirlT = 0
     self.mangle = 0
     self.mStuckT = 0
+    self.mProgPos = v3(self.mpos.x, self.mpos.y, self.mpos.z)
+    self.mNoProgT = 0
     self.animPhase = 0
     self.animHunch = 0.16
     self.animStride = 0.30
@@ -3182,13 +3189,85 @@ local function segmentBlocked(self: Game, ax: number, az: number, bx: number, bz
     return bestT
 end
 
-local function hasLineOfSight(self: Game, ax: number, az: number, bx: number, bz: number, ayOpt: number?, byOpt: number?): boolean
-    local ay = ayOpt or 0
-    local by = byOpt or ay
-    if math.abs(ay - by) > 2.2 then
-        return false
+-- 3D raycast against Floor 1/2 slab and collidable boxes along actual interpolated height.
+local function segmentBlocked3D(self: Game, ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean
+    local dy = by - ay
+    if (ay - 3.56) * (by - 3.56) <= 0 and math.abs(dy) > 1e-4 then
+        local tSlab = (3.56 - ay) / dy
+        local sx = ax + (bx - ax) * tSlab
+        local sz = az + (bz - az) * tSlab
+        if not (sx >= 44.95 and sz >= 15.0 and sz <= 24.0) then
+            return true
+        end
     end
-    return segmentBlocked(self, ax, az, bx, bz, 0, (ay + by) * 0.5) == nil
+    local dx = bx - ax
+    local dz = bz - az
+    local minX = math.floor((math.min(ax, bx) - 2) / 4)
+    local maxX = math.floor((math.max(ax, bx) + 2) / 4)
+    local minZ = math.floor((math.min(az, bz) - 2) / 4)
+    local maxZ = math.floor((math.max(az, bz) + 2) / 4)
+    for gx = minX, maxX do
+        for gz = minZ, maxZ do
+            local list = self.grid[gx * 1000 + gz]
+            if list ~= nil then
+                for _, idx in list do
+                    local b = self.boxes[idx]
+                    if b ~= nil and b.collide
+                        and b.tag ~= "low" and b.tag ~= "rail"
+                        and not (b.tag == "door" and self.doorOpen)
+                        and not (b.tag == "wsDoor" and self.puz.workshopUnlocked)
+                        and not (b.tag == "escapeDoor" and self.puz.escapeOpen) then
+                        local hx = b.sx * 0.5
+                        local hz = b.sz * 0.5
+                        local tmin, tmax = 0, 1
+                        if math.abs(dx) < 1e-6 then
+                            if ax < b.x - hx or ax > b.x + hx then
+                                continue
+                            end
+                        else
+                            local inv = 1 / dx
+                            local t1 = (b.x - hx - ax) * inv
+                            local t2 = (b.x + hx - ax) * inv
+                            if t1 > t2 then t1, t2 = t2, t1 end
+                            tmin = math.max(tmin, t1)
+                            tmax = math.min(tmax, t2)
+                            if tmin > tmax then continue end
+                        end
+                        if math.abs(dz) < 1e-6 then
+                            if az < b.z - hz or az > b.z + hz then
+                                continue
+                            end
+                        else
+                            local inv = 1 / dz
+                            local t1 = (b.z - hz - az) * inv
+                            local t2 = (b.z + hz - az) * inv
+                            if t1 > t2 then t1, t2 = t2, t1 end
+                            tmin = math.max(tmin, t1)
+                            tmax = math.min(tmax, t2)
+                            if tmin > tmax then continue end
+                        end
+                        if tmax > 0 and tmin <= 1 then
+                            local ry0 = ay + dy * math.max(0, tmin)
+                            local ry1 = ay + dy * math.min(1, tmax)
+                            local rMinY, rMaxY = math.min(ry0, ry1), math.max(ry0, ry1)
+                            local bMinY = if b.floor == 0 then -1.0 else b.y - b.sy * 0.5
+                            local bMaxY = if b.floor == 0 then FLOOR_H + WALLH + 1.0 else b.y + b.sy * 0.5
+                            if rMaxY >= bMinY and rMinY <= bMaxY then
+                                return true
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return false
+end
+
+local function hasLineOfSight(self: Game, ax: number, az: number, bx: number, bz: number, ayOpt: number?, byOpt: number?): boolean
+    local ay = (ayOpt or 0) + 1.45
+    local by = (byOpt or ayOpt or 0) + 1.45
+    return not segmentBlocked3D(self, ax, ay, az, bx, by, bz)
 end
 
 local function navNodeForWorld(x: number, y: number, z: number): (number, number, number)
@@ -3579,19 +3658,20 @@ local LIGHT_INVESTIGATE_AT = 0.42 -- moderate exposure -> investigate the light
 local LIGHT_HUNT_AT = 1.0         -- left on too long in radius -> hunt
 local LIGHT_DECAY = 0.50          -- exposure decay/s when light is off or out of range
 
--- is the thing inside the player's direct flashlight cone with clear line of sight?
+-- is the thing inside the player's direct 3D flashlight cone with clear line of sight?
 local function inBeam(self: Game): boolean
-    if not self.flashOn or self.hidden or math.abs(self.mpos.y - self.pos.y) > 2.2 then
+    if not self.flashOn or self.hidden then
         return false
     end
     local dx = self.mpos.x - self.pos.x
+    local dy = self.mpos.y - self.pos.y
     local dz = self.mpos.z - self.pos.z
-    local d = math.sqrt(dx * dx + dz * dz)
+    local d = math.sqrt(dx * dx + dy * dy + dz * dz)
     if d > LIGHT_BEAM_MAX or d < 0.001 then
         return false
     end
-    local fx, fz = math.sin(self.yaw), math.cos(self.yaw)
-    local dot = (dx * fx + dz * fz) / d
+    local fwd = camBasis(self.yaw, self.pitch)
+    local dot = (dx * fwd.x + dy * fwd.y + dz * fwd.z) / d
     if dot <= math.cos(BEAM_HALF) then
         return false
     end
@@ -3599,34 +3679,36 @@ local function inBeam(self: Game): boolean
 end
 
 -- how strongly the monster currently sees your flashlight (0 = none).
--- Checks direct beam on the monster as well as lit beam points or close spill
--- inside LIGHT_DETECT_R with unobstructed line of sight.
+-- Checks direct 3D beam on the monster as well as lit beam points or close spill
+-- inside LIGHT_DETECT_R with unobstructed 3D line of sight.
 local function senseLight(self: Game, pd: number, losPlayer: boolean): (number, number, number)
-    if not self.flashOn or self.hidden or math.abs(self.mpos.y - self.pos.y) > 2.2 then
+    if not self.flashOn or self.hidden then
         return 0, 0, 0
     end
+    local dy = self.mpos.y - self.pos.y
+    local pd3 = math.sqrt(pd * pd + dy * dy)
     if inBeam(self) then
-        local rate = 0.55 + 0.75 * (1 - clampN(pd / LIGHT_BEAM_MAX, 0, 1))
+        local rate = 0.55 + 0.75 * (1 - clampN(pd3 / LIGHT_BEAM_MAX, 0, 1))
         return rate, self.pos.x, self.pos.z
     end
-    local fx, fz = math.sin(self.yaw), math.cos(self.yaw)
+    local fwd = camBasis(self.yaw, self.pitch)
     local hitFrac = segmentBlocked(self, self.pos.x, self.pos.z,
-        self.pos.x + fx * LIGHT_BEAM_MAX, self.pos.z + fz * LIGHT_BEAM_MAX, 0, self.pos.y)
+        self.pos.x + fwd.x * LIGHT_BEAM_MAX, self.pos.z + fwd.z * LIGHT_BEAM_MAX, 0, self.pos.y)
     local hitD = (hitFrac or 1) * LIGHT_BEAM_MAX
     local bestD = LIGHT_DETECT_R + 1
     local bestLx, bestLz = 0, 0
-    -- check beam mid-point, lit wall/floor spot, and close player lantern spill
-    local cands: { { number } } = {
-        { self.pos.x + fx * (hitD * 0.5), self.pos.z + fz * (hitD * 0.5) },
-        { self.pos.x + fx * math.max(0.1, hitD - 0.15), self.pos.z + fz * math.max(0.1, hitD - 0.15) },
-    }
-    if pd < LIGHT_CLOSE_R then
-        cands[#cands + 1] = { self.pos.x, self.pos.z }
+    local cands: { { number } } = {}
+    for _, stepD in { hitD * 0.5, math.max(0.1, hitD - 0.15) } do
+        local cx, cz = self.pos.x + fwd.x * stepD, self.pos.z + fwd.z * stepD
+        cands[#cands + 1] = { cx, cz, math.max(groundY(cx, cz, self.pos.y), self.pos.y + fwd.y * stepD) }
+    end
+    if pd3 < LIGHT_CLOSE_R then
+        cands[#cands + 1] = { self.pos.x, self.pos.z, self.pos.y }
     end
     for _, pt in cands do
-        local lx, lz = pt[1], pt[2]
-        local d = dist2(self.mpos.x, self.mpos.z, lx, lz)
-        if d <= LIGHT_DETECT_R and d < bestD and hasLineOfSight(self, self.mpos.x, self.mpos.z, lx, lz, self.mpos.y, self.pos.y) then
+        local lx, lz, ly = pt[1], pt[2], pt[3]
+        local d = math.sqrt(dist2(self.mpos.x, self.mpos.z, lx, lz) ^ 2 + (self.mpos.y - ly) ^ 2)
+        if d <= LIGHT_DETECT_R and d < bestD and hasLineOfSight(self, self.mpos.x, self.mpos.z, lx, lz, self.mpos.y, ly) then
             bestD = d
             bestLx, bestLz = lx, lz
         end
@@ -3635,7 +3717,7 @@ local function senseLight(self: Game, pd: number, losPlayer: boolean): (number, 
         return 0, 0, 0
     end
     local rate = 0.38 + 0.72 * (1 - bestD / LIGHT_DETECT_R)
-    if losPlayer and pd < LIGHT_DETECT_R then
+    if losPlayer and pd3 < LIGHT_DETECT_R then
         return rate, self.pos.x, self.pos.z
     end
     return rate, bestLx, bestLz
@@ -3668,6 +3750,8 @@ local function setMonsterState(self: Game, s: number, target: Vec3?)
     self.mstateT = 0
     self.mangle = 0
     self.mStuckT = 0
+    self.mProgPos = v3(self.mpos.x, self.mpos.y, self.mpos.z)
+    self.mNoProgT = 0
     if target ~= nil then
         self.mtarget = target
     end
@@ -3729,30 +3813,23 @@ local function moveMonster(self: Game, dir: number, speed: number, dt: number)
         end
     end
     local moved = dist2(px, pz, nx, nz)
-    if speed > 0 and moved < speed * dt * 0.55 then
-        -- Snagged on an edge or closed dynamic door: probe left/right to rotate toward clear space
-        self.mStuckT += dt
-        if self.mStuckT > 0.22 then
-            self.mStuckT = 0
-            local dirSign
-            if self.mangle ~= 0 then
-                dirSign = if self.mangle > 0 then 1 else -1
-            else
-                local hR = segmentBlocked(self, px, pz, px + math.cos(dir + 0.70) * 1.1, pz + math.sin(dir + 0.70) * 1.1, MON_R - 0.05, self.mpos.y)
-                local hL = segmentBlocked(self, px, pz, px + math.cos(dir - 0.70) * 1.1, pz + math.sin(dir - 0.70) * 1.1, MON_R - 0.05, self.mpos.y)
-                if hR == nil then
-                    dirSign = 1
-                elseif hL == nil then
-                    dirSign = -1
-                else
-                    dirSign = if hR >= hL then 1 else -1
-                end
-            end
-            self.mangle = clampN(self.mangle + dirSign * math.rad(35), -math.rad(135), math.rad(135))
-        end
-    elseif speed > 0 and moved > speed * dt * 0.82 then
+    local aheadClear = segmentBlocked(self, nx, nz,
+        nx + math.cos(dir) * 0.9, nz + math.sin(dir) * 0.9, MON_R - 0.05, self.mpos.y) == nil
+    if aheadClear or (speed > 0 and moved > speed * dt * 0.70) then
         self.mStuckT = 0
-        self.mangle = lerp(self.mangle, 0, 1 - math.exp(-4 * dt))
+        self.mangle = lerp(self.mangle, 0, 1 - math.exp(-8 * dt))
+    elseif speed > 0 and moved < speed * dt * 0.55 then
+        -- Snagged on an edge or closed dynamic door: bounded lateral slide (±75° max so it never turns 135° backwards)
+        self.mStuckT += dt
+        if self.mStuckT > 0.75 then
+            self.mStuckT = 0
+            self.mangle = 0
+        elseif self.mStuckT > 0.22 then
+            local hR = segmentBlocked(self, px, pz, px + math.cos(dir + 0.70) * 1.1, pz + math.sin(dir + 0.70) * 1.1, MON_R - 0.05, self.mpos.y)
+            local hL = segmentBlocked(self, px, pz, px + math.cos(dir - 0.70) * 1.1, pz + math.sin(dir - 0.70) * 1.1, MON_R - 0.05, self.mpos.y)
+            local dirSign = if hR == nil then 1 elseif hL == nil then -1 elseif hR >= hL then 1 else -1
+            self.mangle = clampN(self.mangle + dirSign * math.rad(35), -math.rad(75), math.rad(75))
+        end
     end
     self.mpos.x = nx
     self.mpos.z = nz
@@ -3776,7 +3853,7 @@ local function updateMonster(self: Game, dt: number)
     self.mstateT += dt
 
     local pd = dist2(self.mpos.x, self.mpos.z, self.pos.x, self.pos.z)
-    local sameHeight = math.abs(self.mpos.y - self.pos.y) < 1.3
+    local sameHeight = math.abs(self.mpos.y - self.pos.y) < 1.35
     -- Hiding is safe: vanish into cover and drop the Wraith out of chase into investigation/patrol
     local visible = not self.hidden
     if visible and sameHeight and pd < CATCH_DIST then
@@ -3786,13 +3863,16 @@ local function updateMonster(self: Game, dt: number)
 
     local losPlayer = hasLineOfSight(self, self.mpos.x, self.mpos.z, self.pos.x, self.pos.z, self.mpos.y, self.pos.y)
 
-    -- 1) sound: walking/running too fast for too long within hearing range on same floor
+    -- 1) sound: walking/running too fast for too long within hearing range (including across open stairwell)
     local hearR = if losPlayer then HEAR_OPEN else HEAR_WALL
-    local hearingFast = sameHeight and self.noiseLevel >= 1 and pd < hearR
+    local hearingFast = (sameHeight or losPlayer) and self.noiseLevel >= 1 and pd < hearR
     if hearingFast then
         if self.mstate == MSTATE.patrol or self.mstate == MSTATE.search then
             setMonsterState(self, MSTATE.investigate, v3(self.pos.x, self.pos.y, self.pos.z))
         elseif self.mstate == MSTATE.investigate then
+            if dist2(self.mtarget.x, self.mtarget.z, self.pos.x, self.pos.z) > 1.5 then
+                self.mangle = 0
+            end
             self.mtarget = v3(self.pos.x, self.pos.y, self.pos.z)
             self.mlistenT = 0
             if pd < 7.0 then
@@ -3800,11 +3880,14 @@ local function updateMonster(self: Game, dt: number)
                 sfxAt(self, "huntCue", self.mpos.x, self.mpos.z, 30, 1.0, self.mpos.y)
             end
         else
+            if dist2(self.mtarget.x, self.mtarget.z, self.pos.x, self.pos.z) > 1.5 then
+                self.mangle = 0
+            end
             self.mtarget = v3(self.pos.x, self.pos.y, self.pos.z)
         end
     end
 
-    -- 2) light: builds exposure while your light is inside its detection radius + LOS
+    -- 2) light: builds exposure while your light is inside its detection radius + 3D LOS
     local lightRate, ltx, ltz = senseLight(self, pd, losPlayer)
     if lightRate > 0 then
         self.lightExposure = math.min(1, self.lightExposure + lightRate * dt)
@@ -3814,12 +3897,18 @@ local function updateMonster(self: Game, dt: number)
                 setMonsterState(self, MSTATE.hunt, v3(ltx, self.pos.y, ltz))
                 sfxAt(self, "huntCue", self.mpos.x, self.mpos.z, 30, 1.0, self.mpos.y)
             else
+                if dist2(self.mtarget.x, self.mtarget.z, ltx, ltz) > 1.5 then
+                    self.mangle = 0
+                end
                 self.mtarget = v3(ltx, self.pos.y, ltz)
             end
         elseif self.lightExposure >= LIGHT_INVESTIGATE_AT then
             if self.mstate == MSTATE.patrol or self.mstate == MSTATE.search then
                 setMonsterState(self, MSTATE.investigate, v3(ltx, self.pos.y, ltz))
             elseif self.mstate == MSTATE.investigate then
+                if dist2(self.mtarget.x, self.mtarget.z, ltx, ltz) > 1.5 then
+                    self.mangle = 0
+                end
                 self.mtarget = v3(ltx, self.pos.y, ltz)
                 self.mlistenT = 0
             end
@@ -3875,14 +3964,18 @@ local function updateMonster(self: Game, dt: number)
             local sx, sz = nextMazeStep(self, self.mpos.x, self.mpos.y, self.mpos.z, self.mtarget.x, self.mtarget.y, self.mtarget.z)
             dir, speed = math.atan2(sz - self.mpos.z, sx - self.mpos.x), MON_SPEED[MSTATE.hunt]
         end
-    else -- search: sweep around the last known spot briefly, then leave the room
+    else -- search: sweep around the last known spot briefly while steering clear of walls/corners
         self.mSwirlT += dt
         if self.mSwirlT > 4.2 then
             setMonsterState(self, MSTATE.patrol)
             self.mtarget = pickWaypoint(self, 9.0)
         else
             local base = math.atan2(self.mtarget.z - self.mpos.z, self.mtarget.x - self.mpos.x)
-            dir, speed = base + self.mSwirlT * 1.1, MON_SPEED[MSTATE.search]
+            local ang = base + self.mSwirlT * 1.1
+            local wx = self.mpos.x + math.cos(ang) * 2.0
+            local wz = self.mpos.z + math.sin(ang) * 2.0
+            local sx, sz = steerAroundProps(self, self.mpos.x, self.mpos.z, wx, wz, self.mpos.y)
+            dir, speed = math.atan2(sz - self.mpos.z, sx - self.mpos.x), MON_SPEED[MSTATE.search]
         end
     end
 
@@ -3893,6 +3986,32 @@ local function updateMonster(self: Game, dt: number)
         self.mheadYaw = angleLerp(self.mheadYaw, faceYaw, 1 - math.exp(-8 * dt))
     end
     moveMonster(self, moveDir, speed, dt)
+
+    if speed > 0 then
+        if dist2(self.mpos.x, self.mpos.z, self.mProgPos.x, self.mProgPos.z) > 0.45
+            or math.abs(self.mpos.y - self.mProgPos.y) > 0.45 then
+            self.mProgPos = v3(self.mpos.x, self.mpos.y, self.mpos.z)
+            self.mNoProgT = 0
+        else
+            self.mNoProgT += dt
+            if self.mNoProgT > 1.35 then
+                self.mangle = 0
+                self.mStuckT = 0
+                self.mNoProgT = 0
+                self.mProgPos = v3(self.mpos.x, self.mpos.y, self.mpos.z)
+                if self.mstate == MSTATE.patrol then
+                    self.mtarget = pickWaypoint(self, 6.0)
+                    self.mstateT = 0
+                elseif self.mstate == MSTATE.search or self.mstate == MSTATE.investigate
+                    or (self.mstate == MSTATE.hunt and lightRate == 0 and not hearingFast) then
+                    setMonsterState(self, MSTATE.patrol, pickWaypoint(self, 9.0))
+                end
+            end
+        end
+    else
+        self.mNoProgT = 0
+        self.mProgPos = v3(self.mpos.x, self.mpos.y, self.mpos.z)
+    end
 
     -- heavy rhythmic footfall, matched to animFreq step intervals
     local stride = 1.08
