@@ -1559,7 +1559,7 @@ local function updateWraithAnim(self: Game, dt: number)
     if self.phase == PHASE.dead then
         targetHunch, targetStride, targetReach, targetTilt, targetFreq, targetCrawl = 0.18, 0.05, 1.45, 0.16, 0.0, 0.0
     elseif self.mstate == MSTATE.hunt then
-        targetHunch, targetStride, targetReach, targetTilt, targetFreq, targetCrawl = 0.20, 0.88, 0.10, 0.12, 9.4, 0.0
+        targetHunch, targetStride, targetReach, targetTilt, targetFreq, targetCrawl = 0.24, 0.72, 0.10, 0.0, 9.0, 0.0
     elseif self.mstate == MSTATE.investigate then
         targetHunch, targetStride, targetReach, targetTilt, targetFreq, targetCrawl = 0.56, 0.72, 1.50, 0.22, 7.8, 1.0
     elseif self.mstate == MSTATE.search then
@@ -1603,43 +1603,43 @@ local function evalWraithPose(self: Game)
     local sL, cL = math.sin(phL), math.cos(phL)
     local sR, cR = math.sin(phR), math.cos(phR)
 
-    -- Pelvis / spine: horizontal predator posture when crawling, upright athletic lean when sprinting
-    local hipPitch = lerp(0.12, 0.88, c)
-    local hipYaw = lerp(0.18, 0.14, c) * sPh
-    local hipRoll = -lerp(0.10, 0.14, c) * sPh
+    -- Pelvis / spine: horizontal predator posture when crawling, dead-steady forward lean when sprinting
+    local hipPitch = lerp(0.14, 0.88, c)
+    local hipYaw = lerp(0.06, 0.14, c) * sPh
+    local hipRoll = -0.14 * c * sPh
 
-    -- Hind legs: kneeling digitigrade drive in crawl, full human stride in upright pursuit
-    local lLegU = -0.10 - stride * sL
-    local rLegU = -0.10 - stride * sR
+    -- Hind legs: kneeling digitigrade drive in crawl, tight human sprint drive in pursuit
+    local lLegU = -0.06 - stride * sL
+    local rLegU = -0.06 - stride * sR
     local lLegC = -1.34 - stride * 0.52 * sL
     local rLegC = -1.34 - stride * 0.52 * sR
     local lLeg = lerp(lLegU, lLegC, c)
     local rLeg = lerp(rLegU, rLegC, c)
-    local lHipRoll = lerp(-0.04, 0.08, c)
-    local rHipRoll = lerp(0.04, -0.08, c)
-    local lHipYaw = 0.05 * u
-    local rHipYaw = -0.05 * u
+    local lHipRoll = lerp(-0.03, 0.08, c)
+    local rHipRoll = lerp(0.03, -0.08, c)
+    local lHipYaw = 0.03 * u
+    local rHipYaw = -0.03 * u
 
-    local lKneeU = 0.18 + stride * 1.15 * math.max(0, cL) + 0.30 * math.max(0, math.sin(phL - 0.45))
-    local rKneeU = 0.18 + stride * 1.15 * math.max(0, cR) + 0.30 * math.max(0, math.sin(phR - 0.45))
+    local lKneeU = 0.16 + stride * 1.05 * math.max(0, cL) + 0.22 * math.max(0, math.sin(phL - 0.45))
+    local rKneeU = 0.16 + stride * 1.05 * math.max(0, cR) + 0.22 * math.max(0, math.sin(phR - 0.45))
     local lKneeC = 1.62 + stride * 0.55 * math.max(0, cL)
     local rKneeC = 1.62 + stride * 0.55 * math.max(0, cR)
     local lKnee = lerp(lKneeU, lKneeC, c)
     local rKnee = lerp(rKneeU, rKneeC, c)
-    local lFootBend = lerp(0.28 * math.sin(phL - 0.6), -0.45 - 0.25 * sL, c)
-    local rFootBend = lerp(0.28 * math.sin(phR - 0.6), -0.45 - 0.25 * sR, c)
+    local lFootBend = lerp(0.24 * math.sin(phL - 0.6), -0.45 - 0.25 * sL, c)
+    local rFootBend = lerp(0.24 * math.sin(phR - 0.6), -0.45 - 0.25 * sR, c)
 
-    -- Spine: supple lateral animal slink when crawling, clean counter-rotation when sprinting
-    local hunch = self.animHunch + 0.05 * c * math.cos(2 * ph) + 0.04 * u * math.cos(2 * ph - 0.7)
-    local spineTwist = -lerp(0.28, 0.22, c) * sPh + 0.05 * u * chaos(t, 4.7, 9.3, 14.1)
-    local spineRoll = lerp(0.07, 0.10, c) * cPh + 0.04 * c * math.sin(t * 0.8)
-    local upperTwist = -lerp(0.32, 0.24, c) * sPh + 0.05 * u * chaos(t - 0.05, 4.7, 9.3, 14.1)
+    -- Spine: supple lateral animal slink when crawling, locked forward stability when sprinting
+    local hunch = self.animHunch + 0.05 * c * math.cos(2 * ph) + 0.02 * u * math.cos(2 * ph - 0.7)
+    local spineTwist = -lerp(0.08, 0.22, c) * sPh
+    local spineRoll = 0.10 * c * cPh + 0.04 * c * math.sin(t * 0.8)
+    local upperTwist = -lerp(0.10, 0.24, c) * sPh
     local upperRoll = spineRoll * 0.85
 
-    local lShLift = lerp(0.10, 0.14, c) - 0.10 * sPh
-    local rShLift = -lerp(0.10, 0.14, c) + 0.10 * sPh
-    local lShFwd = 0.18 * u * (-sPh) + 0.14 * c * (-sR) + 0.06
-    local rShFwd = 0.18 * u * sPh + 0.14 * c * (-sL) + 0.06
+    local lShLift = 0.14 * c - 0.10 * c * sPh
+    local rShLift = -0.14 * c + 0.10 * c * sPh
+    local lShFwd = 0.05 * u * (-sPh) + 0.14 * c * (-sR) + 0.08
+    local rShFwd = 0.05 * u * sPh + 0.14 * c * (-sL) + 0.08
 
     local lArmF, rArmF, lArmOut, rArmOut, lArmTwist, rArmTwist
     local lElbow, rElbow, lElbowLat, rElbowLat, lHandPitch, rHandPitch, lHandRoll, rHandRoll
@@ -1652,11 +1652,11 @@ local function evalWraithPose(self: Game)
         lHandPitch, rHandPitch = 0.20 * math.sin(t * 28), -0.20 * math.cos(t * 31)
         lHandRoll, rHandRoll = 0.15 * math.sin(t * 23), 0.15 * math.cos(t * 25)
     else
-        -- Upright human sprint (c=0): tight tucked arms pumping cleanly fore-and-aft beside ribs
-        local lArmFU = 0.10 + 0.58 * sL
-        local rArmFU = 0.10 + 0.58 * sR
-        local lElbowU = -1.22 + 0.34 * sL
-        local rElbowU = -1.22 + 0.34 * sR
+        -- Upright predator sprint (c=0): arms coiled taut back & low beside hips (no alternating hand flopping)
+        local lArmFU = 0.26 + 0.06 * sL
+        local rArmFU = 0.26 + 0.06 * sR
+        local lElbowU = -0.48 + 0.06 * sL
+        local rElbowU = -0.48 + 0.06 * sR
 
         -- Quadruped animal crawl (c=1): diagonal forelimb stride reaching straight down to floor
         local ampArmC = stride * 0.72
@@ -1667,32 +1667,32 @@ local function evalWraithPose(self: Game)
 
         lArmF = lerp(lArmFU, lArmFC, c)
         rArmF = lerp(rArmFU, rArmFC, c)
-        lArmOut = lerp(-0.36, -0.06, c)
-        rArmOut = lerp(0.36, 0.06, c)
-        lArmTwist = lerp(0.10 * sL, -0.06 * sR, c)
-        rArmTwist = lerp(-0.10 * sR, 0.06 * sL, c)
+        lArmOut = lerp(-0.28, -0.06, c)
+        rArmOut = lerp(0.28, 0.06, c)
+        lArmTwist = lerp(0.05 * sL, -0.06 * sR, c)
+        rArmTwist = lerp(-0.05 * sR, 0.06 * sL, c)
         lElbow = lerp(lElbowU, lElbowC, c)
         rElbow = lerp(rElbowU, rElbowC, c)
         lElbowLat = lerp(-0.04, 0.04, c)
         rElbowLat = lerp(0.04, -0.04, c)
-        lHandPitch = lerp(-0.14 + 0.18 * math.cos(phL - 0.4), 0.95 - 0.35 * math.max(0, cR), c)
-        rHandPitch = lerp(-0.14 + 0.18 * math.cos(phR - 0.4), 0.95 - 0.35 * math.max(0, cL), c)
-        lHandRoll = lerp(0.08 * sL, 0.08 * math.sin(phR), c)
-        rHandRoll = lerp(-0.08 * sR, -0.08 * math.sin(phL), c)
+        lHandPitch = lerp(0.22, 0.95 - 0.35 * math.max(0, cR), c)
+        rHandPitch = lerp(0.22, 0.95 - 0.35 * math.max(0, cL), c)
+        lHandRoll = lerp(0.04 * sL, 0.08 * math.sin(phR), c)
+        rHandRoll = lerp(-0.04 * sR, -0.08 * math.sin(phL), c)
     end
 
-    -- Head & neck: crane neck up while crawling so eyes lock straight ahead down the corridor
+    -- Head & neck: crane neck up while crawling; lock skull dead-still onto prey when sprinting
     local snapBurst = math.pow(math.max(0, math.sin(t * 0.85)), 12) * math.sin(t * 21)
     local headYaw = if searching then 0.56 * math.sin(t * 1.4) + 0.14 * snapBurst
         elseif dead then 0.08 * math.sin(t * 43)
-        elseif hunting then 0.08 * chaos(t, 4.3, 8.9, 15.1) - hipYaw * 0.4
+        elseif hunting then 0
         else 0.18 * math.sin(t * 0.55) + 0.16 * snapBurst
-    local headTilt = if hunting then 0.14 * math.sin(t * 1.5)
+    local headTilt = if hunting then 0
         elseif dead then 0.16 * math.sin(t * 37)
         else self.animTilt * math.sin(t * 0.6 + 0.5) + 0.18 * snapBurst
-    local neckNod = -0.15 * u - 0.56 * c
-    local headNod = -0.14 * u - 0.62 * c
-        + (if dead then 0.25 elseif hunting then 0.04 * math.sin(2 * ph) else 0.06 * math.sin(2 * ph))
+    local neckNod = -0.18 * u - 0.56 * c
+    local headNod = -0.16 * u - 0.62 * c
+        + (if dead then 0.25 elseif hunting then 0.02 * math.sin(2 * ph) else 0.06 * math.sin(2 * ph))
 
     local tmp = Mat4.identity()
     for i = 1, #bones do
@@ -2557,7 +2557,7 @@ local function drawScene(self: Game, renderer: Renderer)
         local bob = -0.45 * self.animCrawl * wraithScale
         if moving then
             if self.mstate == MSTATE.hunt then
-                bob += 0.04 - 0.18 * impactCompress
+                bob += 0.02 - 0.06 * impactCompress
             else
                 bob += -0.05 * impactCompress
             end
@@ -2567,10 +2567,9 @@ local function drawScene(self: Game, renderer: Renderer)
             bob = -0.26
         end
         local sy, cy = math.sin(mYaw), math.cos(mYaw)
-        -- Subtle weight shift perpendicular to heading instead of jittery weaving
-        local weightShift = if moving and self.mstate == MSTATE.hunt
-            then 0.06 * math.sin(ph)
-            elseif moving then 0.04 * math.sin(ph)
+        -- Lateral weight sway only during low animal crawl; sprint keeps the torso rock-steady
+        local weightShift = if moving and self.mstate ~= MSTATE.hunt
+            then 0.03 * math.sin(ph) * self.animCrawl
             else 0
         Vector.xyz(mx + cy * weightShift, wyBase + bob, mz - sy * weightShift):writeVec4(self.wraithUboStag, 0, wraithScale)
         Vector.xyz(sy, cy, self.time):writeVec4(self.wraithUboStag, 16, scareFlash)
