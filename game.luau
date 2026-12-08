@@ -57,6 +57,12 @@ type LocalMesh = {
     mf: { number },
     count: number,
 }
+type AnimClip = {
+    buf: buffer,
+    frames: number,
+    bones: number,
+    dur: number,
+}
 type Closet = {
     pos: Vec3,
     faceYaw: number,
@@ -194,6 +200,10 @@ type Game = {
     wraithBones: { WraithBone }?,
     wraithWorld: { Mat4 },
     wraithSkin: { Mat4 },
+    wraithCrawl: AnimClip?,
+    wraithRun: AnimClip?,
+    crawlTime: number,
+    runTime: number,
     viewMeshes: { [string]: LocalMesh }?,
     animPhase: number,
     animHunch: number,
@@ -1518,6 +1528,115 @@ local function axisAngleMat4(ax: { number }, rad: number): Mat4
     )
 end
 
+local Anim = {}
+
+function Anim.quatMat4(x: number, y: number, z: number, w: number): Mat4
+    local xx, yy, zz = x * x, y * y, z * z
+    local xy, xz, yz = x * y, x * z, y * z
+    local wx, wy, wz = w * x, w * y, w * z
+    return Mat4.values(
+        1 - 2 * (yy + zz), 2 * (xy + wz),     2 * (xz - wy),     0,
+        2 * (xy - wz),     1 - 2 * (xx + zz), 2 * (yz + wx),     0,
+        2 * (xz + wy),     2 * (yz - wx),     1 - 2 * (xx + yy), 0,
+        0, 0, 0, 1
+    )
+end
+
+function Anim.mat4ToQuat(m: Mat4): (number, number, number, number)
+    local tr = m.m11 + m.m22 + m.m33
+    local x, y, z, w
+    if tr > 0 then
+        local s = math.sqrt(tr + 1) * 2
+        w = 0.25 * s
+        x = (m.m23 - m.m32) / s
+        y = (m.m31 - m.m13) / s
+        z = (m.m12 - m.m21) / s
+    elseif m.m11 > m.m22 and m.m11 > m.m33 then
+        local s = math.sqrt(1 + m.m11 - m.m22 - m.m33) * 2
+        w = (m.m23 - m.m32) / s
+        x = 0.25 * s
+        y = (m.m21 + m.m12) / s
+        z = (m.m31 + m.m13) / s
+    elseif m.m22 > m.m33 then
+        local s = math.sqrt(1 + m.m22 - m.m11 - m.m33) * 2
+        w = (m.m31 - m.m13) / s
+        x = (m.m21 + m.m12) / s
+        y = 0.25 * s
+        z = (m.m32 + m.m23) / s
+    else
+        local s = math.sqrt(1 + m.m33 - m.m11 - m.m22) * 2
+        w = (m.m12 - m.m21) / s
+        x = (m.m31 + m.m13) / s
+        y = (m.m32 + m.m23) / s
+        z = 0.25 * s
+    end
+    local n = math.sqrt(x * x + y * y + z * z + w * w)
+    if n < 1e-6 then
+        return 0, 0, 0, 1
+    end
+    return x / n, y / n, z / n, w / n
+end
+
+function Anim.nlerpQuat(x0: number, y0: number, z0: number, w0: number,
+    x1: number, y1: number, z1: number, w1: number, a: number): (number, number, number, number)
+    if x0 * x1 + y0 * y1 + z0 * z1 + w0 * w1 < 0 then
+        x1, y1, z1, w1 = -x1, -y1, -z1, -w1
+    end
+    local x = x0 + (x1 - x0) * a
+    local y = y0 + (y1 - y0) * a
+    local z = z0 + (z1 - z0) * a
+    local w = w0 + (w1 - w0) * a
+    local n = math.sqrt(x * x + y * y + z * z + w * w)
+    if n < 1e-6 then
+        return 0, 0, 0, 1
+    end
+    return x / n, y / n, z / n, w / n
+end
+
+function Anim.sampleParams(clip: AnimClip, time: number): (number, number, number)
+    local frames, dur = clip.frames, clip.dur
+    if frames <= 0 or dur <= 0 then
+        return 0, 0, 0
+    end
+    local u = ((time % dur) / dur) * frames
+    local f0 = math.floor(u) % frames
+    local f1 = (f0 + 1) % frames
+    return f0, f1, u - math.floor(u)
+end
+
+function Anim.sampleRoot(clip: AnimClip, time: number): (number, number)
+    local f0, f1, alpha = Anim.sampleParams(clip, time)
+    local stride = 16 + clip.bones * 16
+    local off0 = 16 + f0 * stride
+    local off1 = 16 + f1 * stride
+    local rx = lerp(buffer.readf32(clip.buf, off0), buffer.readf32(clip.buf, off1), alpha)
+    local ry = lerp(buffer.readf32(clip.buf, off0 + 4), buffer.readf32(clip.buf, off1 + 4), alpha)
+    return rx, ry
+end
+
+function Anim.sampleQuat(clip: AnimClip, f0: number, f1: number, alpha: number, i: number): (number, number, number, number)
+    local stride = 16 + clip.bones * 16
+    local qOff0 = 16 + f0 * stride + 16 + (i - 1) * 16
+    local qOff1 = 16 + f1 * stride + 16 + (i - 1) * 16
+    return Anim.nlerpQuat(
+        buffer.readf32(clip.buf, qOff0), buffer.readf32(clip.buf, qOff0 + 4), buffer.readf32(clip.buf, qOff0 + 8), buffer.readf32(clip.buf, qOff0 + 12),
+        buffer.readf32(clip.buf, qOff1), buffer.readf32(clip.buf, qOff1 + 4), buffer.readf32(clip.buf, qOff1 + 8), buffer.readf32(clip.buf, qOff1 + 12),
+        alpha
+    )
+end
+
+function Anim.loadClip(data: buffer): AnimClip?
+    if buffer.len(data) < 16 then
+        return nil
+    end
+    return {
+        buf = data,
+        frames = buffer.readu32(data, 0),
+        bones = buffer.readu32(data, 4),
+        dur = buffer.readf32(data, 8),
+    }
+end
+
 local function loadWraithSkel(buf: buffer): ({ WraithBone }, { Mat4 }, { Mat4 })
     local count = buffer.readu32(buf, 0)
     local bones: { WraithBone } = {}
@@ -1559,7 +1678,7 @@ local function updateWraithAnim(self: Game, dt: number)
     if self.phase == PHASE.dead then
         targetHunch, targetStride, targetReach, targetTilt, targetFreq, targetCrawl = 0.18, 0.05, 1.45, 0.16, 0.0, 0.0
     elseif self.mstate == MSTATE.hunt then
-        targetHunch, targetStride, targetReach, targetTilt, targetFreq, targetCrawl = 0.24, 0.78, 0.10, 0.05, 9.0, 0.0
+        targetHunch, targetStride, targetReach, targetTilt, targetFreq, targetCrawl = 0.22, 0.90, 0.10, 0.0, 9.6, 0.0
     elseif self.mstate == MSTATE.investigate then
         targetHunch, targetStride, targetReach, targetTilt, targetFreq, targetCrawl = 0.56, 0.72, 1.50, 0.22, 7.8, 1.0
     elseif self.mstate == MSTATE.search then
@@ -1576,6 +1695,21 @@ local function updateWraithAnim(self: Game, dt: number)
     self.animTilt = lerp(self.animTilt, targetTilt, k)
     self.animFreq = lerp(self.animFreq, targetFreq, k)
     self.animCrawl = lerp(self.animCrawl, targetCrawl, k)
+    local crawlRate = 1.45
+    if self.phase == PHASE.dead then
+        crawlRate = 0.0
+    elseif self.mstate == MSTATE.hunt then
+        crawlRate = 0.0
+    elseif self.mstate == MSTATE.investigate then
+        crawlRate = 2.6
+    elseif self.mstate == MSTATE.search then
+        crawlRate = 1.65
+    elseif isPatrolIdle then
+        crawlRate = 0.15
+    end
+    self.crawlTime += crawlRate * dt
+    local runRate = if self.mstate == MSTATE.hunt and self.phase == PHASE.play then 0.85 else 0.0
+    self.runTime += runRate * dt
     self.animPhase += self.animFreq * dt
 end
 
@@ -1603,43 +1737,43 @@ local function evalWraithPose(self: Game)
     local sL, cL = math.sin(phL), math.cos(phL)
     local sR, cR = math.sin(phR), math.cos(phR)
 
-    -- Pelvis / spine: horizontal predator posture when crawling, fluid counter-twisted sprint when chasing
-    local hipPitch = lerp(0.14, 0.88, c)
-    local hipYaw = lerp(0.12, 0.14, c) * sPh
-    local hipRoll = -lerp(0.035, 0.14, c) * sPh
+    -- Pelvis / spine: horizontal predator posture when crawling; athletic forward sprint lean matching reference
+    local hipPitch = lerp(0.24, 0.88, c)
+    local hipYaw = lerp(0.16, 0.14, c) * sPh
+    local hipRoll = -0.14 * c * sPh
 
-    -- Hind legs: kneeling digitigrade drive in crawl, fluid human sprint drive in pursuit
-    local lLegU = -0.08 - stride * sL
-    local rLegU = -0.08 - stride * sR
+    -- Hind legs: kneeling digitigrade drive in crawl; full human flight-and-contact stride in pursuit
+    local lLegU = -0.22 - stride * sL
+    local rLegU = -0.22 - stride * sR
     local lLegC = -1.34 - stride * 0.52 * sL
     local rLegC = -1.34 - stride * 0.52 * sR
     local lLeg = lerp(lLegU, lLegC, c)
     local rLeg = lerp(rLegU, rLegC, c)
-    local lHipRoll = lerp(-0.03, 0.08, c)
-    local rHipRoll = lerp(0.03, -0.08, c)
-    local lHipYaw = 0.04 * u
-    local rHipYaw = -0.04 * u
+    local lHipRoll = lerp(-0.02, 0.08, c)
+    local rHipRoll = lerp(0.02, -0.08, c)
+    local lHipYaw = 0.03 * u
+    local rHipYaw = -0.03 * u
 
-    local lKneeU = 0.18 + stride * 1.10 * math.max(0, cL) + 0.24 * math.max(0, math.sin(phL - 0.45))
-    local rKneeU = 0.18 + stride * 1.10 * math.max(0, cR) + 0.24 * math.max(0, math.sin(phR - 0.45))
+    local lKneeU = 0.25 + stride * 1.42 * math.max(0, math.cos(phL + 0.45)) + 0.46 * math.max(0, math.sin(phL - 0.55))
+    local rKneeU = 0.25 + stride * 1.42 * math.max(0, math.cos(phR + 0.45)) + 0.46 * math.max(0, math.sin(phR - 0.55))
     local lKneeC = 1.62 + stride * 0.55 * math.max(0, cL)
     local rKneeC = 1.62 + stride * 0.55 * math.max(0, cR)
     local lKnee = lerp(lKneeU, lKneeC, c)
     local rKnee = lerp(rKneeU, rKneeC, c)
-    local lFootBend = lerp(0.26 * math.sin(phL - 0.6), -0.45 - 0.25 * sL, c)
-    local rFootBend = lerp(0.26 * math.sin(phR - 0.6), -0.45 - 0.25 * sR, c)
+    local lFootBend = lerp(0.42 * sL - 0.22 * math.max(0, cL), -0.45 - 0.25 * sL, c)
+    local rFootBend = lerp(0.42 * sR - 0.22 * math.max(0, cR), -0.45 - 0.25 * sR, c)
 
-    -- Spine: supple lateral animal slink when crawling, smooth rotational counter-twist when sprinting
-    local hunch = self.animHunch + 0.05 * c * math.cos(2 * ph) + 0.03 * u * math.cos(2 * ph - 0.7)
-    local spineTwist = -lerp(0.14, 0.22, c) * sPh
-    local spineRoll = lerp(0.025, 0.10, c) * cPh + 0.04 * c * math.sin(t * 0.8)
-    local upperTwist = -lerp(0.16, 0.24, c) * sPh
+    -- Spine: supple lateral animal slink when crawling; clean rotational counter-twist (zero wobble) when sprinting
+    local hunch = self.animHunch + 0.05 * c * math.cos(2 * ph)
+    local spineTwist = -lerp(0.20, 0.22, c) * sPh
+    local spineRoll = 0.10 * c * cPh + 0.04 * c * math.sin(t * 0.8)
+    local upperTwist = -lerp(0.22, 0.24, c) * sPh
     local upperRoll = spineRoll * 0.85
 
-    local lShLift = 0.14 * c - lerp(0.03, 0.10, c) * sPh
-    local rShLift = -0.14 * c + lerp(0.03, 0.10, c) * sPh
-    local lShFwd = 0.14 * u * (-sPh) + 0.14 * c * (-sR) + 0.08
-    local rShFwd = 0.14 * u * sPh + 0.14 * c * (-sL) + 0.08
+    local lShLift = 0.14 * c - 0.10 * c * sPh
+    local rShLift = -0.14 * c + 0.10 * c * sPh
+    local lShFwd = 0.20 * u * (-sPh) + 0.14 * c * (-sR) + 0.08
+    local rShFwd = 0.20 * u * sPh + 0.14 * c * (-sL) + 0.08
 
     local lArmF, rArmF, lArmOut, rArmOut, lArmTwist, rArmTwist
     local lElbow, rElbow, lElbowLat, rElbowLat, lHandPitch, rHandPitch, lHandRoll, rHandRoll
@@ -1652,11 +1786,12 @@ local function evalWraithPose(self: Game)
         lHandPitch, rHandPitch = 0.20 * math.sin(t * 28), -0.20 * math.cos(t * 31)
         lHandRoll, rHandRoll = 0.15 * math.sin(t * 23), 0.15 * math.cos(t * 25)
     else
-        -- Upright sprint (c=0): fluid natural arm swing at hip height with delayed forearm/wrist trail
-        local lArmFU = 0.08 + 0.36 * sL
-        local rArmFU = 0.08 + 0.36 * sR
-        local lElbowU = -0.78 - 0.12 * cL
-        local rElbowU = -0.78 - 0.12 * cR
+        -- Upright human sprint (c=0) matched to running.mov:
+        -- sagittal elbow drive keeping claws below sternum height in front and sweeping behind hips in back
+        local lArmFU = 0.25 + 0.55 * sL
+        local rArmFU = 0.25 + 0.55 * sR
+        local lElbowU = -1.08 + 0.14 * sL
+        local rElbowU = -1.08 + 0.14 * sR
 
         -- Quadruped animal crawl (c=1): diagonal forelimb stride reaching straight down to floor
         local ampArmC = stride * 0.72
@@ -1667,77 +1802,118 @@ local function evalWraithPose(self: Game)
 
         lArmF = lerp(lArmFU, lArmFC, c)
         rArmF = lerp(rArmFU, rArmFC, c)
-        lArmOut = lerp(-0.28, -0.06, c)
-        rArmOut = lerp(0.28, 0.06, c)
-        lArmTwist = lerp(0.08 * sL, -0.06 * sR, c)
-        rArmTwist = lerp(-0.08 * sR, 0.06 * sL, c)
+        lArmOut = lerp(-0.32, -0.06, c)
+        rArmOut = lerp(0.32, 0.06, c)
+        -- Compensate rest upperChest asymmetry + A-pose forearm flare so both hands pump strictly parallel to ribs
+        lArmTwist = lerp(-0.18, -0.06 * sR, c)
+        rArmTwist = lerp(0.06, 0.06 * sL, c)
         lElbow = lerp(lElbowU, lElbowC, c)
         rElbow = lerp(rElbowU, rElbowC, c)
-        lElbowLat = lerp(-0.04, 0.04, c)
-        rElbowLat = lerp(0.04, -0.04, c)
-        lHandPitch = lerp(0.08 + 0.16 * math.cos(phL - 0.5), 0.95 - 0.35 * math.max(0, cR), c)
-        rHandPitch = lerp(0.08 + 0.16 * math.cos(phR - 0.5), 0.95 - 0.35 * math.max(0, cL), c)
-        lHandRoll = lerp(0.06 * sL, 0.08 * math.sin(phR), c)
-        rHandRoll = lerp(-0.06 * sR, -0.08 * math.sin(phL), c)
+        lElbowLat = lerp(-0.22, 0.04, c)
+        rElbowLat = lerp(0.16, -0.04, c)
+        lHandPitch = lerp(-0.08 + 0.14 * math.cos(phL - 0.4), 0.95 - 0.35 * math.max(0, cR), c)
+        rHandPitch = lerp(-0.08 + 0.14 * math.cos(phR - 0.4), 0.95 - 0.35 * math.max(0, cL), c)
+        lHandRoll = lerp(0.04 * sL, 0.08 * math.sin(phR), c)
+        rHandRoll = lerp(-0.04 * sR, -0.08 * math.sin(phL), c)
     end
 
-    -- Head & neck: crane neck up while crawling; subtle alive lock-on when sprinting
+    -- Head & neck: crane neck up while crawling; steady forward focus counteracting torso lean when sprinting
     local snapBurst = math.pow(math.max(0, math.sin(t * 0.85)), 12) * math.sin(t * 21)
     local headYaw = if searching then 0.56 * math.sin(t * 1.4) + 0.14 * snapBurst
         elseif dead then 0.08 * math.sin(t * 43)
-        elseif hunting then 0.04 * math.sin(t * 2.1) - hipYaw * 0.35
+        elseif hunting then -hipYaw * 0.35
         else 0.18 * math.sin(t * 0.55) + 0.16 * snapBurst
-    local headTilt = if hunting then 0.05 * math.sin(t * 1.1)
+    local headTilt = if hunting then 0
         elseif dead then 0.16 * math.sin(t * 37)
         else self.animTilt * math.sin(t * 0.6 + 0.5) + 0.18 * snapBurst
-    local neckNod = -0.18 * u - 0.56 * c
-    local headNod = -0.16 * u - 0.62 * c
-        + (if dead then 0.25 elseif hunting then 0.05 * math.sin(2 * ph) else 0.06 * math.sin(2 * ph))
+    local neckNod = -0.22 * u - 0.56 * c
+    local headNod = -0.18 * u - 0.62 * c
+        + (if dead then 0.25 elseif hunting then 0.04 * math.cos(2 * ph) else 0.06 * math.sin(2 * ph))
+
+    local cClip = self.wraithCrawl
+    local rClip = self.wraithRun
+    local hasCrawl = cClip ~= nil and cClip.bones == #bones
+    local hasRun = rClip ~= nil and rClip.bones == #bones
+    local cf0, cf1, cAlpha = 0, 0, 0
+    if hasCrawl and cClip ~= nil and c > 0.005 then
+        cf0, cf1, cAlpha = Anim.sampleParams(cClip, self.crawlTime)
+    end
+    local rf0, rf1, rAlpha = 0, 0, 0
+    if hasRun and rClip ~= nil and not dead and c < 0.995 then
+        rf0, rf1, rAlpha = Anim.sampleParams(rClip, self.runTime)
+    end
 
     local tmp = Mat4.identity()
     for i = 1, #bones do
         local b = bones[i]
         local delta: Mat4? = nil
-        if i == JB.hips then
-            delta = axisAngleMat4(b.axX, hipPitch) * axisAngleMat4(b.axY, hipYaw) * axisAngleMat4(b.axZ, hipRoll)
-        elseif i == JB.spine1 or i == JB.spine2 then
-            delta = axisAngleMat4(b.axX, hunch * 0.28) * axisAngleMat4(b.axY, spineTwist * 0.35) * axisAngleMat4(b.axZ, spineRoll * 0.45)
-        elseif i == JB.chest then
-            delta = axisAngleMat4(b.axX, hunch * 0.24) * axisAngleMat4(b.axY, upperTwist * 0.50) * axisAngleMat4(b.axZ, upperRoll * 0.50)
-        elseif i == JB.upperChest then
-            delta = axisAngleMat4(b.axX, hunch * 0.20) * axisAngleMat4(b.axY, upperTwist * 0.55) * axisAngleMat4(b.axZ, upperRoll * 0.35)
-        elseif i == JB.neck then
-            delta = axisAngleMat4(b.axX, neckNod) * axisAngleMat4(b.axY, headYaw * 0.4) * axisAngleMat4(b.axZ, headTilt * 0.4)
-        elseif i == JB.head then
-            delta = axisAngleMat4(b.axX, headNod) * axisAngleMat4(b.axY, headYaw * 0.6) * axisAngleMat4(b.axZ, headTilt * 0.6)
-        elseif i == JB.lThigh then
-            delta = axisAngleMat4(b.axX, lLeg) * axisAngleMat4(b.axZ, lHipRoll) * axisAngleMat4(b.axY, lHipYaw)
-        elseif i == JB.rThigh then
-            delta = axisAngleMat4(b.axX, rLeg) * axisAngleMat4(b.axZ, rHipRoll) * axisAngleMat4(b.axY, rHipYaw)
-        elseif i == JB.lShin then
-            delta = axisAngleMat4(b.axX, lKnee)
-        elseif i == JB.rShin then
-            delta = axisAngleMat4(b.axX, rKnee)
-        elseif i == JB.lFoot then
-            delta = axisAngleMat4(b.axX, lFootBend)
-        elseif i == JB.rFoot then
-            delta = axisAngleMat4(b.axX, rFootBend)
-        elseif i == JB.lShoulder then
-            delta = axisAngleMat4(b.axZ, lShLift) * axisAngleMat4(b.axY, lShFwd)
-        elseif i == JB.rShoulder then
-            delta = axisAngleMat4(b.axZ, rShLift) * axisAngleMat4(b.axY, rShFwd)
-        elseif i == JB.lUpperArm then
-            delta = axisAngleMat4(b.axX, lArmF) * axisAngleMat4(b.axZ, lArmOut) * axisAngleMat4(b.axY, lArmTwist)
-        elseif i == JB.rUpperArm then
-            delta = axisAngleMat4(b.axX, rArmF) * axisAngleMat4(b.axZ, rArmOut) * axisAngleMat4(b.axY, rArmTwist)
-        elseif i == JB.lForearm then
-            delta = axisAngleMat4(b.axX, lElbow) * axisAngleMat4(b.axZ, lElbowLat)
-        elseif i == JB.rForearm then
-            delta = axisAngleMat4(b.axX, rElbow) * axisAngleMat4(b.axZ, rElbowLat)
-        elseif i == JB.lHand then
-            delta = axisAngleMat4(b.axX, lHandPitch) * axisAngleMat4(b.axZ, lHandRoll)
-        elseif i == JB.rHand then
-            delta = axisAngleMat4(b.axX, rHandPitch) * axisAngleMat4(b.axZ, rHandRoll)
+        if not dead and hasCrawl and cClip ~= nil and hasRun and rClip ~= nil then
+            if c >= 0.995 then
+                local qx, qy, qz, qw = Anim.sampleQuat(cClip, cf0, cf1, cAlpha, i)
+                delta = Anim.quatMat4(qx, qy, qz, qw)
+            elseif c <= 0.005 then
+                local qx, qy, qz, qw = Anim.sampleQuat(rClip, rf0, rf1, rAlpha, i)
+                delta = Anim.quatMat4(qx, qy, qz, qw)
+            else
+                local rx, ry, rz, rw = Anim.sampleQuat(rClip, rf0, rf1, rAlpha, i)
+                local cx, cy, cz, cw = Anim.sampleQuat(cClip, cf0, cf1, cAlpha, i)
+                local bx, by, bz, bw = Anim.nlerpQuat(rx, ry, rz, rw, cx, cy, cz, cw, c)
+                delta = Anim.quatMat4(bx, by, bz, bw)
+            end
+        elseif hasCrawl and cClip ~= nil and c >= 0.995 then
+            local qx, qy, qz, qw = Anim.sampleQuat(cClip, cf0, cf1, cAlpha, i)
+            delta = Anim.quatMat4(qx, qy, qz, qw)
+        else
+            if i == JB.hips then
+                delta = axisAngleMat4(b.axX, hipPitch) * axisAngleMat4(b.axY, hipYaw) * axisAngleMat4(b.axZ, hipRoll)
+            elseif i == JB.spine1 or i == JB.spine2 then
+                delta = axisAngleMat4(b.axX, hunch * 0.28) * axisAngleMat4(b.axY, spineTwist * 0.35) * axisAngleMat4(b.axZ, spineRoll * 0.45)
+            elseif i == JB.chest then
+                delta = axisAngleMat4(b.axX, hunch * 0.24) * axisAngleMat4(b.axY, upperTwist * 0.50) * axisAngleMat4(b.axZ, upperRoll * 0.50)
+            elseif i == JB.upperChest then
+                delta = axisAngleMat4(b.axX, hunch * 0.20) * axisAngleMat4(b.axY, upperTwist * 0.55) * axisAngleMat4(b.axZ, upperRoll * 0.35)
+            elseif i == JB.neck then
+                delta = axisAngleMat4(b.axX, neckNod) * axisAngleMat4(b.axY, headYaw * 0.4) * axisAngleMat4(b.axZ, headTilt * 0.4)
+            elseif i == JB.head then
+                delta = axisAngleMat4(b.axX, headNod) * axisAngleMat4(b.axY, headYaw * 0.6) * axisAngleMat4(b.axZ, headTilt * 0.6)
+            elseif i == JB.lThigh then
+                delta = axisAngleMat4(b.axX, lLeg) * axisAngleMat4(b.axZ, lHipRoll) * axisAngleMat4(b.axY, lHipYaw)
+            elseif i == JB.rThigh then
+                delta = axisAngleMat4(b.axX, rLeg) * axisAngleMat4(b.axZ, rHipRoll) * axisAngleMat4(b.axY, rHipYaw)
+            elseif i == JB.lShin then
+                delta = axisAngleMat4(b.axX, lKnee)
+            elseif i == JB.rShin then
+                delta = axisAngleMat4(b.axX, rKnee)
+            elseif i == JB.lFoot then
+                delta = axisAngleMat4(b.axX, lFootBend)
+            elseif i == JB.rFoot then
+                delta = axisAngleMat4(b.axX, rFootBend)
+            elseif i == JB.lShoulder then
+                delta = axisAngleMat4(b.axZ, lShLift) * axisAngleMat4(b.axY, lShFwd)
+            elseif i == JB.rShoulder then
+                delta = axisAngleMat4(b.axZ, rShLift) * axisAngleMat4(b.axY, rShFwd)
+            elseif i == JB.lUpperArm then
+                delta = axisAngleMat4(b.axX, lArmF) * axisAngleMat4(b.axZ, lArmOut) * axisAngleMat4(b.axY, lArmTwist)
+            elseif i == JB.rUpperArm then
+                delta = axisAngleMat4(b.axX, rArmF) * axisAngleMat4(b.axZ, rArmOut) * axisAngleMat4(b.axY, rArmTwist)
+            elseif i == JB.lForearm then
+                delta = axisAngleMat4(b.axX, lElbow) * axisAngleMat4(b.axZ, lElbowLat)
+            elseif i == JB.rForearm then
+                delta = axisAngleMat4(b.axX, rElbow) * axisAngleMat4(b.axZ, rElbowLat)
+            elseif i == JB.lHand then
+                delta = axisAngleMat4(b.axX, lHandPitch) * axisAngleMat4(b.axZ, lHandRoll)
+            elseif i == JB.rHand then
+                delta = axisAngleMat4(b.axX, rHandPitch) * axisAngleMat4(b.axZ, rHandRoll)
+            end
+            if hasCrawl and cClip ~= nil and c > 0.005 then
+                local cx, cy, cz, cw = Anim.sampleQuat(cClip, cf0, cf1, cAlpha, i)
+                local ux, uy, uz, uw = 0, 0, 0, 1
+                if delta ~= nil then
+                    ux, uy, uz, uw = Anim.mat4ToQuat(delta)
+                end
+                local bx, by, bz, bw = Anim.nlerpQuat(ux, uy, uz, uw, cx, cy, cz, cw, c)
+                delta = Anim.quatMat4(bx, by, bz, bw)
+            end
         end
 
         local lmat = if delta ~= nil then Mat4.multiplyAffine(tmp, b.localRest, delta) else b.localRest
@@ -2553,24 +2729,23 @@ local function drawScene(self: Game, renderer: Renderer)
         local moving = self.phase == PHASE.play and self.mstate ~= MSTATE.search
         -- Ballistic vertical weight compression: drops hard into footstrike, rebounds on push-off
         local ph = self.animPhase
-        local impactCompress = 0.5 - 0.5 * math.cos(2 * ph - 0.9)
-        local bob = -0.45 * self.animCrawl * wraithScale
-        if moving then
-            if self.mstate == MSTATE.hunt then
-                bob += 0.03 - 0.11 * impactCompress
-            else
-                bob += -0.05 * impactCompress
-            end
+        local runShift, runBob = 0, 0
+        if self.wraithRun ~= nil then
+            runShift, runBob = Anim.sampleRoot(self.wraithRun, self.runTime)
+        elseif moving and self.mstate == MSTATE.hunt then
+            runBob = (-0.01 - 0.09 * math.cos(2 * ph)) / wraithScale
         end
+        local crawlShift, crawlBob = 0, -0.45
+        if self.wraithCrawl ~= nil then
+            crawlShift, crawlBob = Anim.sampleRoot(self.wraithCrawl, self.crawlTime)
+        end
+        local bob = lerp(runBob, crawlBob, self.animCrawl) * wraithScale
         local wyBase = if self.phase == PHASE.dead and self.deadT < 1.0 then self.pos.y else self.mpos.y
         if self.phase == PHASE.dead then
             bob = -0.26
         end
         local sy, cy = math.sin(mYaw), math.cos(mYaw)
-        -- Lateral weight sway only during low animal crawl; sprint keeps the torso rock-steady
-        local weightShift = if moving and self.mstate ~= MSTATE.hunt
-            then 0.03 * math.sin(ph) * self.animCrawl
-            else 0
+        local weightShift = if moving then lerp(runShift, crawlShift, self.animCrawl) * wraithScale else 0
         Vector.xyz(mx + cy * weightShift, wyBase + bob, mz - sy * weightShift):writeVec4(self.wraithUboStag, 0, wraithScale)
         Vector.xyz(sy, cy, self.time):writeVec4(self.wraithUboStag, 16, scareFlash)
         evalWraithPose(self)
@@ -2755,6 +2930,14 @@ local function buildGpu(self: Game, context: Context): boolean
         self.wraithBones = bones
         self.wraithWorld = world
         self.wraithSkin = skin
+        local wCrawl = context:blob("wraithCrawl")
+        if wCrawl ~= nil then
+            self.wraithCrawl = Anim.loadClip(wCrawl.data)
+        end
+        local wRun = context:blob("wraithRun")
+        if wRun ~= nil then
+            self.wraithRun = Anim.loadClip(wRun.data)
+        end
         evalWraithPose(self)
         local wUbo = GPUBuffer.new({size = WRAITH_UBO_SIZE, usage = 'uniform', data = self.wraithUboStag})
         local wSamp = GPUSampler.new({min = 'linear', mag = 'linear', wrapU = 'repeat', wrapV = 'repeat'})
@@ -2823,7 +3006,9 @@ local function newGame(): Game
         wraithVBuf = nil, wraithIBuf = nil, wraithIdxCount = 0,
         wraithUbo = nil, wraithUboStag = buffer.create(WRAITH_UBO_SIZE),
         wraithLayout = nil, wraithBG = nil, wraithImg = nil, wraithSampler = nil,
-        wraithBones = nil, wraithWorld = {}, wraithSkin = {}, viewMeshes = buildViewMeshes(),
+        wraithBones = nil, wraithWorld = {}, wraithSkin = {},
+        wraithCrawl = nil, wraithRun = nil, crawlTime = 0, runTime = 0,
+        viewMeshes = buildViewMeshes(),
         animPhase = 0, animHunch = 0.52, animStride = 0.58, animReach = 1.48, animTilt = 0.16, animFreq = 5.4, animCrawl = 1.0,
         imgSampler = nil,
         stageO = buffer.create(VERT_MAX_O * VSTRIDE),

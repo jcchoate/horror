@@ -108,6 +108,8 @@
     <BlobAsset file="assets/wraith_verts.bin" name="wraithVerts" id="0:111"/>
     <BlobAsset file="assets/wraith_idx.bin" name="wraithIdx" id="0:112"/>
     <BlobAsset file="assets/wraith_skel.bin" name="wraithSkel" id="0:113"/>
+    <BlobAsset file="assets/wraith_crawl.bin" name="wraithCrawl" id="0:114"/>
+    <BlobAsset file="assets/wraith_run.bin" name="wraithRun" id="0:115"/>
 
     <ScriptAsset file="game.luau" name="game" id="0:80"/>
 </Rive>
