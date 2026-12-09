@@ -26,8 +26,9 @@ local MAT = {
     sign = 12.0,
     monBody = 13.0,
     monEye = 14.0,
-    item = 15.0,      -- puzzle item; flag 1..6 encodes kind/color
+    item = 15.0,      -- puzzle item; flag 1..10 encodes kind/color
     hand = 16.0,      -- first-person hands, sleeves & tool metals
+    glow = 17.0,      -- emissive thrown glowstick beacon
 }
 
 local PHASE = { menu = 0, play = 1, dead = 2, won = 3, paused = 4 }
@@ -35,7 +36,7 @@ local MSTATE = { patrol = 0, investigate = 1, hunt = 2, search = 3 }
 
 -- key codes exactly as `rive schema KeyboardInput` reports
 local KEY = {
-    a = 65, d = 68, s = 83, w = 87, e = 69, f = 70, g = 71, q = 81, r = 82, space = 32,
+    a = 65, d = 68, s = 83, w = 87, e = 69, f = 70, g = 71, q = 81, r = 82, t = 84, space = 32,
     enter = 257, esc = 256, shiftL = 340, shiftR = 344,
     up = 265, down = 264, left = 263, right = 262,
 }
@@ -100,6 +101,64 @@ type PuzState = {
     escapePlanksRemoved: boolean,
     deadboltUnlocked: boolean,
     escapeOpen: boolean,
+    l3VentOpen: boolean,
+    l3CageOpen: boolean,
+    l3UtilityOpen: boolean,
+    l3HatchOpen: boolean,
+    l3ExitOpen: boolean,
+}
+type RotBox = {
+    x: number, y: number, z: number,
+    sx: number, sy: number, sz: number,
+    rx: number, ry: number, rz: number,
+    mat: number, flag: number, floor: number,
+}
+type DrySpot = { x: number, z: number, hx: number, hz: number }
+type Keycard = { id: number, pos: Vec3, taken: boolean, boxIdx: number, gateTag: string }
+type GlowPickup = { pos: Vec3, count: number, taken: boolean, boxIdx: number, gateTag: string }
+type LiveGlow = {
+    pos: Vec3, vel: Vec3,
+    rot: Vec3, spin: Vec3,
+    life: number, maxLife: number,
+    bounced: boolean,
+}
+type SecLight = { pos: Vec3, seed: number }
+type Monster = {
+    id: number,
+    pale: number,
+    pos: Vec3,
+    state: number,
+    target: Vec3,
+    headYaw: number,
+    stateT: number,
+    listenT: number,
+    listenMax: number,
+    swirlT: number,
+    angle: number,
+    stuckT: number,
+    progPos: Vec3,
+    noProgT: number,
+    stepPhase: number,
+    lightExposure: number,
+    lightPos: Vec3,
+    animPhase: number,
+    animHunch: number,
+    animStride: number,
+    animReach: number,
+    animTilt: number,
+    animFreq: number,
+    animCrawl: number,
+    crawlTime: number,
+    runTime: number,
+    patrolVol: number,
+    patrolDelay: number,
+    patrolOutT: number,
+    patrolSnd: AudioSound?,
+    ubo: GPUBuffer?,
+    uboStag: buffer,
+    bg: GPUBindGroup?,
+    world: { Mat4 },
+    skin: { Mat4 },
 }
 
 type Voice = { src: AudioSource?, snd: AudioSound?, vol: number, base: number }
@@ -161,6 +220,20 @@ type Game = {
     navBlocked: { boolean },
     waypoints: { Vec3 },
     waypoints2: { Vec3 },
+    waypoints3: { Vec3 },
+    rotBoxes: { RotBox },
+    drySpots: { DrySpot },
+    keycards: { Keycard },
+    glowPickups: { GlowPickup },
+    liveGlows: { LiveGlow },
+    secLights: { SecLight },
+    monsters: { Monster },
+    killerIdx: number,
+    keycardsHeld: number,
+    glowSticks: number,
+    glowHolding: boolean,
+    walkSplashT: number,
+    suppressLeftClick: boolean,
     breakers: { Breaker },
     hazards: { Hazard },
     closets: { Closet },
@@ -260,6 +333,10 @@ type Game = {
     tHandText: Text,
     tHandKey: string,
     tDropHint: Text,
+    tKeycardText: Text,
+    tKeycardKey: string,
+    tGlowText: Text,
+    tGlowKey: string,
     tMenu: { Text },
     tDeath: { Text },
     tWin: { Text },
@@ -306,6 +383,8 @@ type Game = {
     vmLookDX: Property<number>?,
     vmLookDY: Property<number>?,
     vmPtrLock: Property<boolean>?,
+    vmRightClick: Property<number>?,
+    lastRightClick: number,
 
     -- protocol hooks
     init: ((self: Game, context: Context) -> boolean)?,
@@ -545,8 +624,8 @@ local PLAYER_R = 0.42
 local CAM_R = 0.36
 local MON_R = 0.45
 local NAV_STEP = 0.5
-local NAV_W, NAV_H = 97, 61
-local NAV_CELLS = NAV_W * NAV_H -- 5917 nodes per floor (sample points at ix*0.5, iz*0.5)
+local NAV_W, NAV_H = 116, 218
+local NAV_CELLS = NAV_W * NAV_H -- 25288 nodes per floor plane (sample points at ix*0.5, iz*0.5)
 
 local function boxSolidForY(self: Game, b: Box, y: number, isLos: boolean): boolean
     if not b.collide or not boxActiveForY(b, y) then
@@ -559,6 +638,21 @@ local function boxSolidForY(self: Game, b: Box, y: number, isLos: boolean): bool
         return false
     end
     if b.tag == "escapeDoor" and self.puz.escapeOpen then
+        return false
+    end
+    if b.tag == "l3VentDoor" and self.puz.l3VentOpen then
+        return false
+    end
+    if b.tag == "l3CageDoor" and self.puz.l3CageOpen then
+        return false
+    end
+    if b.tag == "l3UtilityDoor" and self.puz.l3UtilityOpen then
+        return false
+    end
+    if b.tag == "l3HatchDoor" and self.puz.l3HatchOpen then
+        return false
+    end
+    if b.tag == "l3ExitDoor" and self.puz.l3ExitOpen then
         return false
     end
     if isLos and (b.tag == "low" or b.tag == "rail") then
@@ -589,8 +683,8 @@ local function collide(self: Game, x: number, z: number, r: number, yOpt: number
             end
         end
     end
-    x = clampN(x, 0.5, 47.6)
-    z = clampN(z, 0.5, 29.5)
+    x = clampN(x, 0.5, 56.5)
+    z = clampN(z, 0.5, 107.5)
     return x, z
 end
 
@@ -669,6 +763,150 @@ end
 
 local function isOpenCell2(c: number, r: number): boolean
     return inRectList(c, r, FLOOR2_ROOMS) or inPairList(c, r, FLOOR2_DOORS)
+end
+
+-- Level 3 state & helpers packed into a single top-level table to stay well under Luau's 200-local limit
+local L3: any = {}
+
+L3.RECTS = {
+    { 12, 9, 12, 35 },  -- Long flooded spine corridor + Exit Airlock (row 35 behind l3ExitDoor)
+    { 11, 13, 12, 15 }, -- Spine Hub A
+    { 11, 24, 12, 26 }, -- Spine Hub B
+    { 3, 10, 4, 11 },   -- Utility Closet (behind l3UtilityDoor at 5,11)
+    { 6, 10, 9, 15 },   -- Room 1: West Archive (north-east)
+    { 3, 13, 5, 15 },   -- Room 1: West Archive (south-west wing)
+    { 5, 16, 5, 17 },   -- West Bypass (Room 1 -> Room 3)
+    { 14, 11, 17, 15 }, -- Room 2: East Generator Bay
+    { 16, 17, 17, 18 }, -- Chained Cage (behind l3CageDoor at 16,16)
+    { 14, 16, 14, 21 }, -- East Catwalk Bypass (Room 2 -> Room 4)
+    { 4, 18, 9, 25 },   -- Room 3: West Submerged Cafeteria
+    { 2, 21, 2, 24 },   -- Screwed Service Vent (behind l3VentDoor at 3,23)
+    { 14, 22, 17, 31 }, -- Room 4: East Pump Gallery
+    { 6, 26, 6, 27 },   -- SW Bypass (Room 3 -> Room 5)
+    { 6, 28, 10, 33 },  -- Room 5: South Security Vault
+    { 3, 30, 4, 33 },   -- Bolted Pressure Hatch Vault (behind l3HatchDoor at 5,31)
+}
+
+L3.DOORS = {
+    { 5, 11 },  -- l3UtilityDoor
+    { 10, 11 }, { 11, 11 }, { 10, 14 },
+    { 13, 12 }, { 13, 15 },
+    { 16, 16 }, -- l3CageDoor
+    { 10, 20 }, { 11, 20 }, { 10, 24 },
+    { 3, 23 },  -- l3VentDoor
+    { 13, 23 }, { 13, 30 },
+    { 11, 29 }, { 11, 32 },
+    { 5, 31 },  -- l3HatchDoor
+}
+
+function L3.isOpenCell(c: number, r: number): boolean
+    return r >= 9 and (inRectList(c, r, L3.RECTS) or inPairList(c, r, L3.DOORS))
+end
+
+function L3.isDoorTag(tag: string): boolean
+    return tag == "l3VentDoor" or tag == "l3CageDoor" or tag == "l3UtilityDoor"
+        or tag == "l3HatchDoor" or tag == "l3ExitDoor"
+end
+
+function L3.showFloor(self: Game, fl: number, bz: number): boolean
+    if self.phase ~= PHASE.play then
+        return fl <= 2 or (fl == 3 and bz < 44.0)
+    end
+    if self.pos.x >= 40.5 and self.pos.z < 27.0 then
+        return fl <= 2 or (fl == 3 and bz < 42.0)
+    end
+    local pFloor = floorForY(self.pos.y)
+    if pFloor == 1 then
+        return fl == 0 or fl == 1
+    end
+    if self.pos.z < 27.0 then
+        return fl == 0 or fl == 2 or (fl == 3 and bz < 46.0)
+    end
+    return fl == 0 or fl == 3 or (fl == 2 and bz >= 15.0)
+end
+
+function L3.isOnDrySpot(self: Game, px: number, pz: number): boolean
+    for _, ds in self.drySpots do
+        if math.abs(px - ds.x) <= ds.hx and math.abs(pz - ds.z) <= ds.hz then
+            return true
+        end
+    end
+    return false
+end
+
+function L3.makeMonster(id: number, pale: number, x: number, y: number, z: number, tx: number, tz: number): Monster
+    local world: { Mat4 } = {}
+    local skin: { Mat4 } = {}
+    for i = 1, 69 do
+        world[i] = Mat4.identity()
+        skin[i] = Mat4.identity()
+    end
+    return {
+        id = id, pale = pale,
+        pos = v3(x, y, z), state = MSTATE.patrol, target = v3(tx, y, tz),
+        headYaw = 0, stateT = 0, listenT = 0, listenMax = 3.2,
+        swirlT = 0, angle = 0, stuckT = 0,
+        progPos = v3(x, y, z), noProgT = 0, stepPhase = 0,
+        lightExposure = 0, lightPos = v3(x, y, z),
+        animPhase = 0, animHunch = 0.52, animStride = 0.58, animReach = 1.48,
+        animTilt = 0.16, animFreq = 5.4, animCrawl = 1.0,
+        crawlTime = 0, runTime = 0,
+        patrolVol = 0, patrolDelay = 0, patrolOutT = 0, patrolSnd = nil,
+        ubo = nil, uboStag = buffer.create(32 + 69 * 64), bg = nil,
+        world = world, skin = skin,
+    }
+end
+
+function L3.syncActiveMonster(self: Game, m: Monster)
+    self.mpos = m.pos
+    self.mstate = m.state
+    self.mtarget = m.target
+    self.mheadYaw = m.headYaw
+    self.mstateT = m.stateT
+    self.mlistenT = m.listenT
+    self.mSwirlT = m.swirlT
+    self.mangle = m.angle
+    self.mStuckT = m.stuckT
+    self.mProgPos = m.progPos
+    self.mNoProgT = m.noProgT
+    self.mStepPhase = m.stepPhase
+    self.lightExposure = m.lightExposure
+    self.lightPos = m.lightPos
+    self.animPhase = m.animPhase
+    self.animHunch = m.animHunch
+    self.animStride = m.animStride
+    self.animReach = m.animReach
+    self.animTilt = m.animTilt
+    self.animFreq = m.animFreq
+    self.animCrawl = m.animCrawl
+    self.crawlTime = m.crawlTime
+    self.runTime = m.runTime
+end
+
+function L3.saveActiveMonster(self: Game, m: Monster)
+    m.pos = self.mpos
+    m.state = self.mstate
+    m.target = self.mtarget
+    m.headYaw = self.mheadYaw
+    m.stateT = self.mstateT
+    m.listenT = self.mlistenT
+    m.swirlT = self.mSwirlT
+    m.angle = self.mangle
+    m.stuckT = self.mStuckT
+    m.progPos = self.mProgPos
+    m.noProgT = self.mNoProgT
+    m.stepPhase = self.mStepPhase
+    m.lightExposure = self.lightExposure
+    m.lightPos = self.lightPos
+    m.animPhase = self.animPhase
+    m.animHunch = self.animHunch
+    m.animStride = self.animStride
+    m.animReach = self.animReach
+    m.animTilt = self.animTilt
+    m.animFreq = self.animFreq
+    m.animCrawl = self.animCrawl
+    m.crawlTime = self.crawlTime
+    m.runTime = self.runTime
 end
 
 local function addBox(self: Game, x: number, y: number, z: number,
@@ -855,7 +1093,228 @@ local function addIntDoor(self: Game, cx: number, cz: number, horiz: boolean)
     }
 end
 
--- the whole level: Floor 1 + Connecting Stairwell + Floor 2 + Props + Items + Grid + Waypoints
+-- Level 3 world builder: flooded floor, surreal ceiling/wall props, tipped obstacles, 4 locks, 8 keycards, glowsticks
+function L3.addRotBox(self: Game, x: number, y: number, z: number, sx: number, sy: number, sz: number,
+    rx: number, ry: number, rz: number, mat: number, flag: number)
+    self.rotBoxes[#self.rotBoxes + 1] = {
+        x = x, y = y, z = z, sx = sx, sy = sy, sz = sz,
+        rx = rx, ry = ry, rz = rz, mat = mat, flag = flag, floor = 3,
+    }
+end
+
+function L3.addChairWall(self: Game, wx: number, wy: number, wz: number, faceDir: number, roll: number)
+    -- Chair bolted horizontally out of the wall (backrest flush on wall, seat & legs jutting out)
+    local cx, sx = math.cos(faceDir), math.sin(faceDir)
+    local rx = if math.abs(cx) > 0.5 then 0 else math.pi * 0.5 * (if sx > 0 then -1 else 1)
+    local rz = if math.abs(cx) > 0.5 then math.pi * 0.5 * (if cx > 0 then 1 else -1) else 0
+    local bx, bz = wx + cx * 0.22, wz + sx * 0.22
+    L3.addRotBox(self, bx + cx * 0.08, wy, bz + sx * 0.08, 0.50, 0.08, 0.48, rx, roll, rz, MAT.door, 0)
+    L3.addRotBox(self, bx + cx * 0.02, wy + 0.36, bz + sx * 0.02, 0.50, 0.52, 0.07, rx, roll, rz, MAT.door, 0)
+    L3.addRotBox(self, bx + cx * 0.34, wy - 0.16, bz + sx * 0.34, 0.06, 0.34, 0.06, rx, roll, rz, MAT.frame, 0)
+    L3.addRotBox(self, bx + cx * 0.34, wy + 0.16, bz + sx * 0.34, 0.06, 0.34, 0.06, rx, roll, rz, MAT.frame, 0)
+end
+
+function L3.addCeilingDoor(self: Game, cx: number, cz: number, yaw: number)
+    local cy = FLOOR_H + WALLH - 0.05
+    L3.addRotBox(self, cx, cy, cz, 1.45, 0.10, 2.35, 0, yaw, 0, MAT.door, 0)
+    L3.addRotBox(self, cx, cy - 0.05, cz, 1.56, 0.06, 0.14, 0, yaw, 0, MAT.frame, 0)
+    L3.addRotBox(self, cx + math.cos(yaw) * 0.52, cy - 0.08, cz - math.sin(yaw) * 0.52, 0.10, 0.08, 0.10, 0, yaw, 0, MAT.item, 5)
+end
+
+function L3.addTippedDesk(self: Game, cx: number, cz: number, ry: number, tiltX: number, tiltZ: number)
+    local fy = FLOOR_H
+    L3.addRotBox(self, cx, fy + 0.44, cz, 1.48, 0.09, 0.78, tiltX, ry, tiltZ, MAT.door, 0)
+    L3.addRotBox(self, cx - 0.45, fy + 0.28, cz + 0.15, 0.44, 0.42, 0.62, tiltX, ry, tiltZ + 0.12, MAT.closet, 0)
+    -- Solid floor collider so player/monsters cannot walk straight through overturned desks
+    addBox(self, cx, fy + 0.46, cz, 1.24, 0.88, 0.92, MAT.frame, 0, true, "rail", 3)
+end
+
+function L3.addTippedShelf(self: Game, cx: number, cz: number, ry: number, tiltX: number, tiltZ: number)
+    local fy = FLOOR_H
+    L3.addRotBox(self, cx, fy + 0.42, cz, 2.05, 0.68, 0.78, tiltX, ry, tiltZ, MAT.closet, 0)
+    L3.addRotBox(self, cx, fy + 0.46, cz, 2.12, 0.08, 0.82, tiltX, ry, tiltZ, MAT.frame, 0)
+    addBox(self, cx, fy + 0.48, cz, 1.58, 0.88, 1.24, MAT.frame, 0, true, "rail", 3)
+end
+
+function L3.addDryPallet(self: Game, cx: number, cz: number)
+    local fy = FLOOR_H
+    addBox(self, cx, fy + 0.055, cz, 2.20, 0.04, 1.80, MAT.frame, 0, false, "", 3)
+    for _, dz in { -0.62, -0.21, 0.21, 0.62 } do
+        addBox(self, cx, fy + 0.085, cz + dz, 2.16, 0.03, 0.26, MAT.door, 0, false, "", 3)
+    end
+    self.drySpots[#self.drySpots + 1] = { x = cx, z = cz, hx = 1.12, hz = 0.92 }
+end
+
+function L3.addKeycard(self: Game, id: number, cx: number, cy: number, cz: number, gateTag: string)
+    local bIdx = addBox(self, cx, cy, cz, 0.22, 0.05, 0.14, MAT.item, 9, false, "keycard", 3)
+    self.keycards[id] = { id = id, pos = v3(cx, cy, cz), taken = false, boxIdx = bIdx, gateTag = gateTag }
+end
+
+function L3.addGlowPickup(self: Game, cx: number, cy: number, cz: number, count: number, gateTag: string)
+    local sx = if count > 1 then 0.26 else 0.16
+    local sz = if count > 1 then 0.18 else 0.12
+    local bIdx = addBox(self, cx, cy, cz, sx, 0.07, sz, MAT.item, 10, false, "glowPickup", 3)
+    self.glowPickups[#self.glowPickups + 1] = {
+        pos = v3(cx, cy, cz), count = count, taken = false, boxIdx = bIdx, gateTag = gateTag,
+    }
+end
+
+function L3.addSecLight(self: Game, x: number, y: number, z: number, seed: number)
+    if #self.secLights < 4 then
+        self.secLights[#self.secLights + 1] = { pos = v3(x, y, z), seed = seed }
+    end
+    addBox(self, x, y, z, 0.22, 0.12, 0.22, MAT.frame, 0, false, "", 3)
+    addBox(self, x, y - 0.05, z, 0.14, 0.08, 0.14, MAT.led, 0, false, "secBulb", 3)
+end
+
+function L3.build(self: Game)
+    local fy = FLOOR_H
+    local ceilY = FLOOR_H + WALLH + 0.04
+    for r = 9, 35 do
+        for c = 0, 18 do
+            local x, z = cellCenter(c, r)
+            if L3.isOpenCell(c, r) then
+                if not (c == 12 and r == 9) then
+                    addBox(self, x, fy - 0.04, z, CELL, 0.16, CELL, MAT.floor, 2, false, "", 3)
+                    addBox(self, x, ceilY, z, CELL, 0.08, CELL, MAT.ceiling, 0, false, "", 3)
+                end
+            else
+                -- Skip row-9 seam cells already built by Floor 2 loop
+                local f2Done = (r == 9) and ((c >= 6 and c <= 8) or (c >= 10 and c <= 13))
+                if not f2Done then
+                    local adj = false
+                    for dr = -1, 1 do
+                        for dc = -1, 1 do
+                            if L3.isOpenCell(c + dc, r + dr) then
+                                adj = true
+                                break
+                            end
+                        end
+                        if adj then break end
+                    end
+                    if adj then
+                        addBox(self, x, fy + WALLH / 2, z, CELL, WALLH + 0.12, CELL, MAT.wall, 0, true, "", 3)
+                    end
+                end
+            end
+        end
+    end
+
+    -- Level 3 Locked Doors & Exit Door
+    -- 1) NW Utility Closet (c=5, r=11 -> x=16.5, z=34.5) - Floor 2 Utility Key (#7)
+    addBox(self, 16.5, fy + 1.3, 34.5, 0.18, 2.6, 3.0, MAT.door, 0, true, "l3UtilityDoor", 3)
+    addBox(self, 16.5, fy + 1.3, 33.05, 0.34, 2.6, 0.20, MAT.frame, 0, false, "", 3)
+    addBox(self, 16.5, fy + 1.3, 35.95, 0.34, 2.6, 0.20, MAT.frame, 0, false, "", 3)
+    -- 2) East Chained Wire Cage (c=16, r=16 -> x=49.5, z=49.5) - Floor 1 Bolt Cutters (#2)
+    addBox(self, 49.5, fy + 1.3, 49.5, 3.0, 2.6, 0.18, MAT.closet, 0, true, "l3CageDoor", 3)
+    addBox(self, 48.05, fy + 1.3, 49.5, 0.20, 2.6, 0.34, MAT.frame, 0, false, "", 3)
+    addBox(self, 50.95, fy + 1.3, 49.5, 0.20, 2.6, 0.34, MAT.frame, 0, false, "", 3)
+    -- 3) Mid-West Screwed Vent Room (c=3, r=23 -> x=10.5, z=70.5) - Floor 1 Screwdriver (#1)
+    addBox(self, 10.5, fy + 1.3, 70.5, 0.18, 2.6, 3.0, MAT.closet, 0, true, "l3VentDoor", 3)
+    addBox(self, 10.5, fy + 1.3, 69.05, 0.34, 2.6, 0.20, MAT.frame, 0, false, "", 3)
+    addBox(self, 10.5, fy + 1.3, 71.95, 0.34, 2.6, 0.20, MAT.frame, 0, false, "", 3)
+    -- 4) SW Bolted Valve Hatch (c=5, r=31 -> x=16.5, z=94.5) - Floor 2 Pipe Wrench (#8)
+    addBox(self, 16.5, fy + 1.3, 94.5, 0.18, 2.6, 3.0, MAT.closet, 0, true, "l3HatchDoor", 3)
+    addBox(self, 16.5, fy + 1.3, 93.05, 0.34, 2.6, 0.20, MAT.frame, 0, false, "", 3)
+    addBox(self, 16.5, fy + 1.3, 95.95, 0.34, 2.6, 0.20, MAT.frame, 0, false, "", 3)
+    -- 5) Final 8-Keycard Security Exit Door (c=12, r=35 seam -> x=37.5, z=105.0)
+    addBox(self, 37.5, fy + 1.3, 105.0, 3.0, 2.6, 0.18, MAT.closet, 0, true, "l3ExitDoor", 3)
+    addBox(self, 36.05, fy + 1.3, 105.0, 0.24, 2.6, 0.42, MAT.frame, 0, false, "", 3)
+    addBox(self, 38.95, fy + 1.3, 105.0, 0.24, 2.6, 0.42, MAT.frame, 0, false, "", 3)
+    addBox(self, 37.5, fy + 2.85, 104.95, 2.6, 0.36, 0.30, MAT.sign, 2, false, "l3ExitSign", 3)
+    for k = 1, 8 do
+        local lx = 36.55 + (k - 1) * 0.27
+        addBox(self, lx, fy + 2.50, 104.88, 0.08, 0.08, 0.08, MAT.led + ((k - 1) % 4), 0, false, "l3ExitLed" .. tostring(k), 3)
+    end
+
+    -- Flooded Entry Crate (holds Glowstick 5-Pack right inside Level 3 start)
+    addBox(self, 36.65, fy + 0.26, 29.55, 0.68, 0.44, 0.68, MAT.frame, 0, true, "rail", 3)
+    -- Floor 2 new boiler shelf for Utility Key (#7)
+    addShelf(self, 22.8, 26.25, true, fy, 2)
+
+    -- Chaotic tipped/overturned junk clusters pushed toward hallway/room centers (forces weaving!)
+    L3.addTippedDesk(self, 37.3, 35.8, 0.42, 0.08, -0.35)
+    L3.addTippedShelf(self, 35.8, 43.2, 0.65, 0.20, 0.14)
+    L3.addTippedDesk(self, 38.0, 52.8, -0.55, 0.22, 0.18)
+    L3.addTippedShelf(self, 37.1, 63.5, 0.30, -0.18, 0.26)
+    L3.addTippedDesk(self, 35.6, 77.2, 1.05, 0.15, -0.30)
+    L3.addTippedShelf(self, 37.9, 86.2, -0.45, 0.24, -0.16)
+    L3.addTippedDesk(self, 37.2, 97.4, 0.62, -0.12, 0.32)
+
+    -- Side room chaotic rings/piles
+    L3.addTippedShelf(self, 22.6, 39.0, 0.22, 0.15, -0.22) -- W Archive center
+    L3.addTippedDesk(self, 21.8, 42.4, -0.80, 0.18, 0.18)
+    L3.addTippedShelf(self, 49.0, 39.2, 1.20, -0.16, 0.22) -- E Generator center
+    L3.addTippedDesk(self, 51.8, 35.2, 0.15, 0.0, 0.0)     -- E Generator console for Keycard #3
+    L3.addTippedShelf(self, 19.8, 61.5, 0.72, 0.22, 0.15)  -- Cafeteria center junk
+    L3.addTippedDesk(self, 22.5, 67.5, -0.38, -0.25, 0.12)
+    L3.addTippedDesk(self, 13.5, 56.8, 0.32, 0.05, -0.10)  -- Cafeteria NW table (Keycard #5)
+    L3.addTippedShelf(self, 49.4, 77.0, 0.95, 0.20, -0.18) -- E Pump center junk
+    L3.addTippedDesk(self, 52.0, 82.5, -0.18, 0.06, 0.04)  -- E Pump Keycard #7 spot
+    L3.addTippedShelf(self, 25.0, 96.5, -0.52, -0.18, 0.25)-- S Vault center junk
+    L3.addTippedDesk(self, 10.6, 97.5, 0.20, 0.04, -0.05)  -- Hatch Vault Keycard #8 spot
+    L3.addTippedDesk(self, 11.4, 32.5, -0.24, 0.06, 0.04)  -- Utility Closet table (Keycard #2 + Glowstick)
+
+    -- Surreal madness props: Doors bolted upside-down on ceilings & Chairs jutting off walls!
+    L3.addCeilingDoor(self, 37.5, 41.5, 0.32)
+    L3.addCeilingDoor(self, 23.0, 62.0, 1.15)
+    L3.addCeilingDoor(self, 37.5, 76.0, -0.45)
+    L3.addCeilingDoor(self, 25.5, 93.0, 0.85)
+    L3.addChairWall(self, 38.88, fy + 2.15, 34.0, math.pi, 0.25)
+    L3.addChairWall(self, 36.12, fy + 2.05, 59.0, 0, -0.30)
+    L3.addChairWall(self, 38.88, fy + 2.25, 83.0, math.pi, 0.18)
+    L3.addChairWall(self, 29.88, fy + 2.05, 65.0, math.pi, -0.20)
+    L3.addChairWall(self, 42.12, fy + 2.15, 41.0, 0, 0.28)
+    L3.addChairWall(self, 18.12, fy + 2.10, 92.0, 0, -0.22)
+
+    -- Flickering Wall Security Lights (up to 4 hardware shader point lights)
+    L3.addSecLight(self, 36.20, fy + 2.45, 33.2, 1.1)
+    L3.addSecLight(self, 53.75, fy + 2.45, 39.5, 2.7)
+    L3.addSecLight(self, 12.25, fy + 2.45, 66.0, 4.3)
+    L3.addSecLight(self, 38.75, fy + 2.45, 96.5, 5.9)
+
+    -- Dry Stealth Safe Spots (wooden pallets raised cleanly above the flooded water)
+    L3.addDryPallet(self, 37.5, 32.0)
+    L3.addDryPallet(self, 34.5, 44.5)
+    L3.addDryPallet(self, 37.5, 58.2)
+    L3.addDryPallet(self, 34.5, 76.2)
+    L3.addDryPallet(self, 37.5, 90.0)
+    L3.addDryPallet(self, 37.5, 102.0)
+    L3.addDryPallet(self, 20.5, 34.5)
+    L3.addDryPallet(self, 46.5, 40.5)
+    L3.addDryPallet(self, 18.5, 68.5)
+    L3.addDryPallet(self, 46.5, 74.5)
+    L3.addDryPallet(self, 24.5, 92.0)
+
+    -- Level 3 Hiding Lockers & Crawl-under Benches
+    addLocker(self, 29.4, 42.0, 0, fy, 3)   -- Room 1 east wall
+    addLocker(self, 53.4, 43.5, 0, fy, 3)   -- Room 2 east wall
+    addLocker(self, 12.6, 61.5, 1, fy, 3)   -- Room 3 west wall
+    addLocker(self, 53.4, 88.5, 0, fy, 3)   -- Room 4 east wall
+    addLocker(self, 32.4, 97.5, 0, fy, 3)   -- Room 5 east wall
+    addBench(self, 25.0, 32.8, true, fy, 3, false) -- Room 1 bench
+    addBench(self, 26.8, 73.5, true, fy, 3, false) -- Room 3 bench
+    addBench(self, 45.2, 70.5, false, fy, 3, false)-- Room 4 bench
+    addBench(self, 21.0, 99.5, true, fy, 3, false) -- Room 5 bench
+
+    -- 8 Security Keycards scattered across tricky/risky & tool-locked Level 3 rooms
+    L3.addKeycard(self, 1, 22.6, fy + 0.89, 39.0, "")               -- Room 1 W Archive center
+    L3.addKeycard(self, 2, 11.4, fy + 0.89, 32.4, "l3UtilityDoor")  -- Utility Closet (Utility Key #7)
+    L3.addKeycard(self, 3, 51.8, fy + 0.56, 35.2, "")               -- Room 2 E Generator console
+    L3.addKeycard(self, 4, 51.8, fy + 0.50, 54.0, "l3CageDoor")     -- Chained Cage (Bolt Cutters #2)
+    L3.addKeycard(self, 5, 13.5, fy + 0.56, 56.8, "")               -- Room 3 Cafeteria NW
+    L3.addKeycard(self, 6, 7.5,  fy + 0.50, 66.5, "l3VentDoor")     -- Screwed Vent (Screwdriver #1)
+    L3.addKeycard(self, 7, 52.0, fy + 0.56, 82.5, "")               -- Room 4 E Pump Gallery
+    L3.addKeycard(self, 8, 10.6, fy + 0.56, 97.5, "l3HatchDoor")    -- Bolted Hatch Vault (Pipe Wrench #8)
+
+    -- Glowstick Pickups: 1 pack of 5 near Level 3 start + 3 single sticks
+    L3.addGlowPickup(self, 36.65, fy + 0.52, 29.55, 5, "")              -- Entry Vestibule 5-Pack
+    L3.addGlowPickup(self, 10.8,  fy + 0.56, 33.8, 1, "l3UtilityDoor")  -- Hidden inside Utility Closet
+    L3.addGlowPickup(self, 22.5,  fy + 0.56, 67.5, 1, "")               -- Room 3 Cafeteria table
+    L3.addGlowPickup(self, 49.5,  fy + 0.14, 91.5, 1, "")               -- Room 4 Pump Gallery south
+end
+
+-- the whole level: Floor 1 + Connecting Stairwell + Floor 2 + Level 3 + Props + Items + Grid + Waypoints
 local EXIT_C, EXIT_R = 14, 7      -- Floor 1 Breaker Door (opens to Stairwell)
 local ESCAPE_C, ESCAPE_R = 12, 9  -- Floor 2 True Escape Door (south boundary of Foyer)
 
@@ -939,8 +1398,8 @@ local function buildMaze(self: Game)
             local x, z = cellCenter(c, r)
             local escDoor = (c == ESCAPE_C and r == ESCAPE_R)
             if isOpenCell2(c, r) or escDoor then
-                addBox(self, x, FLOOR_H - 0.04, z, CELL, 0.16, CELL, MAT.floor, 0, false, "", 2)
-                addBox(self, x, f2CeilY, z, CELL, 0.08, CELL, MAT.ceiling, 0, false, "", 2)
+                addBox(self, x, FLOOR_H - 0.04, z, CELL, 0.16, CELL, MAT.floor, if escDoor then 2 else 0, false, "", if escDoor then 3 else 2)
+                addBox(self, x, f2CeilY, z, CELL, 0.08, CELL, MAT.ceiling, 0, false, "", if escDoor then 3 else 2)
             elseif not (c == 14 and r == 6) then
                 local sees2 = isOpenCell2(c - 1, r) or isOpenCell2(c + 1, r)
                     or isOpenCell2(c, r - 1) or isOpenCell2(c, r + 1)
@@ -1087,13 +1546,18 @@ local function buildMaze(self: Game)
     addDesk(self, 24.8, 5.2, true, FLOOR_H, 2)         -- Study Director's desk
     addShelf(self, 25.6, 10.2, false, FLOOR_H, 2)      -- Study bookshelf
 
-    -- Puzzle Items (id 1..6): 3 downstairs, 3 upstairs
+    -- Puzzle Items (id 1..8): 3 downstairs (#1-3), 3 Floor 2 (#4-6), 2 Level 2 tools FOR Level 3 (#7-8)
     addItem(self, 1, "SCREWDRIVER",  v3(11.6, 0.86, 4.8),           0.07, 0.07, 0.34, 1)
     addItem(self, 2, "BOLT CUTTERS", v3(5.95, 1.19, 22.38),         0.34, 0.08, 0.14, 1)
     addItem(self, 3, "POWER FUSE",   v3(19.8, 0.89, 10.0),          0.11, 0.15, 0.11, 1)
     addItem(self, 4, "CROWBAR",      v3(38.8, FLOOR_H + 0.86, 5.2), 0.46, 0.07, 0.10, 2)
     addItem(self, 5, "SAFE KEY",     v3(18.45, FLOOR_H + 0.98, 18.0), 0.20, 0.06, 0.10, 2)
     addItem(self, 6, "MASTER KEY",   v3(20.0, FLOOR_H + 0.52, 3.65), 0.24, 0.06, 0.12, 2)
+    addItem(self, 7, "UTILITY KEY",  v3(22.8, FLOOR_H + 1.19, 26.25), 0.22, 0.06, 0.11, 2)
+    addItem(self, 8, "PIPE WRENCH",  v3(24.8, FLOOR_H + 0.86, 5.2),  0.42, 0.07, 0.12, 2)
+
+    -- Level 3 structure, flooded clutter, locks, 8 keycards, glowsticks & security lights
+    L3.build(self)
 
     -- Floor hazards (puddles + loose creaking floorboards): Floor 1 + Floor 2
     local puddles = { { 7.5, 20.0 }, { 25.5, 7.5 }, { 22.5, 22.5 }, { 31.5, 10.5 }, { 31.5, 22.5 } }
@@ -1144,14 +1608,14 @@ local function buildMaze(self: Game)
         end
     end
 
-    -- waypoints: standing spots on Floor 1 & Floor 2
-    for r = 0, MAPH - 1 do
-        for c = 0, MAPW - 1 do
-            if isOpenCell(c, r) then
+    -- waypoints: standing spots on Floor 1, Floor 2 & Level 3
+    for r = 0, 35 do
+        for c = 0, 18 do
+            if r < MAPH and c < MAPW and isOpenCell(c, r) then
                 local x, z = cellCenter(c, r)
                 local blocked = false
                 for _, b in self.boxes do
-                    if b.collide and b.floor ~= 2 and pointInBox(x, z, b, 0.5) then
+                    if b.collide and b.floor == 1 and pointInBox(x, z, b, 0.5) then
                         blocked = true
                         break
                     end
@@ -1160,11 +1624,11 @@ local function buildMaze(self: Game)
                     self.waypoints[#self.waypoints + 1] = v3(x, 0, z)
                 end
             end
-            if isOpenCell2(c, r) then
+            if r < MAPH and c < MAPW and isOpenCell2(c, r) then
                 local x, z = cellCenter(c, r)
                 local blocked = false
                 for _, b in self.boxes do
-                    if b.collide and b.floor ~= 1 and pointInBox(x, z, b, 0.5) then
+                    if b.collide and b.floor == 2 and pointInBox(x, z, b, 0.5) then
                         blocked = true
                         break
                     end
@@ -1173,15 +1637,30 @@ local function buildMaze(self: Game)
                     self.waypoints2[#self.waypoints2 + 1] = v3(x, FLOOR_H, z)
                 end
             end
+            if r >= 9 and r <= 34 and L3.isOpenCell(c, r) then
+                local x, z = cellCenter(c, r)
+                local blocked = false
+                for _, b in self.boxes do
+                    if b.collide and b.floor >= 2 and pointInBox(x, z, b, 0.5) then
+                        blocked = true
+                        break
+                    end
+                end
+                if not blocked then
+                    self.waypoints3[#self.waypoints3 + 1] = v3(x, FLOOR_H, z)
+                end
+            end
         end
     end
 
-    -- Fine 0.5m x 0.5m static navigation grid (2 floors = 96*60*2 = 11520 cells)
-    -- bakes walls, pillars, lockers, benches, beds, desks, and shelves with MON_R clearance
+    -- Fine 0.5m x 0.5m static navigation grid (2 planes: y=0 and y=FLOOR_H across 58m x 109m)
+    -- bakes walls, pillars, lockers, benches, beds, desks, shelves & Level 3 chaos junk with MON_R clearance
     local function bakeStaticNavBlocked(fl: number, cx: number, cz: number): boolean
         for _, b in self.boxes do
-            if b.collide and (b.floor == 0 or b.floor == fl)
-                and b.tag ~= "door" and b.tag ~= "wsDoor" and b.tag ~= "escapeDoor" and b.tag ~= "intDoor" then
+            local matchFloor = (b.floor == 0) or (fl == 1 and b.floor == 1) or (fl >= 2 and b.floor >= 2)
+            if b.collide and matchFloor
+                and b.tag ~= "door" and b.tag ~= "wsDoor" and b.tag ~= "escapeDoor" and b.tag ~= "intDoor"
+                and not L3.isDoorTag(b.tag) then
                 if pointInBox(cx, cz, b, MON_R + 0.01) then
                     return true
                 end
@@ -1197,9 +1676,13 @@ local function buildMaze(self: Game)
                 local mc, mr = math.floor(cx / CELL), math.floor(cz / CELL)
                 local open
                 if f == 0 then
-                    open = isOpenCell(mc, mr) or (mc == 15 and mr == 7)
+                    open = mc < MAPW and mr < MAPH and (isOpenCell(mc, mr) or (mc == 15 and mr == 7))
                 else
-                    open = isOpenCell2(mc, mr) or (mc == 15 and (mr == 5 or mr == 6))
+                    if mr >= 9 then
+                        open = L3.isOpenCell(mc, mr)
+                    else
+                        open = mc < MAPW and (isOpenCell2(mc, mr) or (mc == 15 and (mr == 5 or mr == 6)))
+                    end
                 end
                 self.navBlocked[idx] = (not open) or bakeStaticNavBlocked(f + 1, cx, cz)
             end
@@ -1232,9 +1715,9 @@ local MARGIN = 16                 -- off-screen cull margin (px)
 -- level has ~270 boxes; the far / behind / back-face / off-screen / fog
 -- culls keep the live count far below this, so the overflow drop never fires
 local VSTRIDE = 64                -- bytes/vertex: pos (vec4) + normal (vec4) + mat/flag (vec4)
-local VERT_MAX_O = 36864          -- opaque budget (2 floors + stairwell + smooth 3D viewmodels, breakers & locks)
-local VERT_MAX_E = 1536           -- emissive budget (256 faces)
-local UBO_SIZE = 160              -- the per-frame uniform (layout matches scene.wgsl)
+local VERT_MAX_O = 65536          -- opaque budget (Floors 1-3 + flooded clutter + viewmodels)
+local VERT_MAX_E = 2048           -- emissive budget
+local UBO_SIZE = 304              -- the per-frame uniform (layout matches scene.wgsl)
 
 -- look controls: direct 1:1 mouse / pointer-lock delta + crisp keyboard turning
 local TURN_RATE = 2.4             -- rad/s at full key hold (arrows / Q E)
@@ -1242,12 +1725,12 @@ local PITCH_RATE = 1.6            -- rad/s at full key hold (up / down)
 local PITCH_MAX = 1.48            -- allow full look-down at feet/clothes (matches mouse look clamp)
 
 local MATAmb: { [number]: number } = {
-    [0] = 1.0, [1] = 1.25, [2] = 0.70, [3] = 0.95, [4] = 1.0, [5] = 1.0, [6] = 1.0, [7] = 1.0, [15] = 1.35, [16] = 1.0,
+    [0] = 1.0, [1] = 1.25, [2] = 0.70, [3] = 0.95, [4] = 1.0, [5] = 1.0, [6] = 1.0, [7] = 1.0, [15] = 1.35, [16] = 1.0, [17] = 1.0,
 }
 
--- base albedo per material (0..1). 8..14 are emissive (base ~black).
+-- base albedo per material (0..1). 8..14, 17 are emissive.
 local MATCOLOR: { [number]: { number } } = {
-    [0] = { 0.30, 0.26, 0.21 },   -- damp carpet
+    [0] = { 0.30, 0.26, 0.21 },   -- damp carpet / flooded water
     [1] = { 0.62, 0.50, 0.26 },   -- yellow wallpaper
     [2] = { 0.42, 0.42, 0.40 },   -- dropped ceiling
     [3] = { 0.36, 0.34, 0.32 },   -- concrete pillar
@@ -1264,6 +1747,7 @@ local MATCOLOR: { [number]: { number } } = {
     [14] = { 0.02, 0.02, 0.02 },  -- the thing's eyes (emissive)
     [15] = { 0.85, 0.85, 0.85 },  -- puzzle items
     [16] = { 0.85, 0.85, 0.85 },  -- first-person hands & metals
+    [17] = { 0.02, 0.02, 0.02 },  -- thrown glowsticks (emissive)
 }
 
 -- 8 unit corners of the box, in a fixed order
@@ -1337,6 +1821,22 @@ local function shadeCell(self: Game, eyex: number, eyey: number, eyez: number,
             end
         end
     end
+    for _, lg in self.liveGlows do
+        if lg.life > 0 then
+            local gx, gy, gz = lg.pos.x - wx, lg.pos.y - wy, lg.pos.z - wz
+            local gd = math.sqrt(gx * gx + gy * gy + gz * gz)
+            if gd < 6.6 then
+                brGlow += 0.95 * (lg.life / lg.maxLife) * (1 - smoothstep(0.25, 6.4, gd))
+            end
+        end
+    end
+    for _, sl in self.secLights do
+        local sx, sy, sz = sl.pos.x - wx, sl.pos.y - wy, sl.pos.z - wz
+        local sd = math.sqrt(sx * sx + sy * sy + sz * sz)
+        if sd < 7.4 then
+            brGlow += 0.65 * (1 - smoothstep(0.4, 7.2, sd))
+        end
+    end
     -- ambient: per material, and per face normal so corners / pillars read
     local amb = AMBIENT * (MATAmb[mat] or 1) * (1 + 0.18 * ny)
     return (amb + beam + brGlow) * math.exp(-FOGD * d)
@@ -1387,7 +1887,8 @@ local function addBoxFaces(self: Game, b: Box, eye: Vec3, fwd: Vec3, right: Vec3
     w: number, h: number, focal: number, flash: boolean, flicker: number)
     if (b.sx <= 0.021 and b.sy <= 0.021) or b.tag == "item" or b.tag == "rail"
         or b.tag == "fuseCover" or b.tag == "fuseCore"
-        or b.tag == "escapeChain" or b.tag == "wsChain" or b.tag == "escapeDeadbolt" then
+        or b.tag == "escapeChain" or b.tag == "wsChain" or b.tag == "escapeDeadbolt"
+        or b.tag == "keycard" or b.tag == "glowPickup" then
         return
     end
     local cx, cy, cz = b.x, b.y, b.z
@@ -1480,6 +1981,89 @@ local function addBoxFaces(self: Game, b: Box, eye: Vec3, fwd: Vec3, right: Vec3
         else
             self.vertO = n + 6
             emitQuad(self, self.stageO, n, cx, cy, cz, hx, hy, hz, f, nx, ny, nz, mat, flag)
+        end
+    end
+end
+
+function L3.emitRotBoxes(self: Game, eye: Vec3, fwd: Vec3, right: Vec3, up: Vec3,
+    w: number, h: number, focal: number, flash: boolean, flicker: number)
+    local rxv, ryv, rzv = right.x, right.y, right.z
+    local uxv, uyv, uzv = up.x, up.y, up.z
+    local fxv, fyv, fzv = fwd.x, fwd.y, fwd.z
+    for _, rb in self.rotBoxes do
+        if not L3.showFloor(self, rb.floor, rb.z) then continue end
+        local cx, cy, cz = rb.x, rb.y, rb.z
+        local dcx, dcy, dcz = cx - eye.x, cy - eye.y, cz - eye.z
+        local cd = math.sqrt(dcx * dcx + dcy * dcy + dcz * dcz)
+        local rad = (rb.sx + rb.sy + rb.sz) * 0.55
+        if cd > FARDIST + rad then continue end
+        if dcx * fxv + dcy * fyv + dcz * fzv < -rad then continue end
+
+        local cx0, sx0 = math.cos(rb.rx), math.sin(rb.rx)
+        local cy0, sy0 = math.cos(rb.ry), math.sin(rb.ry)
+        local cz0, sz0 = math.cos(rb.rz), math.sin(rb.rz)
+        -- R = Ry * Rx * Rz local basis axes in world space
+        local axX, axY, axZ = cy0 * cz0 + sy0 * sx0 * sz0, cx0 * sz0, -sy0 * cz0 + cy0 * sx0 * sz0
+        local ayX, ayY, ayZ = -cy0 * sz0 + sy0 * sx0 * cz0, cx0 * cz0, sy0 * sz0 + cy0 * sx0 * cz0
+        local azX, azY, azZ = sy0 * cx0, -sx0, cy0 * cx0
+
+        local hx, hy, hz = rb.sx * 0.5, rb.sy * 0.5, rb.sz * 0.5
+        local mat, flag = rb.mat, rb.flag
+        for fi = 1, 6 do
+            local f = FACES[fi]
+            local lnx, lny, lnz = f[5], f[6], f[7]
+            local wnx = axX * lnx + ayX * lny + azX * lnz
+            local wny = axY * lnx + ayY * lny + azY * lnz
+            local wnz = axZ * lnx + ayZ * lny + azZ * lnz
+            if wnx * dcx + wny * dcy + wnz * dcz > 0 then continue end
+            local allBehind, allFront = true, true
+            local wxArr, wyArr, wzArr = { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }
+            for i = 1, 4 do
+                local c = CORNERS[f[i] + 1]
+                local lx, ly, lz = c.x * hx, c.y * hy, c.z * hz
+                local wx = cx + axX * lx + ayX * ly + azX * lz
+                local wy = cy + axY * lx + ayY * ly + azY * lz
+                local wz = cz + axZ * lx + ayZ * ly + azZ * lz
+                wxArr[i], wyArr[i], wzArr[i] = wx, wy, wz
+                local dxp, dyp, dzp = wx - eye.x, wy - eye.y, wz - eye.z
+                VX[i] = dxp * rxv + dyp * ryv + dzp * rzv
+                VY[i] = dxp * uxv + dyp * uyv + dzp * uzv
+                VZ[i] = dxp * fxv + dyp * fyv + dzp * fzv
+                if VZ[i] < NEAR then allFront = false else allBehind = false end
+            end
+            if allBehind then continue end
+            if allFront then
+                local xMin, xMax = math.huge, -math.huge
+                local yMin, yMax = math.huge, -math.huge
+                for i = 1, 4 do
+                    local s = focal / VZ[i]
+                    local qx, qy = w * 0.5 + VX[i] * s, h * 0.5 - VY[i] * s
+                    if qx < xMin then xMin = qx end
+                    if qx > xMax then xMax = qx end
+                    if qy < yMin then yMin = qy end
+                    if qy > yMax then yMax = qy end
+                end
+                if xMax < -MARGIN or xMin > w + MARGIN or yMax < -MARGIN or yMin > h + MARGIN then continue end
+            end
+            if cd > 14.0 then
+                local fcx = 0.25 * (wxArr[1] + wxArr[2] + wxArr[3] + wxArr[4])
+                local fcy = 0.25 * (wyArr[1] + wyArr[2] + wyArr[3] + wyArr[4])
+                local fcz = 0.25 * (wzArr[1] + wzArr[2] + wzArr[3] + wzArr[4])
+                if shadeCell(self, eye.x, eye.y, eye.z, fxv, fyv, fzv, wnx, wny, wnz, fcx, fcy, fcz, mat, flash, flicker) < CULL_BRIGHT then
+                    continue
+                end
+            end
+            local n = self.vertO
+            if n + 6 > VERT_MAX_O then return end
+            self.vertO = n + 6
+            local byteBase = n * VSTRIDE
+            for i = 1, 6 do
+                local ci = QUAD_VERTS[i]
+                local off = byteBase + (i - 1) * VSTRIDE
+                Vector.xyz(wxArr[ci], wyArr[ci], wzArr[ci]):writeVec4(self.stageO, off, 0)
+                Vector.xyz(wnx, wny, wnz):writeVec4(self.stageO, off + 16, 0)
+                Vector.xyz(mat, flag, 0):writeVec4(self.stageO, off + 32, 0)
+            end
         end
     end
 end
@@ -1763,13 +2347,14 @@ local function updateWraithAnim(self: Game, dt: number)
 end
 
 -- Evaluate all 69 bones, smoothly blending quadruped animal crawl (c=1) to upright human sprint (c=0)
-local function evalWraithPose(self: Game)
+local function evalWraithPose(self: Game, uboStagOpt: buffer?, worldOpt: { Mat4 }?, skinOpt: { Mat4 }?)
     local bones = self.wraithBones
     if bones == nil then
         return
     end
-    local world = self.wraithWorld
-    local skin = self.wraithSkin
+    local world = worldOpt or self.wraithWorld
+    local skin = skinOpt or self.wraithSkin
+    local uboStag = uboStagOpt or self.wraithUboStag
     local ph = self.animPhase
     local c = clampN(self.animCrawl, 0, 1)
     local u = 1 - c
@@ -2005,7 +2590,7 @@ local function evalWraithPose(self: Game)
             Mat4.multiplyAffine(world[i], Mat4.identity(), lmat)
         end
         Mat4.multiplyAffine(skin[i], world[i], b.ibm)
-        skin[i]:writeToBuffer(self.wraithUboStag, 32 + (i - 1) * 64)
+        skin[i]:writeToBuffer(uboStag, 32 + (i - 1) * 64)
     end
 end
 
@@ -2461,6 +3046,52 @@ local function buildViewMeshes(): { [string]: LocalMesh }
     addBoxMesh(it6, 0.0, 0.0060, 0.083, 0.0016, 0.0060, 0.0042, MAT.item, 6)
     meshes["item6"] = it6
 
+    -- Item 7: Utility Key (heavy brushed steel utility key with slotted head & double bit)
+    local it7 = newMesh()
+    addTorusMesh(it7, 0.0, 0.013, 0.005, 0,0,1, 0,1,0, 0.012, 0.012, 0.0032, 12, 6, MAT.item, 7)
+    addTubeMesh(it7, { { 0.0, 0.013, 0.017 }, { 0.0, 0.013, 0.078 } }, { 0.0034, 0.0030 }, { 0.0034, 0.0030 }, 8, MAT.item, 7, false, true)
+    addBoxMesh(it7, 0.0, 0.0065, 0.060, 0.0016, 0.0050, 0.0045, MAT.item, 7)
+    addBoxMesh(it7, 0.0, 0.0050, 0.072, 0.0016, 0.0065, 0.0038, MAT.item, 7)
+    meshes["item7"] = it7
+
+    -- Item 8: Heavy Red Pipe Wrench (I-beam handle + knurled adjusting nut + toothed hook & heel jaws)
+    local it8 = newMesh()
+    addBoxMesh(it8, 0.0, 0.007, 0.036, 0.007, 0.006, 0.056, MAT.item, 8)
+    addTubeMesh(it8, { { 0.0, 0.007, 0.088 }, { 0.0, 0.007, 0.106 } }, { 0.011, 0.011 }, { 0.011, 0.011 }, 10, MAT.hand, 3, true, true)
+    addBoxMesh(it8, 0.005, 0.007, 0.112, 0.013, 0.008, 0.016, MAT.hand, 2)
+    addBoxMesh(it8, -0.004, 0.007, 0.130, 0.016, 0.008, 0.010, MAT.item, 8)
+    addBoxMesh(it8, 0.012, 0.007, 0.124, 0.006, 0.007, 0.014, MAT.hand, 2)
+    meshes["item8"] = it8
+
+    -- Item 9: Security Keycard (laminated pass card + dark magnetic stripe + gold chip)
+    local it9 = newMesh()
+    addBoxMesh(it9, 0.0, 0.006, 0.018, 0.044, 0.0035, 0.028, MAT.item, 9)
+    addBoxMesh(it9, 0.0, 0.010, 0.033, 0.042, 0.0012, 0.006, MAT.hand, 3)
+    addBoxMesh(it9, -0.022, 0.010, 0.010, 0.008, 0.0012, 0.007, MAT.item, 5)
+    meshes["item9"] = it9
+
+    -- Item 10 / Held Left-Hand Glowstick (neon green glowing cylinder + dark crimp end-caps)
+    local it10 = newMesh()
+    addTubeMesh(it10, {
+        { 0.0, 0.007, -0.042 },
+        { 0.0, 0.007,  0.072 },
+    }, { 0.0105, 0.0105 }, { 0.0105, 0.0105 }, 10, MAT.item, 10, true, true)
+    addTubeMesh(it10, { { 0.0, 0.007, -0.052 }, { 0.0, 0.007, -0.042 } }, { 0.0115, 0.0115 }, { 0.0115, 0.0115 }, 10, MAT.hand, 3, true, false)
+    addTubeMesh(it10, { { 0.0, 0.007,  0.072 }, { 0.0, 0.007,  0.084 } }, { 0.0110, 0.0090 }, { 0.0110, 0.0090 }, 10, MAT.hand, 3, false, true)
+    meshes["item10"] = it10
+    meshes["leftGlow"] = it10
+
+    -- Glowstick 5-Pack Box (tray holding 5 green glowsticks side by side)
+    local gp = newMesh()
+    addBoxMesh(gp, 0.0, 0.004, 0.0, 0.068, 0.014, 0.064, MAT.hand, 6)
+    for k = -2, 2 do
+        addTubeMesh(gp, {
+            { k * 0.022, 0.020, -0.052 },
+            { k * 0.022, 0.020,  0.052 },
+        }, { 0.009, 0.009 }, { 0.009, 0.009 }, 8, MAT.item, 10, true, true)
+    end
+    meshes["glowPack"] = gp
+
     -- Breaker Panel (wall contact at z=0, +Z faces room; vertical conduit + hazard header + switch slot + hinges)
     local bp = newMesh()
     addBoxMesh(bp, 0.0, 0.0, 0.070, 0.21, 0.29, 0.070, MAT.hand, 6) -- steel cabinet
@@ -2598,12 +3229,10 @@ local function emitWorldMesh(self: Game, m: LocalMesh,
     end
 end
 
--- World-space pickup tools/keys, 3D electrical breaker boxes + levers, and 3D lock hardware
-local function addWorldItems(self: Game, eye: Vec3, fwd: Vec3, right: Vec3, up: Vec3)
+-- World-space pickup tools/keys, keycards, glowsticks, breaker boxes, and 3D lock hardware
+local function addWorldItems(self: Game, eye: Vec3, fwd: Vec3, right: Vec3, up: Vec3, w: number, h: number, focal: number)
     local meshes = self.viewMeshes
     if meshes == nil then return end
-    local skipOther = self.phase == PHASE.play and self.pos.x < 40.5
-    local pFloor = floorForY(self.pos.y)
     local function inView(wx: number, wy: number, wz: number, maxD: number): boolean
         local dcx, dcy, dcz = wx - eye.x, wy - eye.y, wz - eye.z
         local cd = math.sqrt(dcx * dcx + dcy * dcy + dcz * dcz)
@@ -2614,8 +3243,8 @@ local function addWorldItems(self: Game, eye: Vec3, fwd: Vec3, right: Vec3, up: 
     for _, it in self.items do
         local b = self.boxes[it.boxIdx]
         if b == nil or b.y < -2 then continue end
-        if skipOther and b.floor ~= 0 and b.floor ~= pFloor then continue end
-        if not inView(b.x, b.y, b.z, 15.0) then continue end
+        if not L3.showFloor(self, b.floor, b.z) then continue end
+        if not inView(b.x, b.y, b.z, 16.0) then continue end
         local mesh = meshes["item" .. tostring(it.id)]
         if mesh == nil then continue end
         local ang = it.id * 0.72 + 0.35
@@ -2624,14 +3253,14 @@ local function addWorldItems(self: Game, eye: Vec3, fwd: Vec3, right: Vec3, up: 
             emitWorldMesh(self, mesh, b.x, b.y - 0.055, b.z - 0.048,
                 ca, 0, -sa,  0, 1, 0,  sa, 0, ca, 2.0)
         else
-            local sc = if it.id >= 5 then 2.5 else 2.2
+            local sc = if it.id >= 5 and it.id <= 7 then 2.5 else 2.2
             emitWorldMesh(self, mesh, b.x, b.y + 0.005, b.z - 0.05 * sc,
                 0, -1, 0,  ca, 0, -sa,  sa, 0, ca, sc)
         end
     end
 
     -- 2. Floor 1 Industrial Breaker Panels + Animated Throw Levers (UP = unflipped, DOWN = flipped!)
-    if not skipOther or pFloor == 1 then
+    if L3.showFloor(self, 1, 15.0) then
         local bp = meshes["breakerPanel"]
         local bl = meshes["breakerLever"]
         if bp ~= nil and bl ~= nil then
@@ -2652,7 +3281,7 @@ local function addWorldItems(self: Game, eye: Vec3, fwd: Vec3, right: Vec3, up: 
     end
 
     -- 3. Floor 2 Locks, Fuse Box, Barricade Nails, Chains + Padlocks, Deadbolt & Iron Safe Face
-    if not skipOther or pFloor == 2 then
+    if L3.showFloor(self, 2, 26.8) then
         -- Wall Fuse Box at (34.8, FLOOR_H + 1.25, 26.96) facing North (-Z -> yaw = pi)
         if inView(34.8, FLOOR_H + 1.25, 26.86, 18.0) then
             local fb = meshes["fuseBox"]
@@ -2715,6 +3344,69 @@ local function addWorldItems(self: Game, eye: Vec3, fwd: Vec3, right: Vec3, up: 
             local sf = meshes["safeFace"]
             if sf ~= nil then
                 emitWorldMesh(self, sf, 20.0, FLOOR_H + 0.55, 4.06, 1,0,0, 0,1,0, 0,0,1, 1.0)
+            end
+        end
+    end
+
+    -- 4. Level 3 Security Keycards, Glowstick Pickups, Thrown Live Glowsticks & Level 3 Lock Hardware
+    if L3.showFloor(self, 3, 30.0) then
+        local km = meshes["item9"]
+        if km ~= nil then
+            for _, kc in self.keycards do
+                if not kc.taken and inView(kc.pos.x, kc.pos.y, kc.pos.z, 18.0) then
+                    local ang = kc.id * 0.9 + math.sin(self.time * 1.4 + kc.id) * 0.08
+                    local ca, sa = math.cos(ang), math.sin(ang)
+                    emitWorldMesh(self, km, kc.pos.x, kc.pos.y, kc.pos.z,
+                        ca, 0, -sa,  0, 1, 0,  sa, 0, ca, 2.5)
+                end
+            end
+        end
+        local gpM, gsM = meshes["glowPack"], meshes["item10"]
+        for i, gp in self.glowPickups do
+            if not gp.taken and inView(gp.pos.x, gp.pos.y, gp.pos.z, 18.0) then
+                local m = if gp.count > 1 then gpM else gsM
+                if m ~= nil then
+                    local ang = i * 1.15 + 0.4
+                    local ca, sa = math.cos(ang), math.sin(ang)
+                    emitWorldMesh(self, m, gp.pos.x, gp.pos.y, gp.pos.z,
+                        ca, 0, -sa,  0, 1, 0,  sa, 0, ca, 2.4)
+                end
+            end
+        end
+        for _, lg in self.liveGlows do
+            if lg.life > 0 and inView(lg.pos.x, lg.pos.y, lg.pos.z, 22.0) then
+                if gsM ~= nil then
+                    local ca, sa = math.cos(lg.rot.y), math.sin(lg.rot.y)
+                    local cb, sb = math.cos(lg.rot.x), math.sin(lg.rot.x)
+                    emitWorldMesh(self, gsM, lg.pos.x, lg.pos.y, lg.pos.z,
+                        ca, 0, -sa,  sa * sb, cb, ca * sb,  sa * cb, -sb, ca * cb, 2.2)
+                end
+                local intensity = clampN(lg.life / 2.5, 0.15, 1.0)
+                local halo: Box = {
+                    x = lg.pos.x, y = lg.pos.y + 0.02, z = lg.pos.z,
+                    sx = 0.09, sy = 0.09, sz = 0.09, mat = MAT.glow, flag = intensity,
+                    collide = false, tag = "", floor = 3,
+                }
+                addBoxFaces(self, halo, eye, fwd, right, up, w, h, focal, false, 1)
+            end
+        end
+        -- Level 3 Door Lock Hardware
+        if not self.puz.l3CageOpen and inView(49.5, FLOOR_H + 1.15, 49.5, 18.0) then
+            local ch = meshes["chainLock"]
+            if ch ~= nil then
+                emitWorldMesh(self, ch, 49.5, FLOOR_H + 1.15, 49.36, -1,0,0, 0,1,0, 0,0,-1, 1.0)
+            end
+        end
+        if not self.puz.l3VentOpen and inView(10.5, FLOOR_H + 1.25, 70.5, 18.0) then
+            local fc = meshes["fuseCoverPanel"]
+            if fc ~= nil then
+                emitWorldMesh(self, fc, 10.64, FLOOR_H + 1.25, 70.5, 0,0,1, 0,1,0, 1,0,0, 1.6)
+            end
+        end
+        if not self.puz.l3HatchOpen and inView(16.5, FLOOR_H + 1.25, 94.5, 18.0) then
+            local sf = meshes["safeFace"]
+            if sf ~= nil then
+                emitWorldMesh(self, sf, 16.64, FLOOR_H + 1.25, 94.5, 0,0,1, 0,1,0, 1,0,0, 0.9)
             end
         end
     end
@@ -2785,8 +3477,17 @@ local function addViewModel(self: Game, eye: Vec3, fwd: Vec3, right: Vec3, up: V
     local bobY = -0.007 * self.walkBobAmp * math.abs(math.sin(self.walkBobPhase))
     local bobX = 0.005 * self.walkBobAmp * math.cos(self.walkBobPhase * 0.5)
 
-    -- Flashlight gripped inside Remy's real left hand when active
-    if self.flashOn then
+    -- Flashlight OR held Glowstick gripped inside Remy's real left hand
+    if self.glowHolding then
+        local gm = meshes["leftGlow"]
+        if gm ~= nil then
+            if hasRig then
+                emitGripMesh(gm, 26, 21, 19, 20, 24, 13, 0.004, -0.007)
+            else
+                emitCamMesh(gm, -0.142 - bobX * 0.7, -0.124 + bobY, 0.216, 0.14, 0.18)
+            end
+        end
+    elseif self.flashOn then
         local lm = meshes["leftFlash"]
         if lm ~= nil then
             if hasRig then
@@ -2903,20 +3604,48 @@ local function drawScene(self: Game, renderer: Renderer)
             Vector.xyz(0, 0, 0):writeVec4(uboStag, 96 + (i - 1) * 16, 0)
         end
     end
+    -- Slots 0..4 (160..224): thrown active glowsticks + held left-hand glowstick in slot 4
+    for i = 1, 5 do
+        local off = 160 + (i - 1) * 16
+        if i <= 4 then
+            local lg = self.liveGlows[i]
+            if lg ~= nil and lg.life > 0 then
+                local fade = clampN(lg.life / 3.0, 0, 1)
+                Vector.xyz(lg.pos.x, lg.pos.y + 0.08, lg.pos.z):writeVec4(uboStag, off, fade)
+            else
+                Vector.xyz(0, 0, 0):writeVec4(uboStag, off, 0)
+            end
+        elseif self.glowHolding and self.phase == PHASE.play and not self.hidden then
+            Vector.xyz(eye.x + fwd.x * 0.36 - right.x * 0.16 - up.x * 0.12,
+                eye.y + fwd.y * 0.36 - right.y * 0.16 - up.y * 0.12,
+                eye.z + fwd.z * 0.36 - right.z * 0.16 - up.z * 0.12):writeVec4(uboStag, off, 0.72)
+        else
+            Vector.xyz(0, 0, 0):writeVec4(uboStag, off, 0)
+        end
+    end
+    -- Flickering Level 3 wall security lights (240..288)
+    for i = 1, 4 do
+        local sl = self.secLights[i]
+        local off = 240 + (i - 1) * 16
+        if sl ~= nil then
+            Vector.xyz(sl.pos.x, sl.pos.y, sl.pos.z):writeVec4(uboStag, off, sl.seed)
+        else
+            Vector.xyz(0, 0, 0):writeVec4(uboStag, off, 0)
+        end
+    end
     uboBuf:write(uboStag, 0, 0, UBO_SIZE)
 
     -- one fresh quad stream per frame (the depth buffer is cleared in the pass)
     self.vertO = 0
     self.vertE = 0
-    local skipOtherFloor = self.phase == PHASE.play and self.pos.x < 40.5
-    local pFloor = floorForY(self.pos.y)
     for _, b in self.boxes do
-        if skipOtherFloor and b.floor ~= 0 and b.floor ~= pFloor then
+        if not L3.showFloor(self, b.floor, b.z) then
             continue
         end
         addBoxFaces(self, b, eye, fwd, right, up, w, h, focal, flash, flicker)
     end
-    addWorldItems(self, eye, fwd, right, up)
+    L3.emitRotBoxes(self, eye, fwd, right, up, w, h, focal, flash, flicker)
+    addWorldItems(self, eye, fwd, right, up, w, h, focal)
     local usePlayerMesh = (self.phase == PHASE.play or self.phase == PHASE.paused) and not self.hidden
         and self.pipeP ~= nil and self.playerVBuf ~= nil and self.playerIBuf ~= nil and self.playerIdxCount > 0
     if usePlayerMesh and self.playerUbo ~= nil then
@@ -2928,14 +3657,19 @@ local function drawScene(self: Game, renderer: Renderer)
     end
     addViewModel(self, eye, fwd, right, up, yaw)
     local useWraithMesh = self.pipeM ~= nil and self.wraithVBuf ~= nil and self.wraithIBuf ~= nil and self.wraithIdxCount > 0
-    if useWraithMesh and self.wraithBG == nil and self.wraithImg ~= nil and self.wraithImg.width > 0
-        and self.wraithLayout ~= nil and self.wraithUbo ~= nil and self.wraithSampler ~= nil then
-        self.wraithBG = GPUBindGroup.new({
-            layout = self.wraithLayout,
-            ubos = {{slot = 0, buffer = self.wraithUbo}},
-            textures = {{slot = 1, view = self.wraithImg:view()}},
-            samplers = {{slot = 2, sampler = self.wraithSampler}},
-        })
+    if useWraithMesh and self.wraithImg ~= nil and self.wraithImg.width > 0
+        and self.wraithLayout ~= nil and self.wraithSampler ~= nil then
+        for idx, m in self.monsters do
+            if m.bg == nil and m.ubo ~= nil then
+                m.bg = GPUBindGroup.new({
+                    layout = self.wraithLayout,
+                    ubos = {{slot = 0, buffer = m.ubo}},
+                    textures = {{slot = 1, view = self.wraithImg:view()}},
+                    samplers = {{slot = 2, sampler = self.wraithSampler}},
+                })
+                if idx == 1 then self.wraithBG = m.bg end
+            end
+        end
     end
     if usePlayerMesh and self.playerBG == nil and self.playerImg ~= nil and self.playerImg.width > 0
         and self.wraithLayout ~= nil and self.playerUbo ~= nil and self.wraithSampler ~= nil then
@@ -2958,44 +3692,61 @@ local function drawScene(self: Game, renderer: Renderer)
     end
     local wraithScale = 1.52
     local shroudRatio = wraithScale / 1.32
-    if useWraithMesh and self.wraithUbo ~= nil then
-        local moving = self.phase == PHASE.play and self.mstate ~= MSTATE.search
-        -- Ballistic vertical weight compression: drops hard into footstrike, rebounds on push-off
-        local ph = self.animPhase
-        local runShift, runBob = 0, 0
-        if self.wraithRun ~= nil then
-            runShift, runBob = Anim.sampleRoot(self.wraithRun, self.runTime)
-        elseif moving and self.mstate == MSTATE.hunt then
-            runBob = (-0.01 - 0.09 * math.cos(2 * ph)) / wraithScale
-        end
-        local crawlShift, crawlBob = 0, -0.45
-        if self.wraithCrawl ~= nil then
-            crawlShift, crawlBob = Anim.sampleRoot(self.wraithCrawl, self.crawlTime)
-        end
-        local bob = lerp(runBob, crawlBob, self.animCrawl) * wraithScale
-        local wyBase = if self.phase == PHASE.dead and self.deadT < 2.85 then self.pos.y else self.mpos.y
-        local bx, bz = 0, 0
-        if self.phase == PHASE.dead then
-            local bClip = self.wraithBite
-            if bClip ~= nil and self.wraithBones ~= nil and bClip.bones == #self.wraithBones then
-                local bShiftX, bBob, bShiftZ = Anim.sampleRootClamped(bClip, 0.55 + self.deadT * 1.25)
-                bx = bShiftX * wraithScale
-                bob = bBob * wraithScale
-                bz = bShiftZ * wraithScale
-            else
-                bob = -0.05
+    local drawMonsters: { Monster } = {}
+    if useWraithMesh then
+        local list: { Monster } = if self.phase == PHASE.dead then { self.monsters[self.killerIdx] or self.monsters[1] } else self.monsters
+        local svPos, svState, svPhase, svHunch, svStride, svReach, svTilt, svFreq, svCrawl, svCT, svRT =
+            self.mpos, self.mstate, self.animPhase, self.animHunch, self.animStride, self.animReach,
+            self.animTilt, self.animFreq, self.animCrawl, self.crawlTime, self.runTime
+        for idx, m in list do
+            if m.ubo == nil then continue end
+            if self.phase ~= PHASE.dead and not L3.showFloor(self, floorForY(m.pos.y), m.pos.z) then
+                continue
             end
+            L3.syncActiveMonster(self, m)
+            local mpx = if self.phase == PHASE.dead then mx else m.pos.x
+            local mpz = if self.phase == PHASE.dead then mz else m.pos.z
+            local mpYaw = if self.phase == PHASE.dead then mYaw else m.headYaw
+            local moving = self.phase == PHASE.play and m.state ~= MSTATE.search
+            local ph = m.animPhase
+            local runShift, runBob = 0, 0
+            if self.wraithRun ~= nil then
+                runShift, runBob = Anim.sampleRoot(self.wraithRun, m.runTime)
+            elseif moving and m.state == MSTATE.hunt then
+                runBob = (-0.01 - 0.09 * math.cos(2 * ph)) / wraithScale
+            end
+            local crawlShift, crawlBob = 0, -0.45
+            if self.wraithCrawl ~= nil then
+                crawlShift, crawlBob = Anim.sampleRoot(self.wraithCrawl, m.crawlTime)
+            end
+            local bob = lerp(runBob, crawlBob, m.animCrawl) * wraithScale
+            local wyBase = if self.phase == PHASE.dead and self.deadT < 2.85 then self.pos.y else m.pos.y
+            local bx, bz = 0, 0
+            if self.phase == PHASE.dead then
+                local bClip = self.wraithBite
+                if bClip ~= nil and self.wraithBones ~= nil and bClip.bones == #self.wraithBones then
+                    local bShiftX, bBob, bShiftZ = Anim.sampleRootClamped(bClip, 0.55 + self.deadT * 1.25)
+                    bx = bShiftX * wraithScale
+                    bob = bBob * wraithScale
+                    bz = bShiftZ * wraithScale
+                else
+                    bob = -0.05
+                end
+            end
+            local sy, cy = math.sin(mpYaw), math.cos(mpYaw)
+            local weightShift = if moving then lerp(runShift, crawlShift, m.animCrawl) * wraithScale else 0
+            local offX = if self.phase == PHASE.dead then (bx * cy + bz * sy) else (cy * weightShift)
+            local offZ = if self.phase == PHASE.dead then (-bx * sy + bz * cy) else (-sy * weightShift)
+            Vector.xyz(mpx + offX, wyBase + bob, mpz + offZ):writeVec4(m.uboStag, 0, wraithScale)
+            Vector.xyz(sy, cy, m.pale):writeVec4(m.uboStag, 16, scareFlash)
+            evalWraithPose(self, m.uboStag, m.world, m.skin)
+            m.ubo:write(m.uboStag, 0, 0, WRAITH_UBO_SIZE)
+            drawMonsters[#drawMonsters + 1] = m
         end
-        local sy, cy = math.sin(mYaw), math.cos(mYaw)
-        local weightShift = if moving then lerp(runShift, crawlShift, self.animCrawl) * wraithScale else 0
-        local offX = if self.phase == PHASE.dead then (bx * cy + bz * sy) else (cy * weightShift)
-        local offZ = if self.phase == PHASE.dead then (-bx * sy + bz * cy) else (-sy * weightShift)
-        Vector.xyz(mx + offX, wyBase + bob, mz + offZ):writeVec4(self.wraithUboStag, 0, wraithScale)
-        Vector.xyz(sy, cy, self.time):writeVec4(self.wraithUboStag, 16, scareFlash)
-        evalWraithPose(self)
-        self.wraithUbo:write(self.wraithUboStag, 0, 0, WRAITH_UBO_SIZE)
+        self.mpos, self.mstate, self.animPhase, self.animHunch, self.animStride, self.animReach,
+            self.animTilt, self.animFreq, self.animCrawl, self.crawlTime, self.runTime =
+            svPos, svState, svPhase, svHunch, svStride, svReach, svTilt, svFreq, svCrawl, svCT, svRT
     end
-    -- Render full sculpted figure cleanly in flashlight & distance fog without a black shroud billboard
     local drawShroud = false
     if drawShroud and self.shroudVBuf ~= nil then
         local toEyeX, toEyeZ = eye.x - mx, eye.z - mz
@@ -3040,12 +3791,16 @@ local function drawScene(self: Game, renderer: Renderer)
     if self.vertO > 0 then
         pass:draw(self.vertO)
     end
-    if useWraithMesh and self.pipeM ~= nil and self.wraithBG ~= nil and self.wraithVBuf ~= nil and self.wraithIBuf ~= nil then
-        pass:setPipeline(self.pipeM)
-        pass:setBindGroup(1, self.wraithBG)
-        pass:setVertexBuffer(0, self.wraithVBuf)
-        pass:setIndexBuffer(self.wraithIBuf, 'uint16')
-        pass:drawIndexed(self.wraithIdxCount)
+    if useWraithMesh and self.pipeM ~= nil and self.wraithVBuf ~= nil and self.wraithIBuf ~= nil then
+        for _, m in drawMonsters do
+            if m.bg ~= nil then
+                pass:setPipeline(self.pipeM)
+                pass:setBindGroup(1, m.bg)
+                pass:setVertexBuffer(0, self.wraithVBuf)
+                pass:setIndexBuffer(self.wraithIBuf, 'uint16')
+                pass:drawIndexed(self.wraithIdxCount)
+            end
+        end
     end
     if usePlayerMesh and self.pipeP ~= nil and self.playerBG ~= nil and self.playerVBuf ~= nil and self.playerIBuf ~= nil then
         pass:setPipeline(self.pipeP)
@@ -3194,19 +3949,33 @@ local function buildGpu(self: Game, context: Context): boolean
         if wBite ~= nil then
             self.wraithBite = Anim.loadClip(wBite.data)
         end
-        evalWraithPose(self)
-        local wUbo = GPUBuffer.new({size = WRAITH_UBO_SIZE, usage = 'uniform', data = self.wraithUboStag})
         local wSamp = GPUSampler.new({min = 'linear', mag = 'linear', mipmap = 'nearest', wrapU = 'repeat', wrapV = 'repeat'})
-        self.wraithUbo = wUbo
         self.wraithImg = wImg
         self.wraithSampler = wSamp
-        if wImg.width > 0 then
-            self.wraithBG = GPUBindGroup.new({
-                layout = wLayout,
-                ubos = {{slot = 0, buffer = wUbo}},
-                textures = {{slot = 1, view = wImg:view()}},
-                samplers = {{slot = 2, sampler = wSamp}},
-            })
+        for idx, m in self.monsters do
+            if #m.world ~= #bones then
+                m.world = {}
+                m.skin = {}
+                for bi = 1, #bones do
+                    m.world[bi] = Mat4.identity()
+                    m.skin[bi] = Mat4.identity()
+                end
+            end
+            evalWraithPose(self, m.uboStag, m.world, m.skin)
+            local mUbo = GPUBuffer.new({size = WRAITH_UBO_SIZE, usage = 'uniform', data = m.uboStag})
+            m.ubo = mUbo
+            if wImg.width > 0 then
+                m.bg = GPUBindGroup.new({
+                    layout = wLayout,
+                    ubos = {{slot = 0, buffer = mUbo}},
+                    textures = {{slot = 1, view = wImg:view()}},
+                    samplers = {{slot = 2, sampler = wSamp}},
+                })
+            end
+            if idx == 1 then
+                self.wraithUbo = mUbo
+                self.wraithBG = m.bg
+            end
         end
         local sVLayout: VertexBufferLayout = {
             stride = 32,
@@ -3286,12 +4055,21 @@ local function newGame(): Game
         mpos = v3(37.5, 0, 7.5), mstate = MSTATE.patrol, mtarget = v3(31.5, 0, 7.5),
         mheadYaw = 0, mstateT = 0, mlistenT = 0, mSwirlT = 0, mangle = 0, mStuckT = 0,
         mProgPos = v3(37.5, 0, 7.5), mNoProgT = 0, mStepPhase = 0,
-        boxes = {}, grid = {}, navBlocked = {}, waypoints = {}, waypoints2 = {}, breakers = {}, hazards = {}, closets = {},
+        boxes = {}, grid = {}, navBlocked = {}, waypoints = {}, waypoints2 = {}, waypoints3 = {},
+        rotBoxes = {}, drySpots = {}, keycards = {}, glowPickups = {}, liveGlows = {}, secLights = {},
+        monsters = {
+            L3.makeMonster(1, 0.0, 37.5, 0, 7.5, 31.5, 7.5),
+            L3.makeMonster(2, 1.0, 37.5, FLOOR_H, 43.5, 37.5, 36.0),
+        },
+        killerIdx = 1, keycardsHeld = 0, glowSticks = 0, glowHolding = false,
+        walkSplashT = 0.25, suppressLeftClick = false,
+        breakers = {}, hazards = {}, closets = {},
         items = {}, intDoors = {}, heldItem = 0,
         puz = {
             fuseCoverOpen = false, fuseInserted = false, workshopUnlocked = false,
             closetOpen = false, safeOpen = false,
             escapeChainCut = false, escapePlanksRemoved = false, deadboltUnlocked = false, escapeOpen = false,
+            l3VentOpen = false, l3CageOpen = false, l3UtilityOpen = false, l3HatchOpen = false, l3ExitOpen = false,
         },
         doorOpen = false, doorUnlocked = false, breakersOn = 0, signOn = false, keys = {},
         canvas = nil, depthTex = nil, depthView = nil,
@@ -3324,6 +4102,8 @@ local function newGame(): Game
         tBreakers = {}, tEscapeLocks = {}, tPrompt = {},
         tDynPrompt = Text.new(), tDynPromptKey = "",
         tHandText = Text.new(), tHandKey = "", tDropHint = Text.new(),
+        tKeycardText = Text.new(), tKeycardKey = "",
+        tGlowText = Text.new(), tGlowKey = "",
         tMenu = {}, tDeath = {}, tWin = {}, tPause = {}, tFlick = Text.new(),
         vign = Paint.with({ color = Color.rgb(0, 0, 0), style = 'fill' }),
         vign2 = Paint.with({ color = Color.rgb(0, 0, 0), style = 'fill' }),
@@ -3338,7 +4118,7 @@ local function newGame(): Game
         lastPointerX = nil, lastPointerY = nil,
         vmPhase = nil, vmMonster = nil, vmBreakers = nil, vmStamina = nil, vmFlash = nil,
         vmHidden = nil, vmMdist = nil, vmPx = nil, vmPz = nil, vmMx = nil, vmMz = nil, vmCursor = nil,
-        vmLookDX = nil, vmLookDY = nil, vmPtrLock = nil,
+        vmLookDX = nil, vmLookDY = nil, vmPtrLock = nil, vmRightClick = nil, lastRightClick = 0,
     }
 end
 
@@ -3366,25 +4146,34 @@ local function resetGame(self: Game)
     self.scareDist = 1.64
     self.wonT = 0
     self.winTime = 0
-    self.mpos = v3(37.5, 0, 7.5)
-    self.mstate = MSTATE.patrol
-    self.mtarget = v3(31.5, 0, 7.5)
-    self.mheadYaw = 0
-    self.mstateT = 0
-    self.mlistenT = 0
-    self.mSwirlT = 0
-    self.mangle = 0
-    self.mStuckT = 0
-    self.mProgPos = v3(self.mpos.x, self.mpos.y, self.mpos.z)
-    self.mNoProgT = 0
-    self.animPhase = 0
-    self.animHunch = 0.52
-    self.animStride = 0.58
-    self.animReach = 1.48
-    self.animTilt = 0.16
-    self.animFreq = 5.4
-    self.animCrawl = 1.0
-    self.mStepPhase = 0
+    self.killerIdx = 1
+    self.keycardsHeld = 0
+    self.glowSticks = 0
+    self.glowHolding = false
+    self.walkSplashT = 0.25
+    self.suppressLeftClick = false
+    self.liveGlows = {}
+    if self.monsters[1] ~= nil then
+        local m1 = self.monsters[1]
+        m1.pos = v3(37.5, 0, 7.5); m1.state = MSTATE.patrol; m1.target = v3(31.5, 0, 7.5)
+        m1.headYaw = 0; m1.stateT = 0; m1.listenT = 0; m1.listenMax = 3.2; m1.swirlT = 0; m1.angle = 0
+        m1.stuckT = 0; m1.progPos = v3(37.5, 0, 7.5); m1.noProgT = 0; m1.stepPhase = 0
+        m1.lightExposure = 0; m1.lightPos = v3(37.5, 0, 7.5)
+        m1.animPhase = 0; m1.animHunch = 0.52; m1.animStride = 0.58; m1.animReach = 1.48
+        m1.animTilt = 0.16; m1.animFreq = 5.4; m1.animCrawl = 1.0; m1.crawlTime = 0; m1.runTime = 0
+    end
+    if self.monsters[2] ~= nil then
+        local m2 = self.monsters[2]
+        m2.pos = v3(37.5, FLOOR_H, 43.5); m2.state = MSTATE.patrol; m2.target = v3(37.5, FLOOR_H, 36.0)
+        m2.headYaw = 0; m2.stateT = 0; m2.listenT = 0; m2.listenMax = 3.2; m2.swirlT = 0; m2.angle = 0
+        m2.stuckT = 0; m2.progPos = v3(37.5, FLOOR_H, 43.5); m2.noProgT = 0; m2.stepPhase = 0
+        m2.lightExposure = 0; m2.lightPos = v3(37.5, FLOOR_H, 43.5)
+        m2.animPhase = 0; m2.animHunch = 0.52; m2.animStride = 0.58; m2.animReach = 1.48
+        m2.animTilt = 0.16; m2.animFreq = 5.4; m2.animCrawl = 1.0; m2.crawlTime = 0; m2.runTime = 0
+    end
+    if self.monsters[1] ~= nil then
+        L3.syncActiveMonster(self, self.monsters[1])
+    end
     self.patrolVol = 0
     self.patrolDelay = 0
     self.patrolOutT = 0
@@ -3398,6 +4187,7 @@ local function resetGame(self: Game)
         fuseCoverOpen = false, fuseInserted = false, workshopUnlocked = false,
         closetOpen = false, safeOpen = false,
         escapeChainCut = false, escapePlanksRemoved = false, deadboltUnlocked = false, escapeOpen = false,
+        l3VentOpen = false, l3CageOpen = false, l3UtilityOpen = false, l3HatchOpen = false, l3ExitOpen = false,
     }
     for _, br in self.breakers do
         br.on = false
@@ -3414,6 +4204,12 @@ local function resetGame(self: Game)
             bx.sx, bx.sy, bx.sz = it.sx, it.sy, it.sz
             bx.floor = floorForY(it.initPos.y)
         end
+    end
+    for _, kc in self.keycards do
+        kc.taken = false
+    end
+    for _, gp in self.glowPickups do
+        gp.taken = false
     end
     for _, dr in self.intDoors do
         dr.open = false
@@ -3465,6 +4261,30 @@ local function resetGame(self: Game)
             b.x, b.y, b.z = 20.0, FLOOR_H + 0.55, 4.02
             b.sx, b.sy, b.sz = 0.96, 1.04, 0.08
             b.collide = true
+        elseif b.tag == "l3UtilityDoor" then
+            b.x, b.y, b.z = 16.5, FLOOR_H + 1.3, 34.5
+            b.sx, b.sy, b.sz = 0.18, 2.6, 3.0
+            b.collide = true
+        elseif b.tag == "l3CageDoor" then
+            b.x, b.y, b.z = 49.5, FLOOR_H + 1.3, 49.5
+            b.sx, b.sy, b.sz = 3.0, 2.6, 0.18
+            b.collide = true
+        elseif b.tag == "l3VentDoor" then
+            b.x, b.y, b.z = 10.5, FLOOR_H + 1.3, 70.5
+            b.sx, b.sy, b.sz = 0.18, 2.6, 3.0
+            b.collide = true
+        elseif b.tag == "l3HatchDoor" then
+            b.x, b.y, b.z = 16.5, FLOOR_H + 1.3, 94.5
+            b.sx, b.sy, b.sz = 0.18, 2.6, 3.0
+            b.collide = true
+        elseif b.tag == "l3ExitDoor" then
+            b.x, b.y, b.z = 37.5, FLOOR_H + 1.3, 105.0
+            b.sx, b.sy, b.sz = 3.0, 2.6, 0.18
+            b.collide = true
+        elseif b.tag == "l3ExitSign" then
+            b.flag = 2
+        elseif string.sub(b.tag, 1, 9) == "l3ExitLed" then
+            b.flag = 0
         elseif b.mat >= 8 and b.mat < 12 then
             b.flag = 0
         end
@@ -3517,10 +4337,10 @@ local function buildHud(self: Game)
     }
     self.tMenu = {
         makeText(self, "T H E   B A C K R O O M S", 64, Color.rgb(215, 205, 180)),
-        makeText(self, "TWO FLOORS. ONE WAY OUT.", 24, dim),
+        makeText(self, "THREE ZONES. TWO THREATS. ONE WAY OUT.", 24, dim),
         makeText(self, "WASD  MOVE      ARROWS / MOUSE  LOOK      SHIFT  SPRINT", 24, dim),
-        makeText(self, "CLICK / F  FLASHLIGHT      E  INTERACT / TAKE      G  DROP ITEM", 24, dim),
-        makeText(self, "IT IS BLIND. IT HEARS EVERYTHING. ONE HAND HOLDS ONLY ONE ITEM.", 24, dim),
+        makeText(self, "CLICK / F  FLASHLIGHT    RMB / R  GLOWSTICK    E  USE    G  DROP", 24, dim),
+        makeText(self, "THEY ARE BLIND. STAND STILL OR STAY DRY IN THE FLOOD.", 24, dim),
         makeText(self, "PRESS SPACE TO ENTER", 30, Color.rgb(220, 210, 180)),
     }
     self.tFlick = makeText(self, "S O M E T H I N G   I S   I N   H E R E", 22, red)
@@ -3780,8 +4600,23 @@ local function isNavWalkable(self: Game, f: number, ix: number, iz: number): boo
         if ix >= 66 and ix <= 72 and iz >= 25 and iz <= 29 then
             return self.puz.workshopUnlocked
         end
-        if iz >= 54 then
+        if iz == 54 then
             return self.puz.escapeOpen
+        end
+        if ix >= 30 and ix <= 35 and iz >= 66 and iz <= 71 then
+            return self.puz.l3UtilityOpen
+        end
+        if ix >= 96 and ix <= 101 and iz >= 96 and iz <= 101 then
+            return self.puz.l3CageOpen
+        end
+        if ix >= 18 and ix <= 23 and iz >= 138 and iz <= 143 then
+            return self.puz.l3VentOpen
+        end
+        if ix >= 30 and ix <= 35 and iz >= 186 and iz <= 191 then
+            return self.puz.l3HatchOpen
+        end
+        if iz >= 210 then
+            return self.puz.l3ExitOpen
         end
     end
     return true
@@ -3952,28 +4787,115 @@ local function nextMazeStep(self: Game, sx: number, sy: number, sz: number, tx: 
     return steerAroundProps(self, sx, sz, tx, tz, sy)
 end
 
--- a loud one-shot in the world: draws the thing across floors once the stairwell is open
-local function loudSound(self: Game, wx: number, wz: number, radius: number, wyOpt: number?)
+-- a loud one-shot in the world: draws monsters across floors once accessible
+local function loudSound(self: Game, wx: number, wz: number, radius: number, wyOpt: number?, listenDurOpt: number?)
     if self.phase ~= PHASE.play then
         return
     end
     local wy = wyOpt or 0
-    if floorForY(wy) ~= floorForY(self.mpos.y) and not self.doorOpen then
-        return
+    local srcZone3 = floorForY(wy) == 2 and wz >= 27.0
+    local srcFl = floorForY(wy)
+    for _, m in self.monsters do
+        local mFl = floorForY(m.pos.y)
+        local mZone3 = mFl == 2 and m.pos.z >= 27.0
+        if mFl ~= srcFl and not self.doorOpen then continue end
+        if mZone3 ~= srcZone3 and not self.puz.escapeOpen then continue end
+        local dy = math.abs(wy - m.pos.y) * 1.2
+        local d = dist2(m.pos.x, m.pos.z, wx, wz) + dy
+        if d < radius then
+            if m.state == MSTATE.patrol or m.state == MSTATE.search then
+                m.state = MSTATE.investigate
+                m.target = v3(wx, wy, wz)
+                m.stateT = 0
+                m.listenT = 0
+                m.listenMax = listenDurOpt or 3.2
+            elseif m.state == MSTATE.investigate or m.state == MSTATE.hunt then
+                m.target = v3(wx, wy, wz)
+                m.listenT = 0
+                m.listenMax = listenDurOpt or 3.2
+            end
+        end
     end
-    local dy = math.abs(wy - self.mpos.y) * 1.2
-    local d = dist2(self.mpos.x, self.mpos.z, wx, wz) + dy
-    if d >= radius then
-        return
+end
+
+function L3.attractGlowstick(self: Game, gx: number, gy: number, gz: number)
+    if self.phase ~= PHASE.play then return end
+    for _, m in self.monsters do
+        local mFl = floorForY(m.pos.y)
+        local gFl = floorForY(gy)
+        if mFl ~= gFl and not self.doorOpen then continue end
+        if (m.pos.z >= 27.0) ~= (gz >= 27.0) and not self.puz.escapeOpen then continue end
+        local dy = math.abs(gy - m.pos.y) * 1.4
+        local d = dist2(m.pos.x, m.pos.z, gx, gz) + dy
+        -- Only attract a monster that is fairly nearby (<= 19m); investigate & linger ~5 seconds
+        if d <= 19.0 then
+            if m.state ~= MSTATE.hunt or dist2(self.pos.x, self.pos.z, m.pos.x, m.pos.z) > 6.5 then
+                m.state = MSTATE.investigate
+                m.target = v3(gx, gy, gz)
+                m.stateT = 0
+                m.listenT = 0
+                m.listenMax = 5.0
+                m.angle = 0
+            end
+        end
     end
-    if self.mstate == MSTATE.patrol or self.mstate == MSTATE.search then
-        self.mstate = MSTATE.investigate
-        self.mtarget = v3(wx, wy, wz)
-        self.mstateT = 0
-        self.mlistenT = 0
-    elseif self.mstate == MSTATE.investigate or self.mstate == MSTATE.hunt then
-        self.mtarget = v3(wx, wy, wz)
-        self.mlistenT = 0
+end
+
+function L3.updateGlowsticks(self: Game, dt: number)
+    local i = 1
+    while i <= #self.liveGlows do
+        local lg = self.liveGlows[i]
+        lg.life -= dt
+        if lg.life <= 0 then
+            table.remove(self.liveGlows, i)
+            continue
+        end
+        local spd = math.sqrt(lg.vel.x * lg.vel.x + lg.vel.y * lg.vel.y + lg.vel.z * lg.vel.z)
+        if spd > 0.04 or lg.pos.y > groundY(lg.pos.x, lg.pos.z, lg.pos.y) + 0.055 then
+            lg.vel.y -= 14.5 * dt
+            local ox, oz = lg.pos.x, lg.pos.z
+            local nx = ox + lg.vel.x * dt
+            local ny = lg.pos.y + lg.vel.y * dt
+            local nz = oz + lg.vel.z * dt
+            local cx, cz = collide(self, nx, nz, 0.08, lg.pos.y)
+            if math.abs(cx - nx) > 0.005 then
+                lg.vel.x = -lg.vel.x * 0.45
+            end
+            if math.abs(cz - nz) > 0.005 then
+                lg.vel.z = -lg.vel.z * 0.45
+            end
+            nx, nz = cx, cz
+            local ceilY = groundY(nx, nz, lg.pos.y) + WALLH - 0.08
+            if ny > ceilY then
+                ny = ceilY
+                lg.vel.y = -math.abs(lg.vel.y) * 0.35
+            end
+            local flY = groundY(nx, nz, lg.pos.y) + 0.045
+            if ny <= flY then
+                ny = flY
+                if not lg.bounced then
+                    lg.bounced = true
+                    local isWater = floorForY(flY) == 2 and nz >= 27.0 and not L3.isOnDrySpot(self, nx, nz)
+                    sfxAt(self, if isWater then "splash" else "crunch", nx, nz, 12, 0.40, flY)
+                    L3.attractGlowstick(self, nx, flY, nz)
+                end
+                if math.abs(lg.vel.y) > 0.8 then
+                    lg.vel.y = -lg.vel.y * 0.34
+                    lg.vel.x *= 0.72
+                    lg.vel.z *= 0.72
+                else
+                    lg.vel.y = 0
+                    local damp = math.exp(-6.5 * dt)
+                    lg.vel.x *= damp
+                    lg.vel.z *= damp
+                end
+            end
+            lg.pos.x, lg.pos.y, lg.pos.z = nx, ny, nz
+            local spinScale = clampN(spd / 4.0, 0.05, 1.0)
+            lg.rot.x += lg.spin.x * spinScale * dt
+            lg.rot.y += lg.spin.y * spinScale * dt
+        end
+        i += 1
     end
 end
 
@@ -4079,7 +5001,7 @@ local NOISE_DECAY = 1.0           -- seconds to quiet back down when walking/sti
     local bobTarget = if moving then clampN(speedMag / WALK, 0, 1) else 0
     self.walkBobAmp = lerp(self.walkBobAmp, bobTarget, 1 - math.exp(-10 * dt))
     local raiseK = 1 - math.exp(-16 * dt)
-    self.flashRaise = lerp(self.flashRaise, if self.flashOn then 1 else 0, raiseK)
+    self.flashRaise = lerp(self.flashRaise, if (self.flashOn or self.glowHolding) then 1 else 0, raiseK)
     self.itemRaise = lerp(self.itemRaise, if self.heldItem > 0 then 1 else 0, raiseK)
     if moving then
         local bobRate = if self.sprinting then 13.5 else 7.6
@@ -4092,6 +5014,24 @@ local NOISE_DECAY = 1.0           -- seconds to quiet back down when walking/sti
     else
         self.noiseLevel = math.max(0, self.noiseLevel - dt / NOISE_DECAY)
     end
+
+    -- Level 3 shallow floodwater footstep splashes (local 11.5m noise unless still, hidden, or on dry pallet)
+    if moving and floorForY(self.pos.y) == 2 and self.pos.z >= 28.0 then
+        if not L3.isOnDrySpot(self, self.pos.x, self.pos.z) then
+            local interval = if self.sprinting then 0.29 else 0.48
+            self.walkSplashT += dt
+            if self.walkSplashT >= interval then
+                self.walkSplashT = 0
+                sfxAt(self, "splash", self.pos.x, self.pos.z, 10, 0.34, self.pos.y)
+                loudSound(self, self.pos.x, self.pos.z, 11.5, self.pos.y)
+            end
+        else
+            self.walkSplashT = 0.25
+        end
+    else
+        self.walkSplashT = 0.25
+    end
+    L3.updateGlowsticks(self, dt)
 
     -- floor hazards: one loud bang each time you step in (draws the Wraith from anywhere!)
     for _, hz in self.hazards do
@@ -4111,12 +5051,13 @@ local NOISE_DECAY = 1.0           -- seconds to quiet back down when walking/sti
         end
     end
 
-    -- stepping outside through the unlocked Floor 2 Escape Door wins the run
-    if self.puz.escapeOpen and floorForY(self.pos.y) == 2 and self.pos.z > 27.15 then
+    -- stepping outside through the unlocked Level 3 Final Keycard Exit Door wins the run
+    if self.puz.l3ExitOpen and floorForY(self.pos.y) == 2 and self.pos.z > 105.2 then
         self.phase = PHASE.won
         self.winTime = self.time
         self.wonT = 0
         self.flashOn = false
+        self.glowHolding = false
         sfxAt(self, "exitBuzzer", self.pos.x, self.pos.z, 30, 0.6, self.pos.y)
         stopAll(self)
     end
@@ -4207,21 +5148,46 @@ local function senseLight(self: Game, pd: number, losPlayer: boolean): (number, 
     return rate, bestLx, bestLz
 end
 
--- a random waypoint across Floor 1 (+ Floor 2 once the stairwell door is open)
-local function pickWaypoint(self: Game, minDistOpt: number?): Vec3
+-- a random waypoint across accessible floors, strongly preferring the player's current zone
+local function pickWaypoint(self: Game, minDistOpt: number?, monIdOpt: number?): Vec3
     local minD = minDistOpt or 4.0
+    local monId = monIdOpt or 1
+    local pFloor = floorForY(self.pos.y)
+    local pZone = if pFloor == 1 then 1 elseif self.pos.z >= 27.0 then 3 else 2
     local wp = self.waypoints
-    if self.doorOpen and #self.waypoints2 > 0 and math.random() < 0.55 then
-        wp = self.waypoints2
+    if monId == 2 then
+        if not self.puz.escapeOpen or #self.waypoints3 == 0 then
+            wp = self.waypoints3
+        elseif pZone == 3 then
+            wp = if math.random() < 0.88 or #self.waypoints2 == 0 then self.waypoints3 else self.waypoints2
+        elseif pZone == 2 then
+            wp = if math.random() < 0.72 and #self.waypoints2 > 0 then self.waypoints2 else self.waypoints3
+        elseif self.doorOpen and #self.waypoints > 0 then
+            local r = math.random()
+            wp = if r < 0.45 then self.waypoints elseif r < 0.80 and #self.waypoints2 > 0 then self.waypoints2 else self.waypoints3
+        else
+            wp = if #self.waypoints2 > 0 and math.random() < 0.5 then self.waypoints2 else self.waypoints3
+        end
+    else
+        if not self.doorOpen then
+            wp = self.waypoints
+        elseif pZone == 3 and self.puz.escapeOpen and #self.waypoints3 > 0 then
+            wp = if math.random() < 0.80 or #self.waypoints2 == 0 then self.waypoints3 else self.waypoints2
+        elseif pZone == 2 and #self.waypoints2 > 0 then
+            wp = if math.random() < 0.75 then self.waypoints2 else self.waypoints
+        elseif #self.waypoints2 > 0 and math.random() < 0.30 then
+            wp = self.waypoints2
+        end
     end
     if #wp == 0 then
         return self.mpos
     end
+    local maxD = if wp == self.waypoints3 then 42 else 26
     local forTries = 0
     repeat
         local w = wp[math.random(1, #wp)]
         local d = dist2(self.mpos.x, self.mpos.z, w.x, w.z)
-        if d > minD and d < 26 then
+        if d > minD and d < maxD then
             return w
         end
         forTries += 1
@@ -4284,7 +5250,13 @@ local function moveMonster(self: Game, dir: number, speed: number, dt: number)
     -- If Wraith encounters a shut Floor 2 interior door, slam it open instead of snagging
     if floorForY(self.mpos.y) == 2 and speed > 0 then
         local bashNeed = if self.mstate == MSTATE.patrol then 1.25 else 0.70
-        for _, dr in self.intDoors do
+        for _, kc in self.keycards do
+        kc.taken = false
+    end
+    for _, gp in self.glowPickups do
+        gp.taken = false
+    end
+    for _, dr in self.intDoors do
             if not dr.open and dist2(self.mpos.x, self.mpos.z, dr.pos.x, dr.pos.z) < 1.55 then
                 dr.bashT += dt
                 if dr.bashT >= bashNeed then
@@ -4320,11 +5292,13 @@ local function moveMonster(self: Game, dir: number, speed: number, dt: number)
     self.mpos.y = groundY(nx, nz, self.mpos.y)
 end
 
-local function triggerDeath(self: Game)
+local function triggerDeath(self: Game, idxOpt: number?)
     self.phase = PHASE.dead
     self.deadT = 0
+    self.killerIdx = idxOpt or 1
     self.hidden = false
     self.flashOn = false
+    self.glowHolding = false
     local dx = self.mpos.x - self.pos.x
     local dz = self.mpos.z - self.pos.z
     if dx * dx + dz * dz > 0.0001 then
@@ -4350,28 +5324,26 @@ local function triggerDeath(self: Game)
     stopAll(self)
 end
 
--- one frame of the thing: navigate 2-floor maze, react to sustained noise & light exposure
-local function updateMonster(self: Game, dt: number)
-    if self.phase ~= PHASE.play then
-        return
-    end
+-- one frame of one monster + multi-monster coordinator syncing nearest active monster to self.mpos
+function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
     self.mstateT += dt
 
     local pd = dist2(self.mpos.x, self.mpos.z, self.pos.x, self.pos.z)
     local sameHeight = math.abs(self.mpos.y - self.pos.y) < 1.35
-    -- Hiding is safe: vanish into cover and drop the Wraith out of chase into investigation/patrol
     local visible = not self.hidden
     if visible and sameHeight and pd < CATCH_DIST then
-        triggerDeath(self)
+        L3.saveActiveMonster(self, m)
+        triggerDeath(self, idx)
         return
     end
 
     local losPlayer = hasLineOfSight(self, self.mpos.x, self.mpos.z, self.pos.x, self.pos.z, self.mpos.y, self.pos.y)
 
-    -- 1) sound: walking/running too fast for too long within hearing range (including across open stairwell)
+    -- 1) sound: walking/running too fast for too long within hearing range
     local hearR = if losPlayer then HEAR_OPEN else HEAR_WALL
     local hearingFast = (sameHeight or losPlayer) and self.noiseLevel >= 1 and pd < hearR
     if hearingFast then
+        m.listenMax = 3.2
         if self.mstate == MSTATE.patrol or self.mstate == MSTATE.search then
             setMonsterState(self, MSTATE.investigate, v3(self.pos.x, self.pos.y, self.pos.z))
         elseif self.mstate == MSTATE.investigate then
@@ -4395,6 +5367,7 @@ local function updateMonster(self: Game, dt: number)
     -- 2) light: builds exposure while your light is inside its detection radius + 3D LOS
     local lightRate, ltx, ltz = senseLight(self, pd, losPlayer)
     if lightRate > 0 then
+        m.listenMax = 3.2
         self.lightExposure = math.min(1, self.lightExposure + lightRate * dt)
         self.lightPos = v3(ltx, self.pos.y, ltz)
         if self.lightExposure >= LIGHT_HUNT_AT then
@@ -4428,7 +5401,7 @@ local function updateMonster(self: Game, dt: number)
         local tSame = math.abs(self.mpos.y - self.mtarget.y) < 1.2
         if (td < 0.8 and tSame) or self.mstateT > 16 then
             if self.mstateT > 2.5 then
-                self.mtarget = pickWaypoint(self)
+                self.mtarget = pickWaypoint(self, 4.0, m.id)
                 self.mstateT = 0
             end
         else
@@ -4438,23 +5411,25 @@ local function updateMonster(self: Game, dt: number)
     elseif self.mstate == MSTATE.investigate then
         local td = dist2(self.mpos.x, self.mpos.z, self.mtarget.x, self.mtarget.z)
         local tSame = math.abs(self.mpos.y - self.mtarget.y) < 1.2
-        -- Consider target reached at 1.25m (or after hard timeout) so lockers/furniture can never trap investigate forever
-        if (td < 1.25 and tSame) or self.mstateT > 8.5 then
+        local lMax = m.listenMax or 3.2
+        if (td < 1.25 and tSame) or self.mstateT > (8.0 + lMax) then
             self.mlistenT += dt
             if hearingFast and pd < 7.0 then
                 setMonsterState(self, MSTATE.hunt, v3(self.pos.x, self.pos.y, self.pos.z))
                 sfxAt(self, "huntCue", self.mpos.x, self.mpos.z, 30, 1.0, self.mpos.y)
-            elseif self.mlistenT > 3.2 or self.mstateT > 9.5 then
+            elseif self.mlistenT > lMax or self.mstateT > (9.2 + lMax) then
+                m.listenMax = 3.2
                 setMonsterState(self, MSTATE.patrol)
-                self.mtarget = pickWaypoint(self, 9.0)
+                self.mtarget = pickWaypoint(self, 9.0, m.id)
             end
         else
             if td < 2.2 and self.mangle ~= 0 then
                 self.mlistenT += dt
             end
-            if self.mlistenT > 3.2 then
+            if self.mlistenT > lMax then
+                m.listenMax = 3.2
                 setMonsterState(self, MSTATE.patrol)
-                self.mtarget = pickWaypoint(self, 9.0)
+                self.mtarget = pickWaypoint(self, 9.0, m.id)
             else
                 local sx, sz = nextMazeStep(self, self.mpos.x, self.mpos.y, self.mpos.z, self.mtarget.x, self.mtarget.y, self.mtarget.z)
                 dir, speed = math.atan2(sz - self.mpos.z, sx - self.mpos.x), MON_SPEED[MSTATE.investigate]
@@ -4469,11 +5444,11 @@ local function updateMonster(self: Game, dt: number)
             local sx, sz = nextMazeStep(self, self.mpos.x, self.mpos.y, self.mpos.z, self.mtarget.x, self.mtarget.y, self.mtarget.z)
             dir, speed = math.atan2(sz - self.mpos.z, sx - self.mpos.x), MON_SPEED[MSTATE.hunt]
         end
-    else -- search: sweep around the last known spot briefly while steering clear of walls/corners
+    else
         self.mSwirlT += dt
         if self.mSwirlT > 4.2 then
             setMonsterState(self, MSTATE.patrol)
-            self.mtarget = pickWaypoint(self, 9.0)
+            self.mtarget = pickWaypoint(self, 9.0, m.id)
         else
             local base = math.atan2(self.mtarget.z - self.mpos.z, self.mtarget.x - self.mpos.x)
             local ang = base + self.mSwirlT * 1.1
@@ -4486,7 +5461,6 @@ local function updateMonster(self: Game, dt: number)
 
     local moveDir = dir + self.mangle
     if speed > 0 then
-        -- addMonsterFaces uses local +z rotated by mheadYaw (sin, cos), while moveMonster uses (cos, sin)
         local faceYaw = math.atan2(math.cos(moveDir), math.sin(moveDir))
         self.mheadYaw = angleLerp(self.mheadYaw, faceYaw, 1 - math.exp(-8 * dt))
     end
@@ -4505,11 +5479,12 @@ local function updateMonster(self: Game, dt: number)
                 self.mNoProgT = 0
                 self.mProgPos = v3(self.mpos.x, self.mpos.y, self.mpos.z)
                 if self.mstate == MSTATE.patrol then
-                    self.mtarget = pickWaypoint(self, 6.0)
+                    self.mtarget = pickWaypoint(self, 6.0, m.id)
                     self.mstateT = 0
                 elseif self.mstate == MSTATE.search or self.mstate == MSTATE.investigate
                     or (self.mstate == MSTATE.hunt and lightRate == 0 and not hearingFast) then
-                    setMonsterState(self, MSTATE.patrol, pickWaypoint(self, 9.0))
+                    m.listenMax = 3.2
+                    setMonsterState(self, MSTATE.patrol, pickWaypoint(self, 9.0, m.id))
                 end
             end
         end
@@ -4518,7 +5493,6 @@ local function updateMonster(self: Game, dt: number)
         self.mProgPos = v3(self.mpos.x, self.mpos.y, self.mpos.z)
     end
 
-    -- heavy rhythmic footfall, matched to animFreq step intervals
     local stride = 1.08
     if self.mstate == MSTATE.hunt then
         stride = 1.45
@@ -4536,6 +5510,31 @@ local function updateMonster(self: Game, dt: number)
         end
     else
         self.mStepPhase = 0
+    end
+    updateWraithAnim(self, dt)
+end
+
+local function updateMonster(self: Game, dt: number)
+    if self.phase ~= PHASE.play then
+        return
+    end
+    local bestIdx, bestD = 1, math.huge
+    for idx, m in self.monsters do
+        L3.syncActiveMonster(self, m)
+        L3.updateSingleMonster(self, dt, m, idx)
+        L3.saveActiveMonster(self, m)
+        if self.phase ~= PHASE.play then
+            return
+        end
+        local d = dist2(m.pos.x, m.pos.z, self.pos.x, self.pos.z) + math.abs(m.pos.y - self.pos.y) * 1.6
+        if d < bestD then
+            bestD = d
+            bestIdx = idx
+        end
+    end
+    local nearest = self.monsters[bestIdx]
+    if nearest ~= nil then
+        L3.syncActiveMonster(self, nearest)
     end
 end
 
@@ -4658,6 +5657,7 @@ local function doHide(self: Game, slot: number)
     self.hidden = true
     self.hiddenSlot = slot
     self.flashOn = false
+    self.glowHolding = false
     self.seenEntering = false
     self.lightExposure = 0
     self.noiseLevel = 0
@@ -4678,9 +5678,19 @@ local function doHide(self: Game, slot: number)
         cl.exitPos = v3(cl.prompt.x, cy, cl.prompt.z)
         sfxAt(self, "breakerClunk", cl.pos.x, cl.pos.z, 10, 0.22, cy)
     end
-    -- Break chase immediately: drop from hunt into investigate around where you vanished
+    -- Break chase immediately across all chasing monsters
+    local ex = cl.exitPos
+    for _, m in self.monsters do
+        m.lightExposure = 0
+        if m.state == MSTATE.hunt then
+            m.state = MSTATE.investigate
+            m.target = v3(ex.x, cy, ex.z)
+            m.stateT = 0
+            m.listenT = 0
+            m.listenMax = 3.2
+        end
+    end
     if self.mstate == MSTATE.hunt then
-        local ex = cl.exitPos
         setMonsterState(self, MSTATE.investigate, v3(ex.x, cy, ex.z))
     end
     self.pos = v3(cl.pos.x, cy, cl.pos.z)
@@ -4705,6 +5715,45 @@ local function doLeave(self: Game)
         self.yaw = cl.faceYaw
     end
     self.vel = v3(0, 0, 0)
+end
+
+function L3.handleGlowstickAction(self: Game)
+    if self.phase ~= PHASE.play then return end
+    if self.glowSticks <= 0 and not self.glowHolding then
+        return
+    end
+    if not self.glowHolding then
+        if self.hidden then
+            doLeave(self)
+        end
+        self.glowHolding = true
+        self.flashOn = false
+        sfxAt(self, "flashClick", self.pos.x, self.pos.z, 6, 0.55)
+    else
+        self.glowHolding = false
+        self.glowSticks = math.max(0, self.glowSticks - 1)
+        local eye = v3(self.pos.x, self.pos.y + 1.56, self.pos.z)
+        local fwd, right, up = camBasis(self.yaw, self.pitch)
+        local startPos = v3(
+            eye.x + fwd.x * 0.44 - right.x * 0.14 - up.x * 0.08,
+            eye.y + fwd.y * 0.44 - right.y * 0.14 - up.y * 0.08,
+            eye.z + fwd.z * 0.44 - right.z * 0.14 - up.z * 0.08
+        )
+        local throwSpeed = 11.8
+        local vx = fwd.x * throwSpeed + self.vel.x * 0.30
+        local vy = fwd.y * throwSpeed + 3.1
+        local vz = fwd.z * throwSpeed + self.vel.z * 0.30
+        if #self.liveGlows >= 4 then
+            table.remove(self.liveGlows, 1)
+        end
+        self.liveGlows[#self.liveGlows + 1] = {
+            pos = startPos, vel = v3(vx, vy, vz),
+            rot = v3(math.random() * 6.28, self.yaw, 0),
+            spin = v3(6.5 + math.random() * 5, 4.5 + math.random() * 5, 0),
+            life = 20.0, maxLife = 20.0, bounced = false,
+        }
+        sfxAt(self, "crunch", startPos.x, startPos.z, 10, 0.35, startPos.y)
+    end
 end
 
 -- Unified prompt & [E] execution so UI prompts and interactions never diverge
@@ -4856,6 +5905,108 @@ local function interactOrPrompt(self: Game, act: boolean): (string, string)
         end
     end
 
+    -- 7b. Level 3 Tool Locks (Utility Closet #7, Chained Cage #2, Screwed Vent #1, Pressure Hatch #8) & Final Exit
+    if pfl == 2 and pz >= 27.0 then
+        if not self.puz.l3UtilityOpen and dist2(px, pz, 16.5, 34.5) < 2.1 then
+            if self.heldItem == 7 then
+                if act then
+                    self.puz.l3UtilityOpen = true
+                    self.heldItem = 0
+                    shrinkTagged(self, "l3UtilityDoor", false)
+                    sfxAt(self, "breakerClunk", 16.5, 34.5, 16, 0.55, FLOOR_H)
+                end
+                return "[E] UNLOCK UTILITY CLOSET (UTILITY KEY)", "green"
+            end
+            return "UTILITY CLOSET LOCKED (NEEDS UTILITY KEY)", "red"
+        end
+        if not self.puz.l3CageOpen and dist2(px, pz, 49.5, 49.5) < 2.1 then
+            if self.heldItem == 2 then
+                if act then
+                    self.puz.l3CageOpen = true
+                    shrinkTagged(self, "l3CageDoor", false)
+                    sfxAt(self, "breakerClunk", 49.5, 49.5, 18, 0.65, FLOOR_H)
+                    loudSound(self, 49.5, 49.5, 22, FLOOR_H)
+                end
+                return "[E] CUT CAGE CHAIN (BOLT CUTTERS)", "green"
+            end
+            return "CHAINED CAGE (NEEDS BOLT CUTTERS)", "red"
+        end
+        if not self.puz.l3VentOpen and dist2(px, pz, 10.5, 70.5) < 2.1 then
+            if self.heldItem == 1 then
+                if act then
+                    self.puz.l3VentOpen = true
+                    shrinkTagged(self, "l3VentDoor", false)
+                    sfxAt(self, "breakerClunk", 10.5, 70.5, 16, 0.55, FLOOR_H)
+                    loudSound(self, 10.5, 70.5, 18, FLOOR_H)
+                end
+                return "[E] UNSCREW SERVICE VENT (SCREWDRIVER)", "green"
+            end
+            return "SCREWED PANEL (NEEDS SCREWDRIVER)", "red"
+        end
+        if not self.puz.l3HatchOpen and dist2(px, pz, 16.5, 94.5) < 2.1 then
+            if self.heldItem == 8 then
+                if act then
+                    self.puz.l3HatchOpen = true
+                    self.heldItem = 0
+                    shrinkTagged(self, "l3HatchDoor", false)
+                    sfxAt(self, "breakerClunk", 16.5, 94.5, 18, 0.65, FLOOR_H)
+                    loudSound(self, 16.5, 94.5, 22, FLOOR_H)
+                end
+                return "[E] UNBOLT PRESSURE HATCH (PIPE WRENCH)", "green"
+            end
+            return "BOLTED HATCH (NEEDS PIPE WRENCH)", "red"
+        end
+        if not self.puz.l3ExitOpen and dist2(px, pz, 37.5, 105.0) < 2.3 then
+            if self.keycardsHeld >= 8 then
+                if act then
+                    self.puz.l3ExitOpen = true
+                    shrinkTagged(self, "l3ExitDoor", false)
+                    sfxAt(self, "exitBuzzer", 37.5, 105.0, 35, 0.7, FLOOR_H)
+                end
+                return "[E] UNLOCK EXIT (8/8 KEYCARDS)", "green"
+            end
+            return string.format("SECURITY EXIT LOCKED (%d/8 KEYCARDS)", self.keycardsHeld), "red"
+        end
+        -- Level 3 Keycards & Glowsticks
+        local function gateUnlocked(tag: string): boolean
+            if tag == "" then return true
+            elseif tag == "l3UtilityDoor" then return self.puz.l3UtilityOpen
+            elseif tag == "l3CageDoor" then return self.puz.l3CageOpen
+            elseif tag == "l3VentDoor" then return self.puz.l3VentOpen
+            elseif tag == "l3HatchDoor" then return self.puz.l3HatchOpen
+            end
+            return false
+        end
+        for _, kc in self.keycards do
+            if not kc.taken and gateUnlocked(kc.gateTag) and dist2(px, pz, kc.pos.x, kc.pos.z) < 2.0 then
+                if act then
+                    kc.taken = true
+                    self.keycardsHeld += 1
+                    sfxAt(self, "flashClick", kc.pos.x, kc.pos.z, 8, 0.7, FLOOR_H)
+                    local ledTag = "l3ExitLed" .. tostring(self.keycardsHeld)
+                    for _, bx in self.boxes do
+                        if bx.tag == ledTag then
+                            bx.flag = 1
+                        elseif self.keycardsHeld >= 8 and bx.tag == "l3ExitSign" then
+                            bx.flag = 3
+                        end
+                    end
+                end
+                return "[E] TAKE SECURITY KEYCARD", "green"
+            end
+        end
+        for _, gp in self.glowPickups do
+            if not gp.taken and gateUnlocked(gp.gateTag) and dist2(px, pz, gp.pos.x, gp.pos.z) < 2.0 then
+                if act then
+                    gp.taken = true
+                    self.glowSticks += gp.count
+                    sfxAt(self, "flashClick", gp.pos.x, gp.pos.z, 8, 0.65, FLOOR_H)
+                end
+                return if gp.count > 1 then "[E] TAKE GLOWSTICK PACK (x5)" else "[E] TAKE GLOWSTICK", "green"
+            end
+        end
+    end
+
     -- 8. Puzzle Items on furniture/floor (closest within reach)
     local bestIt: Item? = nil
     local bestD = 2.0
@@ -4879,7 +6030,13 @@ local function interactOrPrompt(self: Game, act: boolean): (string, string)
 
     -- 9. Closeable Floor 2 Interior Wooden Doors
     if pfl == 2 then
-        for _, dr in self.intDoors do
+        for _, kc in self.keycards do
+        kc.taken = false
+    end
+    for _, gp in self.glowPickups do
+        gp.taken = false
+    end
+    for _, dr in self.intDoors do
             if dist2(px, pz, dr.pos.x, dr.pos.z) < 1.9 then
                 if act then toggleIntDoor(self, dr, not dr.open, false) end
                 return if dr.open then "[E] CLOSE DOOR" else "[E] OPEN DOOR", "grey"
@@ -5059,7 +6216,7 @@ end
 -- the in-game frame: 3D scene + HUD + tension cues
 -- ---------------------------------------------------------------------------
 
-local function drawPlay(self: Game, renderer: Renderer)
+function L3.drawPlay(self: Game, renderer: Renderer)
     drawScene(self, renderer)
     local w, h = self.size.x, self.size.y
     local dy = math.abs(self.mpos.y - self.pos.y)
@@ -5109,8 +6266,18 @@ local function drawPlay(self: Game, renderer: Renderer)
     renderer:drawPath(self.crossRect, self.dotPaint)
     renderer:modulateOpacity(1)
 
-    -- objective tracker, top-left (breakers downstairs -> escape locks once unlocked/upstairs)
-    if self.doorOpen then
+    -- objective tracker, top-left (breakers downstairs -> escape locks -> Level 3 8 keycards)
+    if self.puz.escapeOpen then
+        local kcStr = if self.puz.l3ExitOpen then "SOUTH EXIT UNLOCKED"
+            elseif self.keycardsHeld >= 8 then "KEYCARDS 8/8  ->  UNLOCK SOUTH EXIT"
+            else string.format("KEYCARDS %d/8", self.keycardsHeld)
+        if kcStr ~= self.tKeycardKey then
+            local kCol = if self.keycardsHeld >= 8 then Color.rgb(120, 220, 120) else Color.rgb(170, 168, 158)
+            self.tKeycardText = makeText(self, kcStr, 26, kCol)
+            self.tKeycardKey = kcStr
+        end
+        drawTextLeft(self.tKeycardText, renderer, 26, 20)
+    elseif self.doorOpen then
         local locks = escapeLocksCleared(self)
         drawTextLeft(self.tEscapeLocks[locks + 1], renderer, 26, 20)
     else
@@ -5131,7 +6298,7 @@ local function drawPlay(self: Game, renderer: Renderer)
         drawTextCentered(self.tDynPrompt, renderer, w / 2, h - 60)
     end
 
-    -- 1-hand held item readout, bottom-right
+    -- 1-hand held item + glowsticks readout, bottom-right
     local heldName = if self.heldItem > 0 and self.items[self.heldItem] ~= nil then self.items[self.heldItem].name else "EMPTY"
     local handStr = "HAND: " .. heldName
     if handStr ~= self.tHandKey then
@@ -5139,7 +6306,20 @@ local function drawPlay(self: Game, renderer: Renderer)
         self.tHandText = makeText(self, handStr, 24, hCol)
         self.tHandKey = handStr
     end
-    drawTextRight(self.tHandText, renderer, w - 26, if self.heldItem > 0 then h - 62 else h - 42)
+    local showGlowHud = self.glowSticks > 0 or self.glowHolding
+    local handBaseY = if self.heldItem > 0 then h - 62 else h - 42
+    if showGlowHud then
+        local glowStr = if self.glowHolding
+            then string.format("GLOWSTICK READY (%d LEFT) [RMB / R THROW]", self.glowSticks)
+            else string.format("GLOWSTICKS: %d  [RMB / R]", self.glowSticks)
+        if glowStr ~= self.tGlowKey then
+            local gCol = if self.glowHolding then Color.rgb(110, 245, 145) else Color.rgb(145, 205, 160)
+            self.tGlowText = makeText(self, glowStr, 22, gCol)
+            self.tGlowKey = glowStr
+        end
+        drawTextRight(self.tGlowText, renderer, w - 26, handBaseY - 28)
+    end
+    drawTextRight(self.tHandText, renderer, w - 26, handBaseY)
     if self.heldItem > 0 then
         drawTextRight(self.tDropHint, renderer, w - 26, h - 36)
     end
@@ -5174,7 +6354,7 @@ local function drawPlay(self: Game, renderer: Renderer)
 end
 
 -- the title: a slow orbiting camera over the dark maze
-local function drawMenu(self: Game, renderer: Renderer)
+function L3.drawMenu(self: Game, renderer: Renderer)
     local t = self.time * 0.06
     local savePos = self.pos
     local saveYaw, savePitch, saveFlash, saveHidden = self.yaw, self.pitch, self.flashOn, self.hidden
@@ -5205,7 +6385,7 @@ local function drawMenu(self: Game, renderer: Renderer)
 end
 
 -- jumpscare (0-2.85 s): knocked to the floor as the monster crashes on top of you; then the death screen
-local function drawDead(self: Game, renderer: Renderer)
+function L3.drawDead(self: Game, renderer: Renderer)
     local w, h = self.size.x, self.size.y
     if self.deadT < 2.85 then
         drawScene(self, renderer)
@@ -5250,7 +6430,7 @@ local function drawDead(self: Game, renderer: Renderer)
     end
 end
 
-local function drawWon(self: Game, renderer: Renderer)
+function L3.drawWon(self: Game, renderer: Renderer)
     local w, h = self.size.x, self.size.y
     rect(self.blackRect, 0, 0, w, h)
     renderer:modulateOpacity(0.88)
@@ -5263,8 +6443,8 @@ local function drawWon(self: Game, renderer: Renderer)
     renderer:modulateOpacity(1)
 end
 
-local function drawPaused(self: Game, renderer: Renderer)
-    drawPlay(self, renderer)
+function L3.drawPaused(self: Game, renderer: Renderer)
+    L3.drawPlay(self, renderer)
     local w, h = self.size.x, self.size.y
     rect(self.blackRect, 0, 0, w, h)
     renderer:modulateOpacity(0.62)
@@ -5283,7 +6463,7 @@ end
 -- the loop + input
 -- ---------------------------------------------------------------------------
 
-local function phaseKey(p: number): string
+function L3.phaseKey(p: number): string
     if p == PHASE.play then
         return "play"
     elseif p == PHASE.dead then
@@ -5296,7 +6476,7 @@ local function phaseKey(p: number): string
     return "menu"
 end
 
-local function stateKey(s: number): string
+function L3.stateKey(s: number): string
     if s == MSTATE.investigate then
         return "investigate"
     elseif s == MSTATE.hunt then
@@ -5307,7 +6487,7 @@ local function stateKey(s: number): string
     return "patrol"
 end
 
-local function writeVm(self: Game)
+function L3.writeVm(self: Game)
     if self.vmCursor == nil then
         return
     end
@@ -5318,11 +6498,11 @@ local function writeVm(self: Game)
     self.vmCursor.value = if self.phase == PHASE.play then "hidden" else "arrow"
     local ph = self.vmPhase
     if ph ~= nil then
-        ph.value = phaseKey(self.phase)
+        ph.value = L3.phaseKey(self.phase)
     end
     local ms = self.vmMonster
     if ms ~= nil then
-        ms.value = stateKey(self.mstate)
+        ms.value = L3.stateKey(self.mstate)
     end
     local b = self.vmBreakers
     if b ~= nil then
@@ -5362,7 +6542,7 @@ local function writeVm(self: Game)
     end
 end
 
-local function pauseGame(self: Game)
+function L3.pauseGame(self: Game)
     self.phase = PHASE.paused
     self.pauseT = 0
     self.keys = {}
@@ -5373,7 +6553,7 @@ local function pauseGame(self: Game)
     stopAll(self)
 end
 
-local function resumeGame(self: Game)
+function L3.resumeGame(self: Game)
     self.phase = PHASE.play
     self.keys = {}
     self.turnVel = 0
@@ -5382,15 +6562,15 @@ local function resumeGame(self: Game)
     self.lastPointerY = nil
 end
 
-local LOOK_SENS = 0.0026
+L3.LOOK_SENS = 0.0026
 
-local function applyLookDelta(self: Game, dx: number, dy: number, maxDelta: number)
-    self.yaw = self.yaw + clampN(dx, -maxDelta, maxDelta) * LOOK_SENS
-    self.pitch = clampN(self.pitch - clampN(dy, -maxDelta, maxDelta) * LOOK_SENS, -1.35, 1.35)
+function L3.applyLookDelta(self: Game, dx: number, dy: number, maxDelta: number)
+    self.yaw = self.yaw + clampN(dx, -maxDelta, maxDelta) * L3.LOOK_SENS
+    self.pitch = clampN(self.pitch - clampN(dy, -maxDelta, maxDelta) * L3.LOOK_SENS, -1.35, 1.35)
     clampHiddenLook(self)
 end
 
-local function applyPointerLockLook(self: Game)
+function L3.applyPointerLockLook(self: Game)
     local ldx, ldy = self.vmLookDX, self.vmLookDY
     if ldx ~= nil and ldy ~= nil then
         local dx, dy = ldx.value, ldy.value
@@ -5398,25 +6578,30 @@ local function applyPointerLockLook(self: Game)
             ldx.value = 0
             ldy.value = 0
             if self.phase == PHASE.play then
-                applyLookDelta(self, dx, dy, 240)
+                L3.applyLookDelta(self, dx, dy, 240)
             end
         end
     end
 end
 
-local function advance(self: Game, seconds: number): boolean
+function L3.advance(self: Game, seconds: number): boolean
     if self.phase == PHASE.paused then
         self.pauseT += math.min(seconds, 0.05)
-        writeVm(self)
+        L3.writeVm(self)
         return true
     end
     self.time += seconds
     local dt = math.min(seconds, 0.05)
     if self.phase == PHASE.play then
-        applyPointerLockLook(self)
+        L3.applyPointerLockLook(self)
+        local rc = self.vmRightClick
+        if rc ~= nil and rc.value ~= self.lastRightClick then
+            self.lastRightClick = rc.value
+            self.suppressLeftClick = true
+            L3.handleGlowstickAction(self)
+        end
         updatePlayer(self, dt)
         updateMonster(self, dt)
-        updateWraithAnim(self, dt)
         for _, br in self.breakers do
             if br.on and br.leverAnim < 1 then
                 br.leverAnim = math.min(1, br.leverAnim + dt * 6.5)
@@ -5424,16 +6609,23 @@ local function advance(self: Game, seconds: number): boolean
         end
     elseif self.phase == PHASE.dead then
         self.deadT += dt
-        updateWraithAnim(self, dt)
+        local km = self.monsters[self.killerIdx] or self.monsters[1]
+        if km ~= nil then
+            L3.syncActiveMonster(self, km)
+            updateWraithAnim(self, dt)
+            L3.saveActiveMonster(self, km)
+        else
+            updateWraithAnim(self, dt)
+        end
     elseif self.phase == PHASE.won then
         self.wonT += dt
     end
     updateLoops(self, dt)
-    writeVm(self)
+    L3.writeVm(self)
     return true
 end
 
-local function resize(self: Game, size: Vector, scale: number)
+function L3.resize(self: Game, size: Vector, scale: number)
     self.size = size
     self.scale = scale
     if self.canvas ~= nil then
@@ -5453,21 +6645,21 @@ local function resize(self: Game, size: Vector, scale: number)
     end
 end
 
-local function draw(self: Game, renderer: Renderer)
+function L3.draw(self: Game, renderer: Renderer)
     if self.phase == PHASE.play then
-        drawPlay(self, renderer)
+        L3.drawPlay(self, renderer)
     elseif self.phase == PHASE.paused then
-        drawPaused(self, renderer)
+        L3.drawPaused(self, renderer)
     elseif self.phase == PHASE.menu then
-        drawMenu(self, renderer)
+        L3.drawMenu(self, renderer)
     elseif self.phase == PHASE.dead then
-        drawDead(self, renderer)
+        L3.drawDead(self, renderer)
     else
-        drawWon(self, renderer)
+        L3.drawWon(self, renderer)
     end
 end
 
-local function keyboardEvent(self: Game, event: KeyboardEvent): boolean
+function L3.keyboardEvent(self: Game, event: KeyboardEvent): boolean
     local key = event.key
     if event.phase == "down" or event.phase == "repeat" then
         self.keys[key] = true
@@ -5479,7 +6671,7 @@ local function keyboardEvent(self: Game, event: KeyboardEvent): boolean
     end
     if self.phase == PHASE.paused then
         if key == KEY.esc or key == KEY.space or key == KEY.enter then
-            resumeGame(self)
+            L3.resumeGame(self)
         elseif key == KEY.r then
             resetGame(self)
         end
@@ -5498,7 +6690,12 @@ local function keyboardEvent(self: Game, event: KeyboardEvent): boolean
         else
             self.flashOn = not self.flashOn
         end
+        if self.flashOn then
+            self.glowHolding = false
+        end
         sfxAt(self, "flashClick", self.pos.x, self.pos.z, 5, 0.5)
+    elseif key == KEY.r or key == KEY.t then
+        L3.handleGlowstickAction(self)
     elseif key == KEY.e then
         interact(self)
     elseif key == KEY.g then
@@ -5506,13 +6703,13 @@ local function keyboardEvent(self: Game, event: KeyboardEvent): boolean
             dropHeldItem(self, false)
         end
     elseif key == KEY.esc then
-        pauseGame(self)
+        L3.pauseGame(self)
     end
     return true
 end
 
 
-local function pointerMove(self: Game, event: PointerEvent)
+function L3.pointerMove(self: Game, event: PointerEvent)
     if self.phase ~= PHASE.play or (self.vmPtrLock ~= nil and self.vmPtrLock.value == true) then
         self.lastPointerX = nil
         self.lastPointerY = nil
@@ -5524,33 +6721,36 @@ local function pointerMove(self: Game, event: PointerEvent)
     if lx == nil or ly == nil then
         return
     end
-    -- clamp so a pointer-leave spike can not spin the camera around
-    applyLookDelta(self, px - lx, py - ly, 120)
+    L3.applyLookDelta(self, px - lx, py - ly, 120)
 end
 
-local function pointerExit(self: Game, event: PointerEvent)
+function L3.pointerExit(self: Game, event: PointerEvent)
     self.lastPointerX = nil
     self.lastPointerY = nil
 end
 
-local function pointerDown(self: Game, event: PointerEvent)
+function L3.pointerDown(self: Game, event: PointerEvent)
     if self.phase ~= PHASE.play then
         return
     end
     event:hit()
-    -- left click toggles the flashlight
+    if self.suppressLeftClick then
+        self.suppressLeftClick = false
+        return
+    end
     if self.hidden then
         doLeave(self)
         self.flashOn = true
     else
         self.flashOn = not self.flashOn
     end
+    if self.flashOn then
+        self.glowHolding = false
+    end
     sfxAt(self, "flashClick", self.pos.x, self.pos.z, 5, 0.5)
 end
 
--- init may run twice (the view model is absent the first time); guard the
--- expensive, non-idempotent build so it only happens once
-local function init(self: Game, context: Context): boolean
+function L3.init(self: Game, context: Context): boolean
     self.context = context
     self.font = context:font("vt323")
     if #self.boxes == 0 then
@@ -5588,6 +6788,10 @@ local function init(self: Game, context: Context): boolean
         self.vmLookDX = vm:getNumber("lookDX")
         self.vmLookDY = vm:getNumber("lookDY")
         self.vmPtrLock = vm:getBoolean("pointerLock")
+        self.vmRightClick = vm:getNumber("rightClick")
+        if self.vmRightClick ~= nil then
+            self.lastRightClick = self.vmRightClick.value
+        end
     end
     return true
 end
@@ -5600,14 +6804,14 @@ return function(context: Context): Layout<Game>
     -- cast through any: the checker's intersection matching rejects the
     -- Game alias against Node<Game> even though every field matches
     local g = newGame() :: any
-    g.init = init
-    g.advance = advance
-    g.draw = draw
-    g.resize = resize
-    g.keyboardEvent = keyboardEvent
-    g.pointerMove = pointerMove
-    g.pointerExit = pointerExit
-    g.pointerDown = pointerDown
+    g.init = L3.init
+    g.advance = L3.advance
+    g.draw = L3.draw
+    g.resize = L3.resize
+    g.keyboardEvent = L3.keyboardEvent
+    g.pointerMove = L3.pointerMove
+    g.pointerExit = L3.pointerExit
+    g.pointerDown = L3.pointerDown
     return g
 end
 

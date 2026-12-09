@@ -100,6 +100,7 @@
       let lookDX = null;
       let lookDY = null;
       let ptrLock = null;
+      let rightClickProp = null;
       let phaseProp = null;
 
       const isLocked = () => document.pointerLockElement === canvas;
@@ -150,6 +151,7 @@
             lookDX = vmi.number("lookDX");
             lookDY = vmi.number("lookDY");
             ptrLock = vmi.boolean("pointerLock");
+            rightClickProp = vmi.number("rightClick");
             phaseProp = vmi.enum("phase");
             if (phaseProp && typeof phaseProp.on === "function") {
               phaseProp.on(() => syncLockState());
@@ -170,6 +172,19 @@
         canvas.focus();
         syncLockState();
         requestLock();
+      });
+
+      canvas.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+      });
+
+      window.addEventListener("mousedown", (e) => {
+        if (e.button === 2 && phaseProp && phaseProp.value === "play") {
+          e.preventDefault();
+          if (rightClickProp) {
+            rightClickProp.value += 1;
+          }
+        }
       });
 
       document.addEventListener("pointerlockchange", syncLockState);

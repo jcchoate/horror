@@ -29,7 +29,9 @@ struct U {
     up: vec4<f32>,       // 48  (x, y, z, -)
     p0: vec4<f32>,       // 64  (focal, viewportW, viewportH, time)
     p1: vec4<f32>,       // 80  (flash, flicker, signOn, eyeGlow)
-    br: array<vec4<f32>, 4>, // 96  (bx, by, bz, active) x 4 powered breakers
+    br: array<vec4<f32>, 4>,        // 96  (bx, by, bz, active) x 4 powered breakers
+    glows: array<vec4<f32>, 5>,     // 160 (gx, gy, gz, intensity) x 5 thrown glowsticks
+    secLights: array<vec4<f32>, 4>, // 240 (sx, sy, sz, seed) x 4 flickering wall security lights
 };
 
 @group(0) @binding(0) var<uniform> u: U;
@@ -49,9 +51,10 @@ const M_BODY = 13;  // the thing
 const M_EYES = 14;  // the thing's eyes
 const M_ITEM = 15;  // pickup tools, keys & hardware details
 const M_HAND = 16;  // first-person hands, sleeves & tool metals
+const M_GLOW = 17;  // thrown glowsticks & active neon beacons
 
 // base albedo per material (matches MATCOLOR in game.luau)
-const ALBEDO = array<vec3<f32>, 17>(
+const ALBEDO = array<vec3<f32>, 18>(
     vec3<f32>(0.30, 0.26, 0.21),   // 0  damp carpet
     vec3<f32>(0.62, 0.50, 0.26),   // 1  yellow wallpaper
     vec3<f32>(0.42, 0.42, 0.40),   // 2  dropped ceiling
@@ -69,6 +72,7 @@ const ALBEDO = array<vec3<f32>, 17>(
     vec3<f32>(0.02, 0.02, 0.02),   // 14 the thing's eyes
     vec3<f32>(0.85, 0.85, 0.85),   // 15 pickup items / keys / hardware
     vec3<f32>(0.85, 0.85, 0.85),   // 16 hands, sleeves & tool metals
+    vec3<f32>(0.28, 0.98, 0.44),   // 17 glowstick emerald base
 );
 
 // per-material ambient multiplier (matches MATAmb in game.luau)
@@ -238,6 +242,21 @@ fn evalSurface(mi: i32, flag: f32, wp: vec3<f32>, n: vec3<f32>, luv: vec2<f32>, 
     }
 
     if (mi == M_FLOOR) {
+        if (flag >= 1.5) {
+            // Level 3 shallow flooded floor: submerged dark tiled concrete with animated water ripples & wet sheen
+            let t = u.p0.w;
+            let wave1 = sin(uv.x * 5.2 + t * 1.45 + vnoise(uv * 1.7) * 2.5);
+            let wave2 = cos(uv.y * 4.8 - t * 1.15 + vnoise(uv * 2.3 + 5.1) * 2.5);
+            let rip = (wave1 * wave2) * 0.5 + (vnoise(uv * 4.2 + vec2<f32>(t * 0.18, -t * 0.12)) - 0.5);
+            let tileF = fract(uv / 0.90);
+            let seam = 1.0 - smoothstep(0.0, 0.024, min(min(tileF.x, 1.0 - tileF.x), min(tileF.y, 1.0 - tileF.y)));
+            let muck = fbm3(uv * 0.85);
+            out.tint = vec3<f32>(0.42, 0.48, 0.46) * (0.85 + 0.30 * muck) * (1.0 - seam * 0.18) + vec3<f32>(0.04, 0.06, 0.05) * max(rip, 0.0);
+            out.bump = vec2<f32>(wave1 * 0.22 + rip * 0.12, wave2 * 0.22 - rip * 0.12) * hiFade;
+            out.specPow = 52.0;
+            out.specAmp = 0.68;
+            return out;
+        }
         // Commercial office carpet tiles (0.75 m squares) with alternating fiber nap direction
         let tCoord = uv / 0.75;
         let tId = floor(tCoord);
@@ -432,6 +451,33 @@ fn evalSurface(mi: i32, flag: f32, wp: vec3<f32>, n: vec3<f32>, luv: vec2<f32>, 
             out.bump = vec2<f32>(brush * 0.6, 0.0);
             out.specPow = 64.0;
             out.specAmp = 0.86;
+        } else if (fId == 7) {
+            // Level 2 Utility Key (brushed steel + teal-tagged fob for Level 3 closet)
+            let stripe = step(0.68, luv.y);
+            col = mix(vec3<f32>(0.76, 0.82, 0.86), vec3<f32>(0.18, 0.62, 0.68), stripe * 0.85);
+            out.specPow = 56.0;
+            out.specAmp = 0.78;
+        } else if (fId == 8) {
+            // Level 2 Pipe Wrench (painted crimson iron handle + machined steel jaw)
+            let jaw = smoothstep(0.66, 0.76, luv.y);
+            col = mix(vec3<f32>(0.78, 0.16, 0.12), vec3<f32>(0.68, 0.72, 0.76), jaw);
+            out.specPow = mix(30.0, 58.0, jaw);
+            out.specAmp = mix(0.38, 0.80, jaw);
+        } else if (fId == 9) {
+            // Level 3 Security Keycard (crisp white plastic + glowing cyan magnetic stripe)
+            let band = smoothstep(0.56, 0.62, luv.y) * smoothstep(0.82, 0.76, luv.y);
+            let pulse = 0.75 + 0.25 * sin(u.p0.w * 4.5);
+            col = mix(vec3<f32>(0.90, 0.93, 0.96), vec3<f32>(0.14, 0.86, 0.98), band);
+            out.emissive = vec3<f32>(0.12, 0.65, 0.85) * (band * 0.55 * pulse + 0.14);
+            out.specPow = 48.0;
+            out.specAmp = 0.62;
+        } else if (fId == 10) {
+            // Cracked emerald glowstick tube / 5-pack box
+            let cap = step(0.84, luv.y) + step(luv.y, 0.14);
+            col = mix(vec3<f32>(0.24, 0.96, 0.44), vec3<f32>(0.12, 0.14, 0.14), cap);
+            out.emissive = vec3<f32>(0.22, 0.95, 0.42) * (1.0 - cap * 0.85) * 0.85;
+            out.specPow = 42.0;
+            out.specAmp = 0.55;
         }
         out.tint = col;
         return out;
@@ -519,7 +565,7 @@ fn evalSurface(mi: i32, flag: f32, wp: vec3<f32>, n: vec3<f32>, luv: vec2<f32>, 
     return out;
 }
 
-// Low flickering warm light emitted around activated breakers (contained per floor)
+// Low flickering warm light around breakers + green glowsticks + flickering Level 3 security lights
 fn evalBreakerGlow(wp: vec3<f32>, n: vec3<f32>, twoSided: bool) -> vec3<f32> {
     var glow = vec3<f32>(0.0);
     for (var k = 0; k < 4; k = k + 1) {
@@ -529,7 +575,7 @@ fn evalBreakerGlow(wp: vec3<f32>, n: vec3<f32>, twoSided: bool) -> vec3<f32> {
             if (abs(bv.y) < 2.6) {
                 let bd = length(bv);
                 if (bd < 5.2) {
-                    let att = pow(1.0 - smoothstep(0.35, 5.2, bd), 1.65);
+                    let att = pow(max(1.0 - smoothstep(0.35, 5.2, bd), 0.001), 1.65);
                     let ldir = bv / max(bd, 0.01);
                     let rawDot = dot(n, ldir);
                     let ndl = select(max(rawDot, 0.0), abs(rawDot), twoSided);
@@ -539,12 +585,46 @@ fn evalBreakerGlow(wp: vec3<f32>, n: vec3<f32>, twoSided: bool) -> vec3<f32> {
             }
         }
     }
+    for (var k = 0; k < 5; k = k + 1) {
+        let g = u.glows[k];
+        if (g.w > 0.01) {
+            let gv = g.xyz - wp;
+            if (abs(gv.y) < 3.0) {
+                let gd = length(gv);
+                if (gd < 6.4) {
+                    let att = pow(max(1.0 - smoothstep(0.25, 6.4, gd), 0.001), 1.55);
+                    let ldir = gv / max(gd, 0.01);
+                    let rawDot = dot(n, ldir);
+                    let ndl = select(max(rawDot, 0.0), abs(rawDot), twoSided);
+                    glow += vec3<f32>(0.26, 1.38, 0.56) * (0.95 * g.w * att * (0.35 + 0.65 * ndl));
+                }
+            }
+        }
+    }
+    for (var k = 0; k < 4; k = k + 1) {
+        let s = u.secLights[k];
+        if (s.w > 0.01) {
+            let sv = s.xyz - wp;
+            if (abs(sv.y) < 3.1) {
+                let sd = length(sv);
+                if (sd < 7.2) {
+                    let att = pow(max(1.0 - smoothstep(0.4, 7.2, sd), 0.001), 1.6);
+                    let ldir = sv / max(sd, 0.01);
+                    let rawDot = dot(n, ldir);
+                    let ndl = select(max(rawDot, 0.0), abs(rawDot), twoSided);
+                    let st = u.p0.w + s.w * 3.7;
+                    let pulse = 0.55 + 0.45 * sin(st * 7.2) * step(-0.35, sin(st * 19.0 + cos(st * 4.3)));
+                    glow += vec3<f32>(1.15, 0.25, 0.14) * (0.85 * pulse * att * (0.32 + 0.68 * ndl));
+                }
+            }
+        }
+    }
     return glow;
 }
 
 @fragment
 fn fsO(v: VOut) -> @location(0) vec4<f32> {
-    let mi = i32(clamp(v.mat, 0.0, 16.0));
+    let mi = i32(clamp(v.mat, 0.0, 17.0));
     let dvec = v.wp - u.eye.xyz;
     let d = max(length(dvec), 0.01);
     let L = dvec / d;
@@ -591,17 +671,17 @@ fn fsO(v: VOut) -> @location(0) vec4<f32> {
     let isView = (mi == M_HAND || mi == M_ITEM) && d < 0.90;
     var fgFill = vec3<f32>(0.0);
     var specTerm = 0.0;
-    if (mi == M_HAND || mi == M_ITEM) {
+    if (mi == M_HAND || mi == M_ITEM || (mi == M_FLOOR && v.flag >= 1.5)) {
         let ndv = clamp(-dot(nBump, L), 0.0, 1.0);
         // Overhead key/bounce specular + camera flashlight specular
         let rimDir = normalize(vec3<f32>(u.up.x * 0.75 - u.right.x * 0.25, u.up.y * 0.75 + 0.45, u.up.z * 0.75 - u.right.z * 0.25));
         let halfRim = normalize(rimDir - L);
-        let rimSpec = pow(max(dot(nBump, halfRim), 0.0), surf.specPow * 0.65) * 0.45;
-        let camSpec = pow(ndv, surf.specPow) * select(0.22, u.p1.y * 0.75, u.p1.x > 0.5);
+        let rimSpec = pow(max(dot(nBump, halfRim), 0.001), surf.specPow * 0.65) * 0.45;
+        let camSpec = pow(max(ndv, 0.001), surf.specPow) * select(0.22, u.p1.y * 0.75, u.p1.x > 0.5);
         specTerm = (camSpec + rimSpec) * surf.specAmp * (1.0 - smoothstep(1.0, 8.0, d));
         if (isView) {
             let wrap = clamp((-dot(nBump, L) + 0.35) / 1.35, 0.08, 1.0);
-            let fres = pow(1.0 - ndv, 2.8) * 0.22;
+            let fres = pow(max(1.0 - ndv, 0.001), 2.8) * 0.22;
             let fLight = select(0.16 * wrap + fres, (0.34 + 0.36 * wrap + fres) * u.p1.y, u.p1.x > 0.5);
             // Warm subsurface reddish-orange tint on skin wrap edge
             let sssTint = select(vec3<f32>(1.0), vec3<f32>(1.06, 0.94, 0.88), mi == M_HAND && round(v.flag) < 0.5);
@@ -615,7 +695,7 @@ fn fsO(v: VOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fsE(v: VOut) -> @location(0) vec4<f32> {
-    let mi = i32(clamp(v.mat, 0.0, 14.0));
+    let mi = i32(clamp(v.mat, 0.0, 17.0));
     let d = max(length(v.wp - u.eye.xyz), 0.01);
     var c = vec3<f32>(0.0);
     if (mi >= M_LED && mi < M_SIGN) {
@@ -630,12 +710,15 @@ fn fsE(v: VOut) -> @location(0) vec4<f32> {
     } else if (mi == M_SIGN) {
         let fade = 1.0 - 0.7 * smoothstep(8.0, 22.0, d);
         if (v.flag > 2.5) {
-            c = vec3<f32>(30.0, 235.0, 70.0) * (fade / 255.0);          // Floor 2 exit powered
+            c = vec3<f32>(30.0, 235.0, 70.0) * (fade / 255.0);          // Floor 2 / 3 exit powered
         } else if (v.flag > 1.5) {
-            c = vec3<f32>(180.0, 28.0, 20.0) * (fade * 0.65 / 255.0);  // Floor 2 exit sealed
+            c = vec3<f32>(180.0, 28.0, 20.0) * (fade * 0.65 / 255.0);  // sealed exit
         } else if (u.p1.z > 0.5) {
             c = vec3<f32>(30.0, 235.0, 70.0) * (fade / 255.0);          // Floor 1 exit sign
         }
+    } else if (mi == M_GLOW) {
+        let fade = 1.0 - 0.55 * smoothstep(6.0, 22.0, d);
+        c = vec3<f32>(0.24, 0.96, 0.44) * (fade * max(v.flag, 0.0));
     } else {
         let fade = 1.0 - 0.7 * smoothstep(3.0, 16.0, d);
         c = vec3<f32>(220.0, 210.0, 190.0) * (fade * u.p1.w / 255.0); // the eyes
@@ -728,8 +811,11 @@ fn fsM(v: WMOut) -> @location(0) vec4<f32> {
     let brGlow = evalBreakerGlow(v.wp, n, true);
     let fog = exp(-FOGD * d);
 
-    // Keep natural human/flesh texture colors and let world fog + flashlight handle distance reveal
-    let wraithCol = tex * vec3<f32>(0.88, 0.85, 0.84);
+    // Keep natural human/flesh texture colors, or paler bleached corpse tint for Monster #2
+    let pale = clamp(wu.rotMisc.z, 0.0, 1.0);
+    let luma = dot(tex, vec3<f32>(0.299, 0.587, 0.114));
+    let paleTex = mix(tex, vec3<f32>(luma * 1.18 + 0.11), 0.56);
+    let wraithCol = mix(tex * vec3<f32>(0.88, 0.85, 0.84), paleTex * vec3<f32>(0.96, 1.00, 1.03), pale);
     let lit = wraithCol * ((vec3<f32>(amb + beam) + brGlow) * fog + vec3<f32>(scare * 0.95));
     let c = lit + vec3<f32>(spec * fog);
     return vec4<f32>(c, 1.0);

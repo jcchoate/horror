@@ -68,6 +68,7 @@
         <ViewModelPropertyNumber name="lookDX" id="0:54"/>
         <ViewModelPropertyNumber name="lookDY" id="0:55"/>
         <ViewModelPropertyBoolean name="pointerLock" id="0:56"/>
+        <ViewModelPropertyNumber name="rightClick" id="0:57"/>
         <ViewModelInstance name="Default" id="0:41" exports="true">
             <ViewModelInstanceEnum propertyValue="0:74" viewModelPropertyId="0:42"/>
             <ViewModelInstanceEnum propertyValue="0:78" viewModelPropertyId="0:43"/>
@@ -84,6 +85,7 @@
             <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:54"/>
             <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:55"/>
             <ViewModelInstanceBoolean propertyValue="false" viewModelPropertyId="0:56"/>
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:57"/>
         </ViewModelInstance>
     </ViewModel>
 
