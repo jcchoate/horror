@@ -1050,12 +1050,12 @@ local function buildMaze(self: Game)
     addLocker(self, 3.6, 10.5, 1, 0, 1)    -- C1 west wall
     addLocker(self, 14.4, 4.5, 0, 0, 1)    -- C1 north-east
     addLocker(self, 22.5, 3.6, 3, 0, 1)    -- R1 north wall
-    addLocker(self, 36.5, 3.6, 3, 0, 1)    -- R2 north wall
-    addLocker(self, 7.5, 23.4, 2, 0, 1)    -- C2 south wall
+    addLocker(self, 34.0, 3.6, 3, 0, 1)    -- R2 north wall (clear of R2 rack)
+    addLocker(self, 9.0, 23.4, 2, 0, 1)    -- C2 south wall (clear of C2 rack)
     addLocker(self, 18.6, 22.5, 1, 0, 1)   -- E west wall
     addLocker(self, 39.0, 15.6, 3, 0, 1)   -- R3 north wall
     addLocker(self, 41.4, 22.5, 0, FLOOR_H, 2) -- Foyer east wall
-    addLocker(self, 30.6, 5.5, 1, FLOOR_H, 2)  -- Workshop west wall
+    addLocker(self, 30.6, 7.0, 1, FLOOR_H, 2)  -- Workshop west wall (clear of Workshop rack)
     addLocker(self, 25.5, 15.6, 3, FLOOR_H, 2) -- Guest Bedroom north-east
     addLocker(self, 18.6, 6.2, 1, FLOOR_H, 2)  -- Study west wall
     addLocker(self, 18.6, 25.5, 1, FLOOR_H, 2) -- Boiler loop west nook
@@ -1065,7 +1065,7 @@ local function buildMaze(self: Game)
     addBench(self, 24.8, 10.3, true, 0, 1, false)      -- R1
     addBench(self, 37.5, 10.4, true, 0, 1, false)      -- R2
     addBench(self, 9.2, 17.0, true, 0, 1, false)       -- C2
-    addBench(self, 22.5, 17.0, true, 0, 1, false)      -- E
+    addBench(self, 23.3, 17.0, true, 0, 1, false)      -- E (clear of E rack)
     addBench(self, 35.0, 22.2, true, 0, 1, false)      -- R3
     addBench(self, 34.5, 23.0, true, FLOOR_H, 2, false) -- Foyer bench
     addBench(self, 38.2, 9.8, true, FLOOR_H, 2, false)  -- Workshop bench
