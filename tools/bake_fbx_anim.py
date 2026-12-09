@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Retarget a Mixamo FBX animation onto assets/wraith_skel.bin and bake a compact loopable clip."""
 
+import json
 import math
 import os
 import struct
@@ -158,7 +159,16 @@ def quat_to_mat3(q):
     ])
 
 
-def bake_fbx_to_wraith(fbx_path: str, skel_path: str, out_path: str, num_frames: int = 48, y_offset: float = 0.19):
+def bake_fbx_to_wraith(
+    fbx_path: str,
+    skel_path: str,
+    out_path: str,
+    num_frames: int = 48,
+    y_offset: float = 0.19,
+    start_s: float = 0.0,
+    end_s: float = -1.0,
+    include_root_z: bool = False,
+):
     with open(skel_path, "rb") as f:
         wdata = f.read()
     wcount = struct.unpack_from("<I", wdata, 0)[0]
@@ -248,6 +258,11 @@ def bake_fbx_to_wraith(fbx_path: str, skel_path: str, out_path: str, num_frames:
         w_bind[mid] = w_bind[parent_of[mid]] @ m if mid in parent_of else m
 
     hips_bind_y = w_bind[name_to_id["Hips"]][1, 3] / 100.0
+    hips_bind_z = w_bind[name_to_id["Hips"]][2, 3] / 100.0
+    char_hips_y = float(wwr[1][1, 3]) if wcount > 0 else hips_bind_y
+    scale_hips = (char_hips_y / hips_bind_y) if hips_bind_y > 1e-4 else 1.0
+    clip_end = duration if end_s <= 0.0 else min(duration, end_s)
+    clip_dur = max(0.05, clip_end - start_s)
 
     def eval_mix(t: float):
         w = {}
@@ -269,34 +284,42 @@ def bake_fbx_to_wraith(fbx_path: str, skel_path: str, out_path: str, num_frames:
             w[mid] = w[parent_of[mid]] @ m if mid in parent_of else m
         return w
 
-    bmap = {
-        2: "Hips", 3: "Spine", 6: "Spine1", 9: "Spine1", 12: "Spine2",
-        15: "Neck", 20: "Head",
-        4: "RightUpLeg", 7: "RightLeg", 10: "RightFoot", 13: "RightToeBase",
-        5: "LeftUpLeg", 8: "LeftLeg", 11: "LeftFoot", 14: "LeftToeBase",
-        16: "LeftShoulder", 21: "LeftArm", 24: "LeftForeArm", 26: "LeftHand",
-        17: "RightShoulder", 22: "RightArm", 25: "RightForeArm", 27: "RightHand",
-        30: "LeftHandThumb1", 40: "LeftHandThumb2", 50: "LeftHandThumb3",
-        31: "LeftHandPinky1", 41: "LeftHandPinky2", 51: "LeftHandPinky3",
-        32: "LeftHandIndex1", 42: "LeftHandIndex2", 52: "LeftHandIndex3",
-        33: "LeftHandRing1", 43: "LeftHandRing2", 53: "LeftHandRing3",
-        34: "LeftHandMiddle1", 44: "LeftHandMiddle2", 54: "LeftHandMiddle3",
-        35: "RightHandThumb1", 45: "RightHandThumb2", 55: "RightHandThumb3",
-        36: "RightHandPinky1", 46: "RightHandPinky2", 56: "RightHandPinky3",
-        37: "RightHandIndex1", 47: "RightHandIndex2", 57: "RightHandIndex3",
-        38: "RightHandRing1", 48: "RightHandRing2", 58: "RightHandRing3",
-        39: "RightHandMiddle1", 49: "RightHandMiddle2", 59: "RightHandMiddle3",
-    }
+    bones_json = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wraith_bones.json")
+    if os.path.exists(bones_json):
+        with open(bones_json) as f:
+            bnames = json.load(f)
+        bmap = {i + 1: bn for i, bn in enumerate(bnames) if i + 1 <= wcount and bn in name_to_id}
+    else:
+        bmap = {
+            2: "Hips", 3: "Spine", 6: "Spine1", 9: "Spine1", 12: "Spine2",
+            15: "Neck", 20: "Head",
+            4: "RightUpLeg", 7: "RightLeg", 10: "RightFoot", 13: "RightToeBase",
+            5: "LeftUpLeg", 8: "LeftLeg", 11: "LeftFoot", 14: "LeftToeBase",
+            16: "LeftShoulder", 21: "LeftArm", 24: "LeftForeArm", 26: "LeftHand",
+            17: "RightShoulder", 22: "RightArm", 25: "RightForeArm", 27: "RightHand",
+            30: "LeftHandThumb1", 40: "LeftHandThumb2", 50: "LeftHandThumb3",
+            31: "LeftHandPinky1", 41: "LeftHandPinky2", 51: "LeftHandPinky3",
+            32: "LeftHandIndex1", 42: "LeftHandIndex2", 52: "LeftHandIndex3",
+            33: "LeftHandRing1", 43: "LeftHandRing2", 53: "LeftHandRing3",
+            34: "LeftHandMiddle1", 44: "LeftHandMiddle2", 54: "LeftHandMiddle3",
+            35: "RightHandThumb1", 45: "RightHandThumb2", 55: "RightHandThumb3",
+            36: "RightHandPinky1", 46: "RightHandPinky2", 56: "RightHandPinky3",
+            37: "RightHandIndex1", 47: "RightHandIndex2", 57: "RightHandIndex3",
+            38: "RightHandRing1", 48: "RightHandRing2", 58: "RightHandRing3",
+            39: "RightHandMiddle1", 49: "RightHandMiddle2", 59: "RightHandMiddle3",
+        }
 
     wchild = {}
     for w in range(1, wcount + 1):
         kids = [c for c in range(1, wcount + 1) if wparents[c] == w]
-        if w == 2:
-            wchild[w] = 3
-        elif w == 26:
-            wchild[w] = 34
-        elif w == 27:
-            wchild[w] = 39
+        bn = bmap.get(w, "")
+        if bn == "Hips" and len(kids) > 1:
+            spine_id = next((k for k in kids if bmap.get(k) == "Spine"), kids[0])
+            wchild[w] = spine_id
+        elif bn == "LeftHand" and len(kids) > 1:
+            wchild[w] = next((k for k in kids if bmap.get(k) == "LeftHandMiddle1"), kids[0])
+        elif bn == "RightHand" and len(kids) > 1:
+            wchild[w] = next((k for k in kids if bmap.get(k) == "RightHandMiddle1"), kids[0])
         elif kids:
             wchild[w] = kids[0]
 
@@ -315,7 +338,7 @@ def bake_fbx_to_wraith(fbx_path: str, skel_path: str, out_path: str, num_frames:
 
     a_align = {}
     for w, mn in bmap.items():
-        if w in (21, 24, 26, 22, 25, 27) or w >= 30:
+        if any(k in mn for k in ("Arm", "ForeArm", "Hand", "Thumb", "Index", "Middle", "Ring", "Pinky")):
             wc = wchild.get(w)
             mc = mchild_map.get(mn)
             if wc and mc and mc in name_to_id:
@@ -327,14 +350,16 @@ def bake_fbx_to_wraith(fbx_path: str, skel_path: str, out_path: str, num_frames:
         else:
             a_align[w] = np.eye(3)
 
-    out = bytearray(struct.pack("<IIff", num_frames, wcount, duration, 0.0))
+    out = bytearray(struct.pack("<IIff", num_frames, wcount, clip_dur, 0.0))
     for k in range(num_frames):
-        t = (k / num_frames) * duration
+        denom = max(1, num_frames - 1) if include_root_z else num_frames
+        t = start_s + (k / denom) * clip_dur
         wm = eval_mix(t)
         mix_hips = wm[name_to_id["Hips"]][:3, 3] / 100.0
-        root_x = float(mix_hips[0])
-        root_y = float(mix_hips[1] - hips_bind_y + y_offset)
-        out.extend(struct.pack("<ffff", root_x, root_y, 0.0, 0.0))
+        root_x = float(mix_hips[0] * scale_hips)
+        root_y = float((mix_hips[1] - hips_bind_y) * scale_hips + y_offset)
+        root_z = float((mix_hips[2] - hips_bind_z) * scale_hips) if include_root_z else 0.0
+        out.extend(struct.pack("<ffff", root_x, root_y, root_z, 0.0))
 
         ww = [None] * (wcount + 1)
         for w in range(1, wcount + 1):
@@ -360,7 +385,7 @@ def bake_fbx_to_wraith(fbx_path: str, skel_path: str, out_path: str, num_frames:
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "wb") as f:
         f.write(out)
-    print(f"Baked {num_frames} frames x {wcount} bones ({duration:.3f}s) -> {out_path} ({len(out)} bytes)")
+    print(f"Baked {num_frames} frames x {wcount} bones ({clip_dur:.3f}s) -> {out_path} ({len(out)} bytes)")
 
 
 if __name__ == "__main__":
@@ -368,4 +393,16 @@ if __name__ == "__main__":
     out_bin = sys.argv[2] if len(sys.argv) > 2 else "/Users/jared/horror/assets/wraith_crawl.bin"
     y_off = float(sys.argv[3]) if len(sys.argv) > 3 else 0.19
     n_frames = int(sys.argv[4]) if len(sys.argv) > 4 else 48
-    bake_fbx_to_wraith(fbx_in, "/Users/jared/horror/assets/wraith_skel.bin", out_bin, num_frames=n_frames, y_offset=y_off)
+    s_t = float(sys.argv[5]) if len(sys.argv) > 5 else 0.0
+    e_t = float(sys.argv[6]) if len(sys.argv) > 6 else -1.0
+    use_rz = bool(int(sys.argv[7])) if len(sys.argv) > 7 else False
+    bake_fbx_to_wraith(
+        fbx_in,
+        "/Users/jared/horror/assets/wraith_skel.bin",
+        out_bin,
+        num_frames=n_frames,
+        y_offset=y_off,
+        start_s=s_t,
+        end_s=e_t,
+        include_root_z=use_rz,
+    )

@@ -704,40 +704,69 @@ fn vsM(i: WMIn) -> WMOut {
 
 @fragment
 fn fsM(v: WMOut) -> @location(0) vec4<f32> {
-    let tex = textureSample(wTex, wSamp, v.uv).rgb;
+    let tex = textureSampleLevel(wTex, wSamp, v.uv, 0.0).rgb;
+    let n = normalize(v.normal);
     let dvec = v.wp - u.eye.xyz;
     let d = max(length(dvec), 0.01);
     let L = dvec / d;
+    let ndv = clamp(-dot(n, L), 0.0, 1.0);
     var beam = 0.0;
+    var spec = 0.0;
+    if (u.p1.x > 0.5) {
+        let dotf = dot(u.fwd.xyz, L);
+        let core = smoothstep(COS_OUT, COS_IN, dotf);
+        let cone = core + 0.3 * (1.0 - core) * smoothstep(COS_SPILL, COS_OUT, dotf);
+        // Flashlight reaches smoothly down dark corridors so the figure emerges naturally out of fog
+        let att = 1.0 - smoothstep(ATT_IN, 21.0, d);
+        let wrap = clamp((-dot(n, L) + 0.18) / 1.18, 0.0, 1.0);
+        beam = BEAMGAIN * cone * att * u.p1.y * (0.20 + 0.80 * wrap);
+        spec = pow(max(ndv, 0.001), 14.0) * 0.34 * cone * att * u.p1.y;
+    }
+    let scare = clamp(wu.rotMisc.w, 0.0, 1.0);
+    let darkAdapt = select(0.0, 0.075 * (1.0 - smoothstep(1.5, 5.5, d)), u.p1.x < 0.5);
+    let amb = (AMBIENT * 0.90 + darkAdapt) * (1.0 + 0.18 * n.y);
+    let brGlow = evalBreakerGlow(v.wp, n, true);
+    let fog = exp(-FOGD * d);
+
+    // Keep natural human/flesh texture colors and let world fog + flashlight handle distance reveal
+    let wraithCol = tex * vec3<f32>(0.88, 0.85, 0.84);
+    let lit = wraithCol * ((vec3<f32>(amb + beam) + brGlow) * fog + vec3<f32>(scare * 0.95));
+    let c = lit + vec3<f32>(spec * fog);
+    return vec4<f32>(c, 1.0);
+}
+
+@fragment
+fn fsP(v: WMOut) -> @location(0) vec4<f32> {
+    let tex = textureSampleLevel(wTex, wSamp, v.uv, 0.0).rgb;
+    let n = normalize(v.normal);
+    let dvec = v.wp - u.eye.xyz;
+    let d = max(length(dvec), 0.01);
+    let L = dvec / d;
+    let ndv = clamp(-dot(n, L), 0.0, 1.0);
+    var beam = 0.0;
+    var spec = 0.0;
     if (u.p1.x > 0.5) {
         let dotf = dot(u.fwd.xyz, L);
         let core = smoothstep(COS_OUT, COS_IN, dotf);
         let cone = core + 0.3 * (1.0 - core) * smoothstep(COS_SPILL, COS_OUT, dotf);
         let att = 1.0 - smoothstep(ATT_IN, ATT_OUT, d);
-        let lam = abs(dot(normalize(v.normal), L));
-        beam = BEAMGAIN * cone * att * u.p1.y * (0.35 + 0.65 * lam);
+        let lam = max(-dot(n, L), 0.0);
+        beam = BEAMGAIN * cone * att * u.p1.y * (0.25 + 0.75 * lam);
+        spec = pow(max(ndv, 0.001), 16.0) * 0.14 * cone * att * u.p1.y;
     }
-    let scare = wu.rotMisc.w;
-    let headMask = smoothstep(1.36, 1.54, v.lp.y);
-    let headFace = smoothstep(-0.05, 0.08, v.lp.z);
-    // From afar, a dark shroud hides the body so mostly the dim red head is seen;
-    // as it closes in (< 10 m), the body emerges out of the darkness.
-    let bodyReveal = max(mix(0.06, 1.0, smoothstep(10.5, 4.2, d)), max(headMask, scare));
-
-    let darkAdapt = select(0.0, 0.08 * (1.0 - smoothstep(1.5, 5.5, d)), u.p1.x < 0.5);
-    let amb = (AMBIENT * 0.95 + darkAdapt) * (1.0 + 0.18 * v.normal.y);
-    let closeBounce = 1.0 + 2.4 * smoothstep(5.0, 1.4, d);
-    let brGlow = evalBreakerGlow(v.wp, normalize(v.normal), true);
+    let darkAdapt = select(0.0, 0.11 * (1.0 - smoothstep(1.5, 5.5, d)), u.p1.x < 0.5);
+    let amb = (AMBIENT * 0.95 + darkAdapt) * (1.0 + 0.18 * n.y);
+    let brGlow = evalBreakerGlow(v.wp, n, false);
     let fog = exp(-FOGD * d);
-    // Keep the Wraith a dark, charred figure even at point-blank flashlight range
-    let wraithCol = tex * vec3<f32>(0.36, 0.33, 0.39);
-    let lit = wraithCol * ((vec3<f32>(beam) + brGlow) * bodyReveal + scare * 0.95) * fog;
-    let dark = wraithCol * (amb * closeBounce) * bodyReveal * fog;
 
-    // Dim eerie red emission restricted to the head, visible at long range
-    let headFade = 1.0 - 0.55 * smoothstep(5.0, 26.0, d);
-    let headEmit = vec3<f32>(0.42, 0.035, 0.025) * (0.40 + 0.60 * tex.r) * headMask * (0.55 + 0.45 * headFace) * headFade * (1.0 + scare * 0.8);
-    return vec4<f32>(lit + dark + headEmit, 1.0);
+    // Subtle foreground bounce light on hands/clothes near camera, especially when holding active flashlight
+    let nearFade = 1.0 - smoothstep(0.65, 1.45, d);
+    let wrap = clamp((-dot(n, L) + 0.35) / 1.35, 0.08, 1.0);
+    let fres = pow(max(1.0 - ndv, 0.001), 2.8) * 0.16;
+    let fgAmt = select(0.14 * wrap + fres, (0.26 + 0.32 * wrap + fres) * u.p1.y, u.p1.x > 0.5) * nearFade;
+    let lit = tex * ((vec3<f32>(amb + beam + fgAmt) + brGlow) * fog);
+    let c = lit + vec3<f32>(spec * fog);
+    return vec4<f32>(c, 1.0);
 }
 
 // ---------------------------------------------------------------------------

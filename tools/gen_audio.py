@@ -129,88 +129,102 @@ def backrooms_hum():
     return soft_limit(s, 1.15)
 
 
+def guttural_growl(t, f0_curve, air_noise, lp_hz=820.0, formants=(135.0, 280.0, 520.0)):
+    """Organic deep predator throat growl without impulse clicking or robotic AM tones."""
+    n = len(t)
+    # Slow organic pitch instability (never high-rate clicking)
+    jitter = biquad(rng.uniform(-1.0, 1.0, n), "lp", 16.0, 0.7)
+    f = np.maximum(24.0, f0_curve + 5.5 * jitter)
+    ph = 2.0 * np.pi * np.cumsum(f) / SR
+    # Smooth glottal wave (warm low harmonics without sharp impulse spikes)
+    glottal = np.tanh(1.6 * (np.sin(ph) + 0.52 * np.sin(2.0 * ph + 0.4) + 0.24 * np.sin(3.0 * ph + 0.9)))
+    throat = glottal * 0.75 + air_noise * 0.65
+    f1, f2, f3 = formants
+    body = (
+        biquad(throat, "bp", f1, 1.6) * 1.15
+        + biquad(throat, "bp", f2, 1.7) * 0.85
+        + biquad(throat, "bp", f3, 1.8) * 0.45
+    )
+    return biquad(np.tanh(1.4 * body), "lp", lp_hz, 0.75)
+
+
 def tension_drone():
-    """Seamless 8s dissonant bowed horror string + infrasonic dread swell."""
+    """Seamless 8s oppressive subterranean rumble & dark shifting dread (zero electric hum)."""
     dur = 8.0
     n = int(SR * dur)
     t = np.arange(n) / SR
 
-    # Dissonant minor-second + tritone dark cluster (exact 1/8 Hz multiples)
-    freqs = [55.0, 58.25, 82.5, 110.0, 116.5, 155.5, 220.0, 233.0]
-    amps =  [0.42,  0.34, 0.22,  0.30,  0.26,  0.14,  0.10,  0.09]
-    strings = np.zeros(n)
-    for k, (f, a) in enumerate(zip(freqs, amps)):
-        vib = 0.008 * np.sin(2 * np.pi * (0.375 + 0.125 * (k % 3)) * t + k)
-        # Bowed harmonic content (fundamental + muted 2nd/3rd)
-        ph = 2 * np.pi * f * (t + vib)
-        tone = 0.65 * np.sin(ph) + 0.25 * np.sin(2 * ph + 0.3) + 0.10 * np.sin(3 * ph)
-        strings += a * tone
-
-    # Dark scraping air over strings + slow sinister swell
-    scrape = seamless_noise(n, 240.0, 1250.0, 1.4)
-    swell = 0.72 + 0.28 * np.sin(2 * np.pi * 0.25 * t)
-    pulse = 0.85 + 0.15 * np.sin(2 * np.pi * 1.5 * t)
-    s = strings * swell * pulse + scrape * (0.24 * swell)
-    return soft_limit(s, 1.35)
+    # Very low drifting sub-bass rumble (32..46 Hz exact 1/8 Hz multiples for seamless loop)
+    sub = (
+        0.55 * np.sin(2 * np.pi * 34.0 * t)
+        + 0.42 * np.sin(2 * np.pi * 36.25 * t + 0.8)
+        + 0.30 * np.sin(2 * np.pi * 44.5 * t + 1.9)
+    )
+    # Dark filtered air pressure & faint bowed low chest resonance (< 280 Hz)
+    rumble_air = seamless_noise(n, 45.0, 240.0, 1.1)
+    throat_air = seamless_noise(n, 140.0, 460.0, 1.4)
+    swell = 0.68 + 0.32 * np.sin(2 * np.pi * 0.25 * t)
+    pulse = 0.84 + 0.16 * np.sin(2 * np.pi * 0.875 * t + 0.6)
+    s = (sub * 0.65 + rumble_air * 0.55 + throat_air * 0.25) * swell * pulse
+    return soft_limit(biquad(s, "lp", 420.0, 0.75), 1.25)
 
 
 def mon_step_patrol():
-    """Single 0.48s heavy padded crawling drag + subtle claw scrape."""
+    """Single 0.48s heavy muted crawl thud + low palm/knee carpet drag (zero bright clicking)."""
     n = int(SR * 0.48)
     t = np.arange(n) / SR
-    # Soft damped body thud (quick pitch drop, zero sine ringing)
-    phase = 2 * np.pi * np.cumsum(30.0 + 48.0 * np.exp(-32.0 * t)) / SR
-    thud = np.sin(phase) * np.exp(-16.0 * t) * (1.0 - np.exp(-180.0 * t))
-    # Wet padded carpet drag
-    drag = biquad(biquad(rng.uniform(-1, 1, n), "hp", 160.0), "lp", 950.0)
-    drag *= np.exp(-11.0 * np.maximum(0.0, t - 0.03)) * (1.0 - np.exp(-90.0 * t))
-    # Subtle chitinous claw click on the floor slightly after weight settles
-    claw_t = np.maximum(0.0, t - 0.055)
-    claw = biquad(rng.uniform(-1, 1, n), "bp", 2800.0, 2.2)
-    claw *= np.exp(-45.0 * claw_t) * (t >= 0.055)
-    s = thud * 0.95 + drag * 0.55 + claw * 0.28
-    return soft_limit(dark_reverb(s, wet=0.25, decay=0.4), 1.3)
+    phase = 2 * np.pi * np.cumsum(26.0 + 38.0 * np.exp(-28.0 * t)) / SR
+    thud = np.sin(phase) * np.exp(-15.0 * t) * (1.0 - np.exp(-140.0 * t))
+    drag = biquad(biquad(rng.uniform(-1, 1, n), "hp", 85.0), "lp", 460.0)
+    drag *= np.exp(-10.0 * np.maximum(0.0, t - 0.02)) * (1.0 - np.exp(-80.0 * t))
+    knuckle = biquad(rng.uniform(-1, 1, n), "bp", 280.0, 1.6) * np.exp(-32.0 * np.maximum(0.0, t - 0.04)) * (t >= 0.04)
+    s = thud * 1.10 + drag * 0.60 + knuckle * 0.22
+    return soft_limit(dark_reverb(s, wet=0.26, decay=0.42), 1.3)
 
 
 def mon_step_fast():
-    """Single 0.30s heavy pounding sprint footfall with dark hallway slapback."""
+    """Single 0.30s heavy subterranean sprint footfall with dark hallway thump."""
     n = int(SR * 0.30)
     t = np.arange(n) / SR
-    phase = 2 * np.pi * np.cumsum(34.0 + 105.0 * np.exp(-40.0 * t)) / SR
-    slam = np.sin(phase) * np.exp(-20.0 * t) * (1.0 - np.exp(-350.0 * t))
-    slap = biquad(biquad(rng.uniform(-1, 1, n), "hp", 220.0), "lp", 2400.0)
-    slap *= np.exp(-28.0 * t)
-    scuff = biquad(biquad(rng.uniform(-1, 1, n), "hp", 400.0), "lp", 1600.0) * np.exp(-15.0 * t)
-    s = slam * 1.15 + slap * 0.70 + scuff * 0.32
-    return soft_limit(dark_reverb(s, wet=0.30, decay=0.45), 1.5)
+    phase = 2 * np.pi * np.cumsum(26.0 + 78.0 * np.exp(-36.0 * t)) / SR
+    slam = np.sin(phase) * np.exp(-18.0 * t) * (1.0 - np.exp(-280.0 * t))
+    slap = biquad(biquad(rng.uniform(-1, 1, n), "hp", 140.0), "lp", 1050.0) * np.exp(-24.0 * t)
+    scuff = biquad(biquad(rng.uniform(-1, 1, n), "hp", 240.0), "lp", 880.0) * np.exp(-14.0 * t)
+    s = slam * 1.25 + slap * 0.65 + scuff * 0.30
+    return soft_limit(dark_reverb(s, wet=0.30, decay=0.45), 1.45)
 
 
 def mon_breath():
-    """Seamless 6s ragged wet guttural monster breathing + throat rasp."""
+    """Seamless 6s deep wet guttural predator breathing & low chest growl (zero clicking)."""
     dur = 6.0
     n = int(SR * dur)
     t = np.arange(n) / SR
-    air = seamless_noise(n, 220.0, 1900.0, 0.9)
-    # Vocal fry pulse train around 64 Hz with organic jitter
-    fry_f = 62.0 + 8.0 * np.sin(2 * np.pi * 0.5 * t) + 3.0 * np.sin(2 * np.pi * 2.5 * t)
-    fry_ph = np.cumsum(fry_f) / SR
-    fry = biquad(biquad(np.sin(2 * np.pi * fry_ph) ** 3, "hp", 140.0), "bp", 420.0, 1.5)
+    air = seamless_noise(n, 75.0, 680.0, 0.85)
+    # Deep 38..44 Hz chest growl on integer period multiples for seamless looping
+    f0 = 40.0 + 4.0 * np.sin(2 * np.pi * (1.0 / 3.0) * t)
+    ph = 2.0 * np.pi * np.cumsum(f0) / SR
+    wobble = seamless_noise(n, 8.0, 32.0, 0.8)
+    glottal = np.tanh(1.5 * (np.sin(ph + 0.5 * wobble) + 0.55 * np.sin(2 * ph + 0.4) + 0.25 * np.sin(3 * ph + 0.9)))
+    growl = (
+        biquad(glottal + 0.6 * air, "bp", 125.0, 1.5) * 1.15
+        + biquad(glottal + 0.7 * air, "bp", 255.0, 1.6) * 0.75
+        + biquad(air, "bp", 480.0, 1.5) * 0.40
+    )
+    growl = biquad(np.tanh(1.3 * growl), "lp", 720.0, 0.75)
 
-    # Two asymmetric breathing cycles (shaky inhale + ragged exhale)
-    env = np.zeros(n)
+    # Two slow heavy ragged breaths (low breathy inhale + deep guttural exhale growl)
+    inhale_env = np.zeros(n)
+    exhale_env = np.zeros(n)
     for offset in (0.15, 3.15):
         lt = (t - offset) % dur
-        # Inhale (0..1.05s)
-        inhale = np.where((lt >= 0.0) & (lt < 1.05), np.maximum(0.0, np.sin(np.pi * lt / 1.05)) ** 1.6, 0.0)
-        inhale *= 0.75 + 0.25 * np.sin(2 * np.pi * 9.0 * lt)
-        # Shuddering wet exhale (1.25..2.55s)
-        et = lt - 1.25
-        exhale = np.where((et >= 0.0) & (et < 1.30), np.exp(-1.9 * np.maximum(0.0, et)) * np.sin(np.pi * np.clip(et / 1.30, 0, 1)) ** 0.8, 0.0)
-        exhale *= 0.8 + 0.2 * np.sin(2 * np.pi * 13.0 * np.maximum(0.0, et))
-        env += 0.55 * inhale + 0.95 * exhale
+        inhale = np.where((lt >= 0.0) & (lt < 1.10), np.maximum(0.0, np.sin(np.pi * lt / 1.10)) ** 1.5, 0.0)
+        et = lt - 1.28
+        exhale = np.where((et >= 0.0) & (et < 1.45), np.exp(-1.5 * np.maximum(0.0, et)) * np.sin(np.pi * np.clip(et / 1.45, 0, 1)) ** 0.75, 0.0)
+        inhale_env += inhale
+        exhale_env += exhale
 
-    s = (air * 0.75 + fry * 0.95) * env
-    return soft_limit(s, 1.3)
+    s = (air * 0.70 + growl * 0.35) * inhale_env + (growl * 1.15 + air * 0.45) * exhale_env
+    return soft_limit(s, 1.35)
 
 
 def heartbeat():
@@ -269,54 +283,32 @@ def player_breath():
 
 
 def hunt_cue():
-    """1.55s terrifying discovery sting: deep sub impact + guttural beast snarl + low dread swell."""
+    """1.55s terrifying discovery sting: deep sub drop + heavy guttural predator snarl."""
     n = int(SR * 1.55)
     t = np.arange(n) / SR
-    sub_ph = 2 * np.pi * np.cumsum(29.0 + 76.0 * np.exp(-14.0 * t)) / SR
-    sub = np.sin(sub_ph) * np.exp(-3.0 * t) * (1.0 - np.exp(-240.0 * t))
-    # Organic guttural vocal-fry snarl (jittered pulse rate, throat formants)
-    jitter = biquad(rng.uniform(-1, 1, n), "lp", 45.0)
-    fry_f = np.maximum(24.0, 56.0 - 16.0 * (t / 1.55) + 14.0 * jitter)
-    fry_ph = np.cumsum(fry_f) / SR
-    glottal = np.tanh(3.0 * np.sin(2 * np.pi * fry_ph) ** 3)
-    raw_nz = rng.uniform(-1, 1, n)
-    snarl_formants = (
-        biquad(glottal + 0.55 * raw_nz, "bp", 290.0, 2.0) * 0.9
-        + biquad(glottal + 0.70 * raw_nz, "bp", 680.0, 2.2) * 0.65
-        + biquad(raw_nz, "bp", 1450.0, 1.8) * 0.40
-    )
-    snarl = snarl_formants * np.exp(-2.4 * t) * (1.0 - np.exp(-60.0 * t))
-    # Low bowed contrabass cluster (< 180 Hz, zero bright FM synth chime)
-    dread = (
-        0.55 * np.sin(2 * np.pi * 55.0 * t)
-        + 0.45 * np.sin(2 * np.pi * 58.5 * t)
-        + 0.25 * np.sin(2 * np.pi * 110.0 * t)
-    ) * np.exp(-2.1 * t) * (1.0 - np.exp(-25.0 * t))
-    s = sub * 1.15 + snarl * 0.95 + dread * 0.50
-    return soft_limit(dark_reverb(s, wet=0.35, decay=0.60), 1.45)
+    sub_ph = 2 * np.pi * np.cumsum(25.0 + 62.0 * np.exp(-12.0 * t)) / SR
+    sub = np.sin(sub_ph) * np.exp(-2.6 * t) * (1.0 - np.exp(-200.0 * t))
+    air = biquad(biquad(rng.uniform(-1.0, 1.0, n), "hp", 95.0), "lp", 900.0)
+    snarl = guttural_growl(t, 64.0 - 26.0 * (t / 1.55), air, lp_hz=980.0, formants=(135.0, 290.0, 560.0))
+    snarl *= np.exp(-2.0 * t) * (1.0 - np.exp(-45.0 * t))
+    s = sub * 1.15 + snarl * 1.15
+    return soft_limit(dark_reverb(s, wet=0.36, decay=0.62), 1.45)
 
 
 def jumpscare():
-    """2.3s crushing sub slam + raw organic shriek (zero robotic AM tones)."""
+    """2.3s crushing sub slam + deep guttural beast roar (zero high digital/computer scream)."""
     n = int(SR * 2.3)
     t = np.arange(n) / SR
-    sub_ph = 2 * np.pi * np.cumsum(28.0 + 115.0 * np.exp(-18.0 * t)) / SR
-    boom = np.sin(sub_ph) * np.exp(-2.3 * t) * (1.0 - np.exp(-450.0 * t))
-    # Irregular jittered vocal cord pulse + dense filtered noise scream
-    jitter = biquad(rng.uniform(-1, 1, n), "lp", 90.0)
-    f_base = 290.0 + 210.0 * np.exp(-4.0 * t) + 75.0 * jitter
-    ph = np.cumsum(f_base) / SR
-    cord = np.tanh(2.8 * (np.sin(2 * np.pi * ph) + 0.55 * np.sin(2 * np.pi * ph * 1.47)))
-    raw_nz = rng.uniform(-1.0, 1.0, n)
-    scream = (
-        biquad(cord * 0.45 + raw_nz * 0.85, "bp", 920.0, 1.5)
-        + biquad(cord * 0.35 + raw_nz * 0.90, "bp", 1720.0, 1.7) * 0.85
-        + biquad(raw_nz, "bp", 2650.0, 2.0) * 0.55
-    )
-    env = np.where(t < 1.25, np.exp(-1.05 * t), np.exp(-1.05 * 1.25 - 5.5 * (t - 1.25)))
-    env *= 1.0 - np.exp(-200.0 * t)
-    s = boom * 1.25 + scream * env * 1.15
-    return soft_limit(dark_reverb(s, wet=0.35, decay=0.62), 1.65)
+    sub_ph = 2 * np.pi * np.cumsum(22.0 + 82.0 * np.exp(-15.0 * t)) / SR
+    boom = np.sin(sub_ph) * np.exp(-2.0 * t) * (1.0 - np.exp(-380.0 * t))
+    air = biquad(biquad(rng.uniform(-1.0, 1.0, n), "hp", 90.0), "lp", 1150.0)
+    # Deep beast roar sweeping 115 Hz -> 50 Hz layered with sub-octave chest growl
+    roar_hi = guttural_growl(t, 50.0 + 65.0 * np.exp(-2.2 * t), air, lp_hz=1200.0, formants=(155.0, 340.0, 640.0))
+    roar_lo = guttural_growl(t, 28.0 + 32.0 * np.exp(-1.8 * t), air, lp_hz=760.0, formants=(110.0, 230.0, 420.0))
+    env = np.where(t < 1.25, np.exp(-0.95 * t), np.exp(-0.95 * 1.25 - 4.8 * (t - 1.25)))
+    env *= 1.0 - np.exp(-140.0 * t)
+    s = boom * 1.25 + (roar_hi * 0.85 + roar_lo * 1.10) * env
+    return soft_limit(dark_reverb(s, wet=0.38, decay=0.65), 1.65)
 
 
 def breaker_clunk():
@@ -459,10 +451,10 @@ def ambient_creep():
 
 def main():
     write_wav("backroomsHum.wav", backrooms_hum(), 0.42)
-    write_wav("tensionDrone.wav", tension_drone(), 0.55)
+    write_wav("tensionDrone.wav", tension_drone(), 0.44)
     write_wav("monStepPatrol.wav", mon_step_patrol(), 0.82)
     write_wav("monStepFast.wav", mon_step_fast(), 0.92)
-    write_wav("monBreath.wav", mon_breath(), 0.62)
+    write_wav("monBreath.wav", mon_breath(), 0.78)
     write_wav("heartbeat.wav", heartbeat(), 0.88)
     write_wav("sprintNoise.wav", sprint_noise(), 0.58)
     write_wav("playerBreath.wav", player_breath(), 0.68)

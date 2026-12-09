@@ -122,6 +122,7 @@ type Game = {
 
     phase: number,
     deadT: number,
+    scareDist: number,
     wonT: number,
     winTime: number,
     pauseT: number,
@@ -202,8 +203,22 @@ type Game = {
     wraithSkin: { Mat4 },
     wraithCrawl: AnimClip?,
     wraithRun: AnimClip?,
+    wraithBite: AnimClip?,
     crawlTime: number,
     runTime: number,
+    pipeP: GPUPipeline?,
+    playerVBuf: GPUBuffer?,
+    playerIBuf: GPUBuffer?,
+    playerIdxCount: number,
+    playerUbo: GPUBuffer?,
+    playerUboStag: buffer,
+    playerBG: GPUBindGroup?,
+    playerImg: Image?,
+    playerBones: { WraithBone }?,
+    playerWorld: { Mat4 },
+    playerSkin: { Mat4 },
+    flashRaise: number,
+    itemRaise: number,
     viewMeshes: { [string]: LocalMesh }?,
     animPhase: number,
     animHunch: number,
@@ -231,6 +246,11 @@ type Game = {
     stepPatrol: Voice,
     stepFast: Voice,
     tension: Voice,
+    patrolSrc: AudioSource?,
+    patrolSnd: AudioSound?,
+    patrolVol: number,
+    patrolDelay: number,
+    patrolOutT: number,
     ambientT: number,
     tBreakers: { Text },
     tEscapeLocks: { Text },
@@ -409,6 +429,13 @@ local function stopAll(self: Game)
     for _, v in allVoices(self) do
         stopVoice(v)
     end
+    if self.patrolSnd ~= nil then
+        self.patrolSnd:stop(0.08)
+        self.patrolSnd = nil
+    end
+    self.patrolVol = 0
+    self.patrolDelay = 0
+    self.patrolOutT = 0
 end
 
 -- a one-shot sound at a world position: loud at the source, quiet with distance + vertical floor offset
@@ -1212,7 +1239,7 @@ local UBO_SIZE = 160              -- the per-frame uniform (layout matches scene
 -- look controls: direct 1:1 mouse / pointer-lock delta + crisp keyboard turning
 local TURN_RATE = 2.4             -- rad/s at full key hold (arrows / Q E)
 local PITCH_RATE = 1.6            -- rad/s at full key hold (up / down)
-local PITCH_MAX = 1.35            -- same clamp the mouse look uses
+local PITCH_MAX = 1.48            -- allow full look-down at feet/clothes (matches mouse look clamp)
 
 local MATAmb: { [number]: number } = {
     [0] = 1.0, [1] = 1.25, [2] = 0.70, [3] = 0.95, [4] = 1.0, [5] = 1.0, [6] = 1.0, [7] = 1.0, [15] = 1.35, [16] = 1.0,
@@ -1488,11 +1515,11 @@ local WRAITH_UBO_SIZE = 32 + WRAITH_BONE_COUNT * 64
 
 -- 1-based sorted joint indices from wraith_skel.bin
 local JB = {
-    pelvis = 1, hips = 2, spine1 = 3, rThigh = 4, lThigh = 5,
-    spine2 = 6, rShin = 7, lShin = 8, chest = 9, rFoot = 10,
-    lFoot = 11, upperChest = 12, neck = 15, lShoulder = 16, rShoulder = 17,
-    head = 20, lUpperArm = 21, rUpperArm = 22, lForearm = 24, rForearm = 25,
-    lHand = 26, rHand = 27,
+    pelvis = 1, hips = 1, spine1 = 3, rThigh = 2, lThigh = 57,
+    spine2 = 4, rShin = 62, lShin = 58, chest = 4, rFoot = 63,
+    lFoot = 59, upperChest = 5, neck = 6, lShoulder = 9, rShoulder = 33,
+    head = 7, lUpperArm = 10, rUpperArm = 34, lForearm = 11, rForearm = 35,
+    lHand = 12, rHand = 36,
 }
 
 local function readMat4(buf: buffer, off: number): Mat4
@@ -1604,6 +1631,17 @@ function Anim.sampleParams(clip: AnimClip, time: number): (number, number, numbe
     return f0, f1, u - math.floor(u)
 end
 
+function Anim.sampleClamped(clip: AnimClip, time: number): (number, number, number)
+    local frames, dur = clip.frames, clip.dur
+    if frames <= 1 or dur <= 0 then
+        return 0, 0, 0
+    end
+    local u = clampN(time / dur, 0, 1) * (frames - 1)
+    local f0 = math.min(math.floor(u), frames - 2)
+    local f1 = f0 + 1
+    return f0, f1, u - f0
+end
+
 function Anim.sampleRoot(clip: AnimClip, time: number): (number, number)
     local f0, f1, alpha = Anim.sampleParams(clip, time)
     local stride = 16 + clip.bones * 16
@@ -1612,6 +1650,17 @@ function Anim.sampleRoot(clip: AnimClip, time: number): (number, number)
     local rx = lerp(buffer.readf32(clip.buf, off0), buffer.readf32(clip.buf, off1), alpha)
     local ry = lerp(buffer.readf32(clip.buf, off0 + 4), buffer.readf32(clip.buf, off1 + 4), alpha)
     return rx, ry
+end
+
+function Anim.sampleRootClamped(clip: AnimClip, time: number): (number, number, number)
+    local f0, f1, alpha = Anim.sampleClamped(clip, time)
+    local stride = 16 + clip.bones * 16
+    local off0 = 16 + f0 * stride
+    local off1 = 16 + f1 * stride
+    local rx = lerp(buffer.readf32(clip.buf, off0), buffer.readf32(clip.buf, off1), alpha)
+    local ry = lerp(buffer.readf32(clip.buf, off0 + 4), buffer.readf32(clip.buf, off1 + 4), alpha)
+    local rz = lerp(buffer.readf32(clip.buf, off0 + 8), buffer.readf32(clip.buf, off1 + 8), alpha)
+    return rx, ry, rz
 end
 
 function Anim.sampleQuat(clip: AnimClip, f0: number, f1: number, alpha: number, i: number): (number, number, number, number)
@@ -1657,9 +1706,9 @@ local function loadWraithSkel(buf: buffer): ({ WraithBone }, { Mat4 }, { Mat4 })
             parent = parent,
             localRest = lmat,
             ibm = ibm,
-            axX = norm3(wr.m11, wr.m21, wr.m31),
-            axY = norm3(wr.m12, wr.m22, wr.m32),
-            axZ = norm3(wr.m13, wr.m23, wr.m33),
+            axX = norm3(wr.m11, wr.m12, wr.m13),
+            axY = norm3(wr.m21, wr.m22, wr.m23),
+            axZ = norm3(wr.m31, wr.m32, wr.m33),
         }
     end
     return bones, world, skin
@@ -1676,7 +1725,7 @@ local function updateWraithAnim(self: Game, dt: number)
     -- rises onto two feet and sprints upright like a human during active pursuit (hunt).
     local targetHunch, targetStride, targetReach, targetTilt, targetFreq, targetCrawl = 0.52, 0.58, 1.48, 0.16, 5.4, 1.0
     if self.phase == PHASE.dead then
-        targetHunch, targetStride, targetReach, targetTilt, targetFreq, targetCrawl = 0.18, 0.05, 1.45, 0.16, 0.0, 0.0
+        targetHunch, targetStride, targetReach, targetTilt, targetFreq, targetCrawl = -0.16, 0.05, 1.45, 0.16, 0.0, 0.0
     elseif self.mstate == MSTATE.hunt then
         targetHunch, targetStride, targetReach, targetTilt, targetFreq, targetCrawl = 0.22, 0.90, 0.10, 0.0, 9.6, 0.0
     elseif self.mstate == MSTATE.investigate then
@@ -1737,10 +1786,10 @@ local function evalWraithPose(self: Game)
     local sL, cL = math.sin(phL), math.cos(phL)
     local sR, cR = math.sin(phR), math.cos(phR)
 
-    -- Pelvis / spine: horizontal predator posture when crawling; athletic forward sprint lean matching reference
-    local hipPitch = lerp(0.24, 0.88, c)
-    local hipYaw = lerp(0.16, 0.14, c) * sPh
-    local hipRoll = -0.14 * c * sPh
+    -- Pelvis / spine: horizontal predator posture when crawling; looming forward lunge on catch
+    local hipPitch = if dead then -0.04 else lerp(0.24, 0.88, c)
+    local hipYaw = if dead then 0.04 * math.sin(t * 21) else lerp(0.16, 0.14, c) * sPh
+    local hipRoll = if dead then 0 else -0.14 * c * sPh
 
     -- Hind legs: kneeling digitigrade drive in crawl; full human flight-and-contact stride in pursuit
     local lLegU = -0.22 - stride * sL
@@ -1826,14 +1875,16 @@ local function evalWraithPose(self: Game)
     local headTilt = if hunting then 0
         elseif dead then 0.16 * math.sin(t * 37)
         else self.animTilt * math.sin(t * 0.6 + 0.5) + 0.18 * snapBurst
-    local neckNod = -0.22 * u - 0.56 * c
-    local headNod = -0.18 * u - 0.62 * c
-        + (if dead then 0.25 elseif hunting then 0.04 * math.cos(2 * ph) else 0.06 * math.sin(2 * ph))
+    local neckNod = if dead then -0.22 else -0.22 * u - 0.56 * c
+    local headNod = if dead then -0.18
+        else -0.18 * u - 0.62 * c + (if hunting then 0.04 * math.cos(2 * ph) else 0.06 * math.sin(2 * ph))
 
     local cClip = self.wraithCrawl
     local rClip = self.wraithRun
+    local bClip = self.wraithBite
     local hasCrawl = cClip ~= nil and cClip.bones == #bones
     local hasRun = rClip ~= nil and rClip.bones == #bones
+    local hasBite = bClip ~= nil and bClip.bones == #bones
     local cf0, cf1, cAlpha = 0, 0, 0
     if hasCrawl and cClip ~= nil and c > 0.005 then
         cf0, cf1, cAlpha = Anim.sampleParams(cClip, self.crawlTime)
@@ -1842,12 +1893,19 @@ local function evalWraithPose(self: Game)
     if hasRun and rClip ~= nil and not dead and c < 0.995 then
         rf0, rf1, rAlpha = Anim.sampleParams(rClip, self.runTime)
     end
+    local bf0, bf1, bAlpha = 0, 0, 0
+    if dead and hasBite and bClip ~= nil then
+        bf0, bf1, bAlpha = Anim.sampleClamped(bClip, self.deadT * 1.28)
+    end
 
     local tmp = Mat4.identity()
     for i = 1, #bones do
         local b = bones[i]
         local delta: Mat4? = nil
-        if not dead and hasCrawl and cClip ~= nil and hasRun and rClip ~= nil then
+        if dead and hasBite and bClip ~= nil then
+            local qx, qy, qz, qw = Anim.sampleQuat(bClip, bf0, bf1, bAlpha, i)
+            delta = Anim.quatMat4(qx, qy, qz, qw)
+        elseif not dead and hasCrawl and cClip ~= nil and hasRun and rClip ~= nil then
             if c >= 0.995 then
                 local qx, qy, qz, qw = Anim.sampleQuat(cClip, cf0, cf1, cAlpha, i)
                 delta = Anim.quatMat4(qx, qy, qz, qw)
@@ -1893,17 +1951,41 @@ local function evalWraithPose(self: Game)
             elseif i == JB.rShoulder then
                 delta = axisAngleMat4(b.axZ, rShLift) * axisAngleMat4(b.axY, rShFwd)
             elseif i == JB.lUpperArm then
-                delta = axisAngleMat4(b.axX, lArmF) * axisAngleMat4(b.axZ, lArmOut) * axisAngleMat4(b.axY, lArmTwist)
+                if dead then
+                    delta = axisAngleMat4(b.axY, 1.22 + 0.08 * math.sin(t * 24)) * axisAngleMat4(b.axZ, 0.18 + 0.06 * math.cos(t * 19))
+                else
+                    delta = axisAngleMat4(b.axX, lArmF) * axisAngleMat4(b.axZ, lArmOut) * axisAngleMat4(b.axY, lArmTwist)
+                end
             elseif i == JB.rUpperArm then
-                delta = axisAngleMat4(b.axX, rArmF) * axisAngleMat4(b.axZ, rArmOut) * axisAngleMat4(b.axY, rArmTwist)
+                if dead then
+                    delta = axisAngleMat4(b.axY, -1.22 + 0.08 * math.cos(t * 26)) * axisAngleMat4(b.axZ, -0.18 + 0.06 * math.sin(t * 21))
+                else
+                    delta = axisAngleMat4(b.axX, rArmF) * axisAngleMat4(b.axZ, rArmOut) * axisAngleMat4(b.axY, rArmTwist)
+                end
             elseif i == JB.lForearm then
-                delta = axisAngleMat4(b.axX, lElbow) * axisAngleMat4(b.axZ, lElbowLat)
+                if dead then
+                    delta = axisAngleMat4(b.axY, 0.65)
+                else
+                    delta = axisAngleMat4(b.axX, lElbow) * axisAngleMat4(b.axZ, lElbowLat)
+                end
             elseif i == JB.rForearm then
-                delta = axisAngleMat4(b.axX, rElbow) * axisAngleMat4(b.axZ, rElbowLat)
+                if dead then
+                    delta = axisAngleMat4(b.axY, -0.65)
+                else
+                    delta = axisAngleMat4(b.axX, rElbow) * axisAngleMat4(b.axZ, rElbowLat)
+                end
             elseif i == JB.lHand then
-                delta = axisAngleMat4(b.axX, lHandPitch) * axisAngleMat4(b.axZ, lHandRoll)
+                if dead then
+                    delta = axisAngleMat4(b.axY, -0.20 + 0.14 * math.sin(t * 28)) * axisAngleMat4(b.axZ, 0.15 * math.sin(t * 23))
+                else
+                    delta = axisAngleMat4(b.axX, lHandPitch) * axisAngleMat4(b.axZ, lHandRoll)
+                end
             elseif i == JB.rHand then
-                delta = axisAngleMat4(b.axX, rHandPitch) * axisAngleMat4(b.axZ, rHandRoll)
+                if dead then
+                    delta = axisAngleMat4(b.axY, 0.20 - 0.14 * math.cos(t * 31)) * axisAngleMat4(b.axZ, 0.15 * math.cos(t * 25))
+                else
+                    delta = axisAngleMat4(b.axX, rHandPitch) * axisAngleMat4(b.axZ, rHandRoll)
+                end
             end
             if hasCrawl and cClip ~= nil and c > 0.005 then
                 local cx, cy, cz, cw = Anim.sampleQuat(cClip, cf0, cf1, cAlpha, i)
@@ -1924,6 +2006,155 @@ local function evalWraithPose(self: Game)
         end
         Mat4.multiplyAffine(skin[i], world[i], b.ibm)
         skin[i]:writeToBuffer(self.wraithUboStag, 32 + (i - 1) * 64)
+    end
+end
+
+-- 1-based bone indices from assets/player_skel.bin (Mixamo Remy, 67 bones)
+Anim.playerRig = {
+    PB = {
+        hips = 1, spine = 2, spine1 = 3, spine2 = 4, neck = 5, head = 6,
+        lShoulder = 8, lUpperArm = 9, lForearm = 10, lHand = 11,
+        rShoulder = 36, rUpperArm = 37, rForearm = 38, rHand = 39,
+        lThigh = 60, lShin = 61, lFoot = 62, lToe = 63,
+        rThigh = 33, rShin = 34, rFoot = 65, rToe = 66,
+    },
+    lThumb = { [12] = true, [13] = true, [30] = true, [31] = true } :: { [number]: boolean },
+    lFinger = {
+        [16] = true, [17] = true, [18] = true, [19] = true, [20] = true, [21] = true, [22] = true, [23] = true,
+        [24] = true, [25] = true, [26] = true, [27] = true, [28] = true, [29] = true, [32] = true, [35] = true,
+    } :: { [number]: boolean },
+    rThumb = { [44] = true, [45] = true, [46] = true, [47] = true } :: { [number]: boolean },
+    rFinger = {
+        [40] = true, [41] = true, [42] = true, [43] = true,
+        [48] = true, [49] = true, [50] = true, [51] = true,
+        [52] = true, [53] = true, [54] = true, [55] = true,
+        [56] = true, [57] = true, [58] = true, [59] = true,
+    } :: { [number]: boolean },
+}
+
+function Anim.blendDelta(a: Mat4, b: Mat4, alpha: number): Mat4
+    if alpha <= 0.005 then
+        return a
+    elseif alpha >= 0.995 then
+        return b
+    end
+    local ax, ay, az, aw = Anim.mat4ToQuat(a)
+    local bx, by, bz, bw = Anim.mat4ToQuat(b)
+    local cx, cy, cz, cw = Anim.nlerpQuat(ax, ay, az, aw, bx, by, bz, bw, alpha)
+    return Anim.quatMat4(cx, cy, cz, cw)
+end
+
+-- First-person Remy pose: natural leg stride below camera + raised flashlight/item arms in foreground
+function Anim.evalPlayer(self: Game, pitch: number)
+    local bones = self.playerBones
+    if bones == nil then
+        return
+    end
+    local world = self.playerWorld
+    local skin = self.playerSkin
+    local rig = Anim.playerRig
+    local pb = rig.PB
+    local lThumb, lFinger = rig.lThumb, rig.lFinger
+    local rThumb, rFinger = rig.rThumb, rig.rFinger
+    local f = clampN(self.flashRaise, 0, 1)
+    local r = clampN(self.itemRaise, 0, 1)
+    local aim = -clampN(pitch, -1.05, 0.70) * 0.62
+    local downK = clampN((-pitch - 0.55) / 0.75, 0, 1)
+    local wAmp = self.walkBobAmp
+    local ph = self.walkBobPhase
+    local sPh = math.sin(ph)
+    local cPh = math.cos(ph)
+
+    local lLeg = -0.42 * wAmp * sPh - 0.08 * downK
+    local rLeg =  0.42 * wAmp * sPh - 0.08 * downK
+    local lKnee = math.max(0, 0.48 * wAmp * (cPh + 0.35)) + 0.06 * downK
+    local rKnee = math.max(0, 0.48 * wAmp * (-cPh + 0.35)) + 0.06 * downK
+    local lFoot = 0.16 * wAmp * cPh
+    local rFoot = -0.16 * wAmp * cPh
+    local hipYaw = 0.05 * wAmp * sPh
+    local lCurl = lerp(0.28, 1.05, f)
+    local rCurl = lerp(0.28, 1.05, r)
+    local lThmCurl = lerp(-0.15, -0.55, f)
+    local rThmCurl = lerp(0.15, 0.55, r)
+
+    local tmp = Mat4.identity()
+    for i = 1, #bones do
+        local b = bones[i]
+        local delta: Mat4? = nil
+        if i == pb.hips then
+            if math.abs(hipYaw) > 1e-4 then
+                delta = axisAngleMat4(b.axY, hipYaw)
+            end
+        elseif i == pb.spine then
+            if math.abs(hipYaw) > 1e-4 or downK > 0.005 then
+                delta = axisAngleMat4(b.axX, -0.16 * downK) * axisAngleMat4(b.axY, -hipYaw * 0.45)
+            end
+        elseif i == pb.spine1 then
+            if math.abs(hipYaw) > 1e-4 or downK > 0.005 then
+                delta = axisAngleMat4(b.axX, -0.14 * downK) * axisAngleMat4(b.axY, -hipYaw * 0.45)
+            end
+        elseif i == pb.lThigh then
+            delta = axisAngleMat4(b.axX, lLeg)
+        elseif i == pb.rThigh then
+            delta = axisAngleMat4(b.axX, rLeg)
+        elseif i == pb.lShin then
+            delta = axisAngleMat4(b.axX, lKnee)
+        elseif i == pb.rShin then
+            delta = axisAngleMat4(b.axX, rKnee)
+        elseif i == pb.lFoot then
+            delta = axisAngleMat4(b.axX, lFoot)
+        elseif i == pb.rFoot then
+            delta = axisAngleMat4(b.axX, rFoot)
+        elseif i == pb.lShoulder then
+            local idle = Mat4.identity()
+            local raised = axisAngleMat4(b.axZ, -0.08) * axisAngleMat4(b.axY, 0.14)
+            delta = Anim.blendDelta(idle, raised, f)
+        elseif i == pb.rShoulder then
+            local idle = Mat4.identity()
+            local raised = axisAngleMat4(b.axZ, 0.08) * axisAngleMat4(b.axY, -0.14)
+            delta = Anim.blendDelta(idle, raised, r)
+        elseif i == pb.lUpperArm then
+            local idle = axisAngleMat4(b.axY, 0.20) * axisAngleMat4(b.axZ, 1.20)
+            local raised = axisAngleMat4(b.axX, aim) * axisAngleMat4(b.axY, 1.36) * axisAngleMat4(b.axZ, 0.20)
+            delta = Anim.blendDelta(idle, raised, f)
+        elseif i == pb.lForearm then
+            local idle = axisAngleMat4(b.axY, 0.50) * axisAngleMat4(b.axZ, 0.30)
+            local raised = axisAngleMat4(b.axY, -0.06) * axisAngleMat4(b.axZ, -0.72)
+            delta = Anim.blendDelta(idle, raised, f)
+        elseif i == pb.lHand then
+            local idle = Mat4.identity()
+            local raised = axisAngleMat4(b.axX, 0.20) * axisAngleMat4(b.axY, -0.46) * axisAngleMat4(b.axZ, 0.42)
+            delta = Anim.blendDelta(idle, raised, f)
+        elseif i == pb.rUpperArm then
+            local idle = axisAngleMat4(b.axY, -0.20) * axisAngleMat4(b.axZ, -1.20)
+            local raised = axisAngleMat4(b.axX, aim) * axisAngleMat4(b.axY, -1.36) * axisAngleMat4(b.axZ, -0.20)
+            delta = Anim.blendDelta(idle, raised, r)
+        elseif i == pb.rForearm then
+            local idle = axisAngleMat4(b.axY, -0.50) * axisAngleMat4(b.axZ, -0.30)
+            local raised = axisAngleMat4(b.axY, 0.06) * axisAngleMat4(b.axZ, 0.72)
+            delta = Anim.blendDelta(idle, raised, r)
+        elseif i == pb.rHand then
+            local idle = Mat4.identity()
+            local raised = axisAngleMat4(b.axX, 0.20) * axisAngleMat4(b.axY, 0.46) * axisAngleMat4(b.axZ, -0.42)
+            delta = Anim.blendDelta(idle, raised, r)
+        elseif lThumb[i] then
+            delta = axisAngleMat4(b.axY, lThmCurl)
+        elseif lFinger[i] then
+            delta = axisAngleMat4(b.axZ, lCurl)
+        elseif rThumb[i] then
+            delta = axisAngleMat4(b.axY, rThmCurl)
+        elseif rFinger[i] then
+            delta = axisAngleMat4(b.axZ, -rCurl)
+        end
+
+        local lmat = if delta ~= nil then Mat4.multiplyAffine(tmp, b.localRest, delta) else b.localRest
+        if b.parent > 0 then
+            Mat4.multiplyAffine(world[i], world[b.parent], lmat)
+        else
+            Mat4.multiplyAffine(world[i], Mat4.identity(), lmat)
+        end
+        Mat4.multiplyAffine(skin[i], world[i], b.ibm)
+        skin[i]:writeToBuffer(self.playerUboStag, 32 + (i - 1) * 64)
     end
 end
 
@@ -2133,67 +2364,10 @@ local function buildViewMeshes(): { [string]: LocalMesh }
         end
     end
 
-    local function buildHandMesh(m: LocalMesh, side: number, pinch: boolean)
-        -- Dark nylon jacket sleeve + ribbed cuff framing the wrist
-        addTubeMesh(m, {
-            { side * 0.040, -0.064, -0.155 },
-            { side * 0.022, -0.042, -0.095 },
-            { side * 0.009, -0.024, -0.046 },
-            { side * 0.005, -0.017, -0.032 },
-        }, { 0.031, 0.028, 0.024, 0.021 }, { 0.026, 0.023, 0.019, 0.017 }, 12, MAT.hand, 1, false, true, 0.0, 1.0)
-
-        -- Wrist + broad sculpted metacarpal palm arching seamlessly into knuckles
-        addTubeMesh(m, {
-            { side * 0.005, -0.016, -0.038 },
-            { side * 0.002, -0.009, -0.016 },
-            { 0.0,          -0.004,  0.005 },
-            { -side * 0.003, -0.002,  0.024 },
-        }, { 0.018, 0.023, 0.026, 0.023 }, { 0.013, 0.013, 0.012, 0.011 }, 12, MAT.hand, 0, true, true, 0.0, 0.45)
-
-        if pinch then
-            addTubeMesh(m, {
-                { side * 0.013, -0.004, -0.006 },
-                { side * 0.017,  0.005,  0.001 },
-                { side * 0.013,  0.012,  0.009 },
-                { side * 0.004,  0.014,  0.017 },
-            }, { 0.0074, 0.0066, 0.0058, 0.0048 }, { 0.0068, 0.0060, 0.0053, 0.0045 }, 8, MAT.hand, 0, true, true)
-        else
-            addTubeMesh(m, {
-                { side * 0.013, -0.003, -0.010 },
-                { side * 0.018,  0.006, -0.001 },
-                { side * 0.015,  0.015,  0.011 },
-                { side * 0.007,  0.020,  0.021 },
-            }, { 0.0075, 0.0068, 0.0060, 0.0050 }, { 0.0068, 0.0062, 0.0054, 0.0046 }, 8, MAT.hand, 0, true, true)
-        end
-
-        -- 4 smooth 4-point articulated curved fingers wrapping around tool/flashlight
-        local fingerSpecs = if pinch then {
-            { z0 = 0.022, r = 0.0053, x0 = -side * 0.012, x1 = -side * 0.017, y1 = 0.008, z1 = 0.024, x2 = -side * 0.012, y2 = 0.016, z2 = 0.022, x3 = -side * 0.003, y3 = 0.015, z3 = 0.017 },
-            { z0 = 0.013, r = 0.0051, x0 = -side * 0.014, x1 = -side * 0.018, y1 = 0.005, z1 = 0.013, x2 = -side * 0.011, y2 = 0.006, z2 = 0.009, x3 = -side * 0.004, y3 = -0.002, z3 = 0.005 },
-            { z0 = 0.004, r = 0.0048, x0 = -side * 0.014, x1 = -side * 0.017, y1 = 0.003, z1 = 0.004, x2 = -side * 0.010, y2 = 0.003, z2 = 0.000, x3 = -side * 0.003, y3 = -0.004, z3 = -0.003 },
-            { z0 = -0.005, r = 0.0043, x0 = -side * 0.013, x1 = -side * 0.015, y1 = 0.001, z1 = -0.005, x2 = -side * 0.008, y2 = -0.001, z2 = -0.008, x3 = -side * 0.002, y3 = -0.006, z3 = -0.010 },
-        } else {
-            { z0 = 0.025, r = 0.0054, x0 = -side * 0.013, x1 = -side * 0.020, y1 = 0.004, z1 = 0.026, x2 = -side * 0.017, y2 = 0.016, z2 = 0.025, x3 = -side * 0.007, y3 = 0.021, z3 = 0.022 },
-            { z0 = 0.015, r = 0.0053, x0 = -side * 0.014, x1 = -side * 0.021, y1 = 0.004, z1 = 0.016, x2 = -side * 0.018, y2 = 0.016, z2 = 0.015, x3 = -side * 0.007, y3 = 0.021, z3 = 0.012 },
-            { z0 = 0.005, r = 0.0049, x0 = -side * 0.014, x1 = -side * 0.020, y1 = 0.003, z1 = 0.006, x2 = -side * 0.017, y2 = 0.015, z2 = 0.005, x3 = -side * 0.007, y3 = 0.019, z3 = 0.002 },
-            { z0 = -0.005, r = 0.0044, x0 = -side * 0.013, x1 = -side * 0.018, y1 = 0.001, z1 = -0.004, x2 = -side * 0.015, y2 = 0.011, z2 = -0.005, x3 = -side * 0.006, y3 = 0.015, z3 = -0.007 },
-        }
-        for _, f in fingerSpecs do
-            local r = f.r
-            addTubeMesh(m, {
-                { f.x0, -0.002, f.z0 },
-                { f.x1,  f.y1,  f.z1 },
-                { f.x2,  f.y2,  f.z2 },
-                { f.x3,  f.y3,  f.z3 },
-            }, { r, r * 0.96, r * 0.88, r * 0.76 }, { r, r * 0.96, r * 0.88, r * 0.76 }, 8, MAT.hand, 0, true, true)
-        end
-    end
-
     local meshes: { [string]: LocalMesh } = {}
 
-    -- Left Hand holding smooth knurled flashlight + parabolic bezel + red switch
+    -- Smooth knurled flashlight + parabolic bezel + red switch (held by Remy's real left hand)
     local lf = newMesh()
-    buildHandMesh(lf, -1, false)
     -- Flashlight barrel lathe (tail cap -> knurled grip -> cooling fins -> head)
     addTubeMesh(lf, {
         { 0.0, 0.007, -0.032 },
@@ -2207,15 +2381,6 @@ local function buildViewMeshes(): { [string]: LocalMesh }
     addTubeMesh(lf, { { 0.0, 0.007, 0.066 }, { 0.0, 0.007, 0.070 } }, { 0.0145, 0.0135 }, { 0.0145, 0.0135 }, 12, MAT.hand, 5, false, true)
     addTubeMesh(lf, { { 0.0, 0.019, 0.024 }, { 0.0, 0.0225, 0.024 } }, { 0.0038, 0.0034 }, { 0.0055, 0.0048 }, 8, MAT.hand, 4, false, true)
     meshes["leftFlash"] = lf
-
-    -- Right Hands (cylindrical tool grip vs key pinch grip)
-    local rhCyl = newMesh()
-    buildHandMesh(rhCyl, 1, false)
-    meshes["rightCyl"] = rhCyl
-
-    local rhPinch = newMesh()
-    buildHandMesh(rhPinch, 1, true)
-    meshes["rightPinch"] = rhPinch
 
     -- Item 1: Screwdriver (fluted amber acetate handle -> steel ferrule -> shank -> flathead blade)
     local it1 = newMesh()
@@ -2556,13 +2721,48 @@ local function addWorldItems(self: Game, eye: Vec3, fwd: Vec3, right: Vec3, up: 
 end
 
 -- First-person sculpted hands & procedural 3D held items
-local function addViewModel(self: Game, eye: Vec3, fwd: Vec3, right: Vec3, up: Vec3)
+local function addViewModel(self: Game, eye: Vec3, fwd: Vec3, right: Vec3, up: Vec3, yaw: number)
     if (self.phase ~= PHASE.play and self.phase ~= PHASE.paused) or self.hidden then
         return
     end
     local meshes = self.viewMeshes
     if meshes == nil then
         return
+    end
+    local pw = self.playerWorld
+    local hasRig = self.playerBones ~= nil and #pw >= 56
+    local pSy, pCy = math.sin(yaw), math.cos(yaw)
+    local px0, py0, pz0 = eye.x - pSy * 0.22, eye.y - 1.60, eye.z - pCy * 0.22
+    local function boneWorld(idx: number): (number, number, number)
+        local m = pw[idx]
+        local lx, ly, lz = m.m14, m.m24, m.m34
+        return px0 + lx * pCy + lz * pSy, py0 + ly, pz0 - lx * pSy + lz * pCy
+    end
+    local function emitGripMesh(m: LocalMesh, idxB: number, pnkB: number, mid1B: number, mid2B: number, mid3B: number, thmB: number, fwdPush: number, upShift: number)
+        local ix, iy, iz = boneWorld(idxB)
+        local kx, ky, kz = boneWorld(pnkB)
+        local m1x, m1y, m1z = boneWorld(mid1B)
+        local m2x, m2y, m2z = boneWorld(mid2B)
+        local m3x, m3y, m3z = boneWorld(mid3B)
+        local tx, ty, tz = boneWorld(thmB)
+        local cx = 0.25 * (m1x + m2x + m3x + tx)
+        local cy = 0.25 * (m1y + m2y + m3y + ty)
+        local cz = 0.25 * (m1z + m2z + m3z + tz)
+        local fzx, fzy, fzz = ix - kx, iy - ky, iz - kz
+        local fl = math.sqrt(fzx * fzx + fzy * fzy + fzz * fzz)
+        if fl < 1e-4 then fl = 1 end
+        fzx, fzy, fzz = fzx / fl, fzy / fl, fzz / fl
+        local uhx, uhy, uhz = tx - cx, ty - cy + 0.35, tz - cz
+        local rxx, rxy, rxz = uhy * fzz - uhz * fzy, uhz * fzx - uhx * fzz, uhx * fzy - uhy * fzx
+        local rl = math.sqrt(rxx * rxx + rxy * rxy + rxz * rxz)
+        if rl < 1e-4 then rl = 1 end
+        rxx, rxy, rxz = rxx / rl, rxy / rl, rxz / rl
+        local uxx, uxy, uxz = fzy * rxz - fzz * rxy, fzz * rxx - fzx * rxz, fzx * rxy - fzy * rxx
+        emitWorldMesh(self, m,
+            cx + fzx * fwdPush + uxx * upShift,
+            cy + fzy * fwdPush + uxy * upShift,
+            cz + fzz * fwdPush + uxz * upShift,
+            rxx, rxy, rxz, uxx, uxy, uxz, fzx, fzy, fzz, 1.0)
     end
     local function emitCamMesh(m: LocalMesh, ox: number, oy: number, oz: number, yawOff: number, pitchOff: number)
         local ca, sa = math.cos(yawOff), math.sin(yawOff)
@@ -2585,26 +2785,28 @@ local function addViewModel(self: Game, eye: Vec3, fwd: Vec3, right: Vec3, up: V
     local bobY = -0.007 * self.walkBobAmp * math.abs(math.sin(self.walkBobPhase))
     local bobX = 0.005 * self.walkBobAmp * math.cos(self.walkBobPhase * 0.5)
 
-    -- Left hand gripping flashlight (bottom-left foreground) when active
+    -- Flashlight gripped inside Remy's real left hand when active
     if self.flashOn then
         local lm = meshes["leftFlash"]
         if lm ~= nil then
-            emitCamMesh(lm, -0.150 - bobX * 0.7, -0.130 + bobY, 0.228, 0.14, 0.08)
+            if hasRig then
+                emitGripMesh(lm, 26, 21, 19, 20, 24, 13, 0.004, -0.007)
+            else
+                emitCamMesh(lm, -0.142 - bobX * 0.7, -0.124 + bobY, 0.216, 0.14, 0.08)
+            end
         end
     end
 
-    -- Right hand visibly gripping the currently held puzzle item (bottom-right foreground)
+    -- Currently held puzzle item gripped inside Remy's real right hand
     local hid = self.heldItem
     if hid > 0 then
-        local ox, oy, oz = 0.138 + bobX, -0.110 + bobY, 0.232
-        local yOff, pOff = -0.34, 0.30
-        local hm = if hid >= 5 then meshes["rightPinch"] else meshes["rightCyl"]
         local im = meshes["item" .. tostring(hid)]
-        if hm ~= nil then
-            emitCamMesh(hm, ox, oy, oz, yOff, pOff)
-        end
         if im ~= nil then
-            emitCamMesh(im, ox, oy, oz, yOff, pOff)
+            if hasRig then
+                emitGripMesh(im, 48, 56, 40, 41, 42, 45, 0.004, -0.007)
+            else
+                emitCamMesh(im, 0.146 + bobX, -0.124 + bobY, 0.210, -0.34, 0.30)
+            end
         end
     end
 end
@@ -2651,17 +2853,30 @@ local function drawScene(self: Game, renderer: Renderer)
     end
     local mx, mz, mYaw = self.mpos.x, self.mpos.z, self.mheadYaw
     local scareFlash = 0
-    if self.phase == PHASE.dead and self.deadT < 1.0 then
-        -- jumpscare: Wraith lunges right in front of the camera
-        local k = clampN(self.deadT / 0.16, 0, 1)
+    if self.phase == PHASE.dead and self.deadT < 2.85 then
+        -- Knocked onto the floor as the creature drops and bites on top of you, camera panning up
+        local fallK = clampN(self.deadT / 0.36, 0, 1)
+        local fallEase = fallK * fallK
+        local panK = clampN((self.deadT - 0.16) / 0.72, 0, 1)
+        local panEase = 1 - (1 - panK) * (1 - panK) * (1 - panK)
+        local baseEyeY = eye.y
+        local bounce = math.sin(clampN((self.deadT - 0.36) / 0.24, 0, 1) * math.pi) * 0.06
+        eye.y = lerp(baseEyeY, self.pos.y + 0.22, fallEase) + bounce
+
         local fx, fz = math.sin(yaw), math.cos(yaw)
-        local dist = lerp(2.1, 0.92, k)
-        mx = eye.x + fx * dist
-        mz = eye.z + fz * dist
-        mYaw = yaw + math.pi
-        pitch = 0.14 + 0.05 * math.sin(self.time * 57)
-        yaw = yaw + 0.04 * math.cos(self.time * 63)
-        scareFlash = math.max(0.25, 1.0 - self.deadT * 0.8)
+        local rx, rz = math.cos(yaw), -math.sin(yaw)
+        local dist = lerp(2.25, self.scareDist, clampN(self.deadT / 0.25, 0, 1))
+        local biteShift = lerp(0.0, -0.14, panEase)
+        mx = eye.x + fx * dist + rx * biteShift
+        mz = eye.z + fz * dist + rz * biteShift
+        mYaw = yaw + math.pi + lerp(0.0, 0.44, panEase)
+
+        local impactDip = lerp(pitch, -0.06, fallEase)
+        local biteShake = if self.deadT > 0.55 then 0.036 * math.sin(self.time * 47) else 0.022 * math.sin(self.time * 55)
+        pitch = lerp(impactDip, 0.22, panEase) + biteShake
+        yaw = yaw + 0.032 * math.cos(self.time * 53)
+        local fadeOut = 1 - clampN((self.deadT - 2.35) / 0.50, 0, 1)
+        scareFlash = math.max(0.32, 1.0 - self.deadT * 0.28) * fadeOut
     end
     local fwd, right, up = camBasis(yaw, pitch)
 
@@ -2702,7 +2917,16 @@ local function drawScene(self: Game, renderer: Renderer)
         addBoxFaces(self, b, eye, fwd, right, up, w, h, focal, flash, flicker)
     end
     addWorldItems(self, eye, fwd, right, up)
-    addViewModel(self, eye, fwd, right, up)
+    local usePlayerMesh = (self.phase == PHASE.play or self.phase == PHASE.paused) and not self.hidden
+        and self.pipeP ~= nil and self.playerVBuf ~= nil and self.playerIBuf ~= nil and self.playerIdxCount > 0
+    if usePlayerMesh and self.playerUbo ~= nil then
+        local pSy, pCy = math.sin(yaw), math.cos(yaw)
+        Vector.xyz(eye.x - pSy * 0.22, eye.y - 1.60, eye.z - pCy * 0.22):writeVec4(self.playerUboStag, 0, 1.0)
+        Vector.xyz(pSy, pCy, self.time):writeVec4(self.playerUboStag, 16, 0)
+        Anim.evalPlayer(self, pitch)
+        self.playerUbo:write(self.playerUboStag, 0, 0, WRAITH_UBO_SIZE)
+    end
+    addViewModel(self, eye, fwd, right, up, yaw)
     local useWraithMesh = self.pipeM ~= nil and self.wraithVBuf ~= nil and self.wraithIBuf ~= nil and self.wraithIdxCount > 0
     if useWraithMesh and self.wraithBG == nil and self.wraithImg ~= nil and self.wraithImg.width > 0
         and self.wraithLayout ~= nil and self.wraithUbo ~= nil and self.wraithSampler ~= nil then
@@ -2710,6 +2934,15 @@ local function drawScene(self: Game, renderer: Renderer)
             layout = self.wraithLayout,
             ubos = {{slot = 0, buffer = self.wraithUbo}},
             textures = {{slot = 1, view = self.wraithImg:view()}},
+            samplers = {{slot = 2, sampler = self.wraithSampler}},
+        })
+    end
+    if usePlayerMesh and self.playerBG == nil and self.playerImg ~= nil and self.playerImg.width > 0
+        and self.wraithLayout ~= nil and self.playerUbo ~= nil and self.wraithSampler ~= nil then
+        self.playerBG = GPUBindGroup.new({
+            layout = self.wraithLayout,
+            ubos = {{slot = 0, buffer = self.playerUbo}},
+            textures = {{slot = 1, view = self.playerImg:view()}},
             samplers = {{slot = 2, sampler = self.wraithSampler}},
         })
     end
@@ -2740,18 +2973,30 @@ local function drawScene(self: Game, renderer: Renderer)
             crawlShift, crawlBob = Anim.sampleRoot(self.wraithCrawl, self.crawlTime)
         end
         local bob = lerp(runBob, crawlBob, self.animCrawl) * wraithScale
-        local wyBase = if self.phase == PHASE.dead and self.deadT < 1.0 then self.pos.y else self.mpos.y
+        local wyBase = if self.phase == PHASE.dead and self.deadT < 2.85 then self.pos.y else self.mpos.y
+        local bx, bz = 0, 0
         if self.phase == PHASE.dead then
-            bob = -0.26
+            local bClip = self.wraithBite
+            if bClip ~= nil and self.wraithBones ~= nil and bClip.bones == #self.wraithBones then
+                local bShiftX, bBob, bShiftZ = Anim.sampleRootClamped(bClip, self.deadT * 1.28)
+                bx = bShiftX * wraithScale
+                bob = bBob * wraithScale
+                bz = bShiftZ * wraithScale
+            else
+                bob = -0.05
+            end
         end
         local sy, cy = math.sin(mYaw), math.cos(mYaw)
         local weightShift = if moving then lerp(runShift, crawlShift, self.animCrawl) * wraithScale else 0
-        Vector.xyz(mx + cy * weightShift, wyBase + bob, mz - sy * weightShift):writeVec4(self.wraithUboStag, 0, wraithScale)
+        local offX = if self.phase == PHASE.dead then (bx * cy + bz * sy) else (cy * weightShift)
+        local offZ = if self.phase == PHASE.dead then (-bx * sy + bz * cy) else (-sy * weightShift)
+        Vector.xyz(mx + offX, wyBase + bob, mz + offZ):writeVec4(self.wraithUboStag, 0, wraithScale)
         Vector.xyz(sy, cy, self.time):writeVec4(self.wraithUboStag, 16, scareFlash)
         evalWraithPose(self)
         self.wraithUbo:write(self.wraithUboStag, 0, 0, WRAITH_UBO_SIZE)
     end
-    local drawShroud = useWraithMesh and self.pipeS ~= nil and self.shroudVBuf ~= nil and self.wraithBG ~= nil and scareFlash < 0.99
+    -- Render full sculpted figure cleanly in flashlight & distance fog without a black shroud billboard
+    local drawShroud = false
     if drawShroud and self.shroudVBuf ~= nil then
         local toEyeX, toEyeZ = eye.x - mx, eye.z - mz
         local dXZ = math.sqrt(toEyeX * toEyeX + toEyeZ * toEyeZ)
@@ -2801,6 +3046,13 @@ local function drawScene(self: Game, renderer: Renderer)
         pass:setVertexBuffer(0, self.wraithVBuf)
         pass:setIndexBuffer(self.wraithIBuf, 'uint16')
         pass:drawIndexed(self.wraithIdxCount)
+    end
+    if usePlayerMesh and self.pipeP ~= nil and self.playerBG ~= nil and self.playerVBuf ~= nil and self.playerIBuf ~= nil then
+        pass:setPipeline(self.pipeP)
+        pass:setBindGroup(1, self.playerBG)
+        pass:setVertexBuffer(0, self.playerVBuf)
+        pass:setIndexBuffer(self.playerIBuf, 'uint16')
+        pass:drawIndexed(self.playerIdxCount)
     end
     if drawShroud and self.pipeS ~= nil and self.shroudVBuf ~= nil then
         pass:setPipeline(self.pipeS)
@@ -2938,9 +3190,13 @@ local function buildGpu(self: Game, context: Context): boolean
         if wRun ~= nil then
             self.wraithRun = Anim.loadClip(wRun.data)
         end
+        local wBite = context:blob("wraithBite")
+        if wBite ~= nil then
+            self.wraithBite = Anim.loadClip(wBite.data)
+        end
         evalWraithPose(self)
         local wUbo = GPUBuffer.new({size = WRAITH_UBO_SIZE, usage = 'uniform', data = self.wraithUboStag})
-        local wSamp = GPUSampler.new({min = 'linear', mag = 'linear', wrapU = 'repeat', wrapV = 'repeat'})
+        local wSamp = GPUSampler.new({min = 'linear', mag = 'linear', mipmap = 'nearest', wrapU = 'repeat', wrapV = 'repeat'})
         self.wraithUbo = wUbo
         self.wraithImg = wImg
         self.wraithSampler = wSamp
@@ -2973,6 +3229,45 @@ local function buildGpu(self: Game, context: Context): boolean
             topology = 'triangle-strip',
         })
         self.shroudVBuf = GPUBuffer.new({size = 128, usage = 'vertex', data = self.shroudStag})
+
+        local pVerts = context:blob("playerVerts")
+        local pIdx = context:blob("playerIdx")
+        local pSkel = context:blob("playerSkel")
+        local pImg = context:image("playerAlbedo")
+        if pVerts ~= nil and pIdx ~= nil and pSkel ~= nil and pImg ~= nil then
+            self.pipeP = GPUPipeline.new({
+                vertex = {module = shader, entryPoint = 'vsM'},
+                fragment = {module = shader, entryPoint = 'fsP'},
+                vertexLayout = {wVLayout},
+                bindGroupLayouts = {layout, wLayout},
+                colorTargets = {{format = fmt}},
+                depthStencil = {format = 'depth32float', compare = 'less', write = true},
+                cullMode = 'none',
+                topology = 'triangle-list',
+            })
+            self.playerVBuf = GPUBuffer.new({size = pVerts.size, usage = 'vertex', data = pVerts.data, immutable = true})
+            self.playerIBuf = GPUBuffer.new({size = pIdx.size, usage = 'index', data = pIdx.data, immutable = true})
+            self.playerIdxCount = math.floor(pIdx.size / 2)
+            if (self.playerIdxCount % 3) ~= 0 then
+                self.playerIdxCount -= (self.playerIdxCount % 3)
+            end
+            local pBones, pWorld, pSkin = loadWraithSkel(pSkel.data)
+            self.playerBones = pBones
+            self.playerWorld = pWorld
+            self.playerSkin = pSkin
+            Anim.evalPlayer(self, 0)
+            local pUbo = GPUBuffer.new({size = WRAITH_UBO_SIZE, usage = 'uniform', data = self.playerUboStag})
+            self.playerUbo = pUbo
+            self.playerImg = pImg
+            if pImg.width > 0 then
+                self.playerBG = GPUBindGroup.new({
+                    layout = wLayout,
+                    ubos = {{slot = 0, buffer = pUbo}},
+                    textures = {{slot = 1, view = pImg:view()}},
+                    samplers = {{slot = 2, sampler = wSamp}},
+                })
+            end
+        end
     end
 
     self.imgSampler = ImageSampler('clamp', 'clamp', 'bilinear')
@@ -2983,7 +3278,7 @@ local function newGame(): Game
     return {
         context = nil, font = nil,
         size = Vector.xy(1280, 720), scale = 1, time = 0,
-        phase = PHASE.menu, deadT = 0, wonT = 0, winTime = 0, pauseT = 0,
+        phase = PHASE.menu, deadT = 0, scareDist = 2.22, wonT = 0, winTime = 0, pauseT = 0,
         pos = v3(4.5, 0, 13.5), yaw = 0, pitch = 0, vel = v3(0, 0, 0),
         stamina = 100, sprinting = false, flashOn = false, hidden = false, hiddenSlot = -1, seenEntering = false,
         noiseLevel = 0, lightExposure = 0, lightPos = v3(4.5, 0, 13.5),
@@ -3007,7 +3302,12 @@ local function newGame(): Game
         wraithUbo = nil, wraithUboStag = buffer.create(WRAITH_UBO_SIZE),
         wraithLayout = nil, wraithBG = nil, wraithImg = nil, wraithSampler = nil,
         wraithBones = nil, wraithWorld = {}, wraithSkin = {},
-        wraithCrawl = nil, wraithRun = nil, crawlTime = 0, runTime = 0,
+        wraithCrawl = nil, wraithRun = nil, wraithBite = nil, crawlTime = 0, runTime = 0,
+        pipeP = nil, playerVBuf = nil, playerIBuf = nil, playerIdxCount = 0,
+        playerUbo = nil, playerUboStag = buffer.create(WRAITH_UBO_SIZE),
+        playerBG = nil, playerImg = nil,
+        playerBones = nil, playerWorld = {}, playerSkin = {},
+        flashRaise = 0, itemRaise = 0,
         viewMeshes = buildViewMeshes(),
         animPhase = 0, animHunch = 0.52, animStride = 0.58, animReach = 1.48, animTilt = 0.16, animFreq = 5.4, animCrawl = 1.0,
         imgSampler = nil,
@@ -3018,7 +3318,9 @@ local function newGame(): Game
         darkPaint = Paint.with({ color = Color.rgb(0, 0, 0), style = 'fill' }),
         hum = newVoice(1), breath = newVoice(1), heartbeat = newVoice(1),
         sprint = newVoice(1), playerBreath = newVoice(1), stepPatrol = newVoice(1), stepFast = newVoice(1),
-        tension = newVoice(1), ambientT = 8.0,
+        tension = newVoice(1),
+        patrolSrc = nil, patrolSnd = nil, patrolVol = 0, patrolDelay = 0, patrolOutT = 0,
+        ambientT = 8.0,
         tBreakers = {}, tEscapeLocks = {}, tPrompt = {},
         tDynPrompt = Text.new(), tDynPromptKey = "",
         tHandText = Text.new(), tHandKey = "", tDropHint = Text.new(),
@@ -3057,8 +3359,11 @@ local function resetGame(self: Game)
     self.lightPos = v3(4.5, 0, 13.5)
     self.walkBobPhase = 0
     self.walkBobAmp = 0
+    self.flashRaise = 0
+    self.itemRaise = 0
     self.phase = PHASE.play
     self.deadT = 0
+    self.scareDist = 2.22
     self.wonT = 0
     self.winTime = 0
     self.mpos = v3(37.5, 0, 7.5)
@@ -3080,6 +3385,9 @@ local function resetGame(self: Game)
     self.animFreq = 5.4
     self.animCrawl = 1.0
     self.mStepPhase = 0
+    self.patrolVol = 0
+    self.patrolDelay = 0
+    self.patrolOutT = 0
     self.ambientT = 8.0
     self.breakersOn = 0
     self.doorOpen = false
@@ -3770,6 +4078,9 @@ local NOISE_DECAY = 1.0           -- seconds to quiet back down when walking/sti
     local moving = speedMag > 0.25 and not self.hidden
     local bobTarget = if moving then clampN(speedMag / WALK, 0, 1) else 0
     self.walkBobAmp = lerp(self.walkBobAmp, bobTarget, 1 - math.exp(-10 * dt))
+    local raiseK = 1 - math.exp(-16 * dt)
+    self.flashRaise = lerp(self.flashRaise, if self.flashOn then 1 else 0, raiseK)
+    self.itemRaise = lerp(self.itemRaise, if self.heldItem > 0 then 1 else 0, raiseK)
     if moving then
         local bobRate = if self.sprinting then 13.5 else 7.6
         self.walkBobPhase += bobRate * dt
@@ -4014,6 +4325,27 @@ local function triggerDeath(self: Game)
     self.deadT = 0
     self.hidden = false
     self.flashOn = false
+    local dx = self.mpos.x - self.pos.x
+    local dz = self.mpos.z - self.pos.z
+    if dx * dx + dz * dz > 0.0001 then
+        self.yaw = math.atan2(dx, dz)
+    end
+    local fx, fz = math.sin(self.yaw), math.cos(self.yaw)
+    local targetDist = 2.22
+    local hitAhead = segmentBlocked(self, self.pos.x, self.pos.z, self.pos.x + fx * targetDist, self.pos.z + fz * targetDist, 0.24, self.pos.y)
+    if hitAhead ~= nil then
+        local clearAhead = targetDist * hitAhead - 0.18
+        local needBack = math.max(0, targetDist - clearAhead)
+        if needBack > 0.01 then
+            local backFrac = segmentBlocked(self, self.pos.x, self.pos.z, self.pos.x - fx * needBack, self.pos.z - fz * needBack, 0.24, self.pos.y)
+            local backDist = if backFrac ~= nil then math.max(0, needBack * backFrac - 0.16) else needBack
+            self.pos.x -= fx * backDist
+            self.pos.z -= fz * backDist
+            clearAhead += backDist
+        end
+        targetDist = math.max(1.55, math.min(targetDist, clearAhead))
+    end
+    self.scareDist = targetDist
     sfxAt(self, "jumpscare", self.mpos.x, self.mpos.z, 40, 1.0, self.mpos.y)
     stopAll(self)
 end
@@ -4575,9 +4907,77 @@ end
 -- looping ambience & suspense mix: room drone, tension riser, breath, pulse
 -- ---------------------------------------------------------------------------
 
+local PATROL_AUDIO_R = 26.5
+local PATROL_AUDIO_CUTOFF = 25.5
+
+local function updatePatrolAudio(self: Game, pd: number, dt: number)
+    local wantPlay = self.phase == PHASE.play and self.mstate ~= MSTATE.hunt
+    local targetVol = 0
+    if wantPlay and pd < PATROL_AUDIO_CUTOFF then
+        local u = clampN(1 - pd / PATROL_AUDIO_R, 0, 1)
+        local fade = clampN((PATROL_AUDIO_CUTOFF - pd) / 4.5, 0, 1)
+        local los = hasLineOfSight(self, self.pos.x, self.pos.z, self.mpos.x, self.mpos.z, self.pos.y, self.mpos.y)
+        local losMul = if los then 1.0 else 0.84
+        local stateMul = if self.mstate == MSTATE.investigate then 1.0 elseif self.mstate == MSTATE.search then 0.94 else 0.90
+        targetVol = clampN((u ^ 0.68) * fade * losMul * stateMul, 0, 1)
+    end
+
+    local snd = self.patrolSnd
+    if snd ~= nil then
+        if snd:completed() then
+            self.patrolSnd = nil
+            self.patrolVol = 0
+            self.patrolDelay = 4.4 + math.random() * 1.2
+        elseif not wantPlay then
+            snd:stop(0.12)
+            self.patrolSnd = nil
+            self.patrolVol = 0
+            self.patrolDelay = 0.8
+        elseif targetVol <= 0.008 then
+            self.patrolVol = lerp(self.patrolVol, 0, 1 - math.exp(-7 * dt))
+            if self.patrolVol <= 0.008 then
+                snd:stop(0.10)
+                self.patrolSnd = nil
+                self.patrolVol = 0
+                self.patrolDelay = 0
+            else
+                snd.volume = self.patrolVol
+            end
+        else
+            self.patrolVol = lerp(self.patrolVol, targetVol, 1 - math.exp(-8 * dt))
+            snd.volume = self.patrolVol
+        end
+    else
+        if wantPlay and targetVol > 0.008 then
+            self.patrolOutT = 0
+            self.patrolDelay -= dt
+            if self.patrolDelay <= 0 and self.patrolSrc ~= nil then
+                local nextSnd = Audio.play(self.patrolSrc)
+                self.patrolVol = targetVol
+                if nextSnd ~= nil then
+                    nextSnd.volume = self.patrolVol
+                    self.patrolSnd = nextSnd
+                end
+            end
+        else
+            -- Reset delay if the Wraith genuinely leaves range or game stops so it announces itself immediately on return
+            if self.phase ~= PHASE.play then
+                self.patrolDelay = 0
+                self.patrolOutT = 0
+            elseif targetVol <= 0.008 then
+                self.patrolOutT += dt
+                if self.patrolOutT > 1.5 then
+                    self.patrolDelay = 0
+                end
+            end
+        end
+    end
+end
+
 local function updateLoops(self: Game, dt: number)
     local dy = math.abs(self.mpos.y - self.pos.y)
-    local pd = dist2(self.mpos.x, self.mpos.z, self.pos.x, self.pos.z) + dy * 1.4
+    local pd = dist2(self.mpos.x, self.mpos.z, self.pos.x, self.pos.z) + dy * 1.6
+    updatePatrolAudio(self, pd, dt)
     if self.phase == PHASE.play then
         local prox = clampN(1 - pd / 15.0, 0, 1)
         local stateThreat = if self.mstate == MSTATE.hunt then 1.0
@@ -4586,11 +4986,12 @@ local function updateLoops(self: Game, dt: number)
             else 0.0
         local danger = clampN(math.max(prox, math.max(self.lightExposure * 0.9, math.max(self.noiseLevel * 0.65, stateThreat))), 0, 1)
 
-        -- Subtle ducking on room hum when horror tension rises
-        updateVoice(self.hum, lerp(0.85, 0.45, danger), dt)
-        updateVoice(self.tension, danger * 0.85, dt)
+        -- Keep ambient room hum subdued so approaching Wraith growls stand out clearly
+        updateVoice(self.hum, lerp(0.62, 0.34, danger), dt)
+        local tensionScale = if self.mstate == MSTATE.hunt then 0.85 elseif self.mstate == MSTATE.investigate then 0.65 else 0.50
+        updateVoice(self.tension, danger * tensionScale, dt)
 
-        local breathGain = volFor(pd, 13.5) * (if self.mstate == MSTATE.hunt then 1.0 elseif self.mstate == MSTATE.investigate then 0.9 else 0.75)
+        local breathGain = if self.mstate == MSTATE.hunt then volFor(pd, 13.5) * 0.85 else 0
         updateVoice(self.breath, clampN(breathGain, 0, 1), dt)
 
         -- Player heavy breathing: swells with stamina drain, lingers while catching breath, rises in panic
@@ -4613,23 +5014,23 @@ local function updateLoops(self: Game, dt: number)
             self.heartbeat.snd:seek(0)
         end
 
-        -- Occasional distant eerie groan while exploring dark hallways
+        -- Occasional distant eerie groan only when the Wraith is far away
         self.ambientT -= dt
         if self.ambientT <= 0 then
             self.ambientT = 13 + math.random() * 11
-            if self.mstate ~= MSTATE.hunt then
+            if self.mstate ~= MSTATE.hunt and pd > 22.0 and self.patrolSnd == nil then
                 local ctx = self.context
                 local src = if ctx ~= nil then ctx:audio("ambientCreep") else nil
                 if src ~= nil then
                     local snd = Audio.play(src)
                     if snd ~= nil then
-                        snd.volume = 0.25 + math.random() * 0.15
+                        snd.volume = 0.22 + math.random() * 0.10
                     end
                 end
             end
         end
     else
-        updateVoice(self.hum, if self.phase == PHASE.menu then 0.65 else 0.35, dt)
+        updateVoice(self.hum, if self.phase == PHASE.menu then 0.55 else 0.30, dt)
         updateVoice(self.tension, 0, dt)
         updateVoice(self.breath, 0, dt)
         updateVoice(self.playerBreath, 0, dt)
@@ -4803,16 +5204,23 @@ local function drawMenu(self: Game, renderer: Renderer)
     end
 end
 
--- jumpscare (0-1 s): its face slams the screen; then the death screen
+-- jumpscare (0-2.85 s): knocked to the floor as the monster crashes on top of you; then the death screen
 local function drawDead(self: Game, renderer: Renderer)
     local w, h = self.size.x, self.size.y
-    if self.deadT < 1.0 then
-        drawScene(self, renderer) -- the camera is already snapped to its face
-        local flash = math.max(0, 1 - self.deadT * 2.2)
+    if self.deadT < 2.85 then
+        drawScene(self, renderer)
+        local flash = math.max(0, 1 - self.deadT * 2.4)
         if flash > 0 then
             rect(self.blackRect, 0, 0, w, h)
-            renderer:modulateOpacity(flash * 0.9)
+            renderer:modulateOpacity(flash * 0.78)
             renderer:drawPath(self.blackRect, self.vign2)
+            renderer:modulateOpacity(1)
+        end
+        local fadeBlack = clampN((self.deadT - 2.35) / 0.50, 0, 1)
+        if fadeBlack > 0 then
+            rect(self.blackRect, 0, 0, w, h)
+            renderer:modulateOpacity(fadeBlack)
+            renderer:drawPath(self.blackRect, self.overlay)
             renderer:modulateOpacity(1)
         end
         -- 2D face fallback only if the 3D Wraith mesh isn't loaded
@@ -5159,6 +5567,7 @@ local function init(self: Game, context: Context): boolean
     self.playerBreath.src = context:audio("playerBreath")
     self.stepPatrol.src = context:audio("monStepPatrol")
     self.stepFast.src = context:audio("monStepFast")
+    self.patrolSrc = context:audio("monPatrol")
     if self.canvas == nil then
         buildGpu(self, context)
     end

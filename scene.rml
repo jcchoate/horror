@@ -104,12 +104,19 @@
     <AudioAsset file="assets/sfx/tensionDrone.wav" name="tensionDrone" id="0:103"/>
     <AudioAsset file="assets/sfx/ambientCreep.wav" name="ambientCreep" id="0:104"/>
     <AudioAsset file="assets/sfx/playerBreath.wav" name="playerBreath" id="0:105"/>
+    <AudioAsset file="assets/sfx/monPatrol.wav" name="monPatrol" id="0:106"/>
     <ImageAsset file="assets/wraith_albedo.jpg" name="wraithAlbedo" id="0:110"/>
     <BlobAsset file="assets/wraith_verts.bin" name="wraithVerts" id="0:111"/>
     <BlobAsset file="assets/wraith_idx.bin" name="wraithIdx" id="0:112"/>
     <BlobAsset file="assets/wraith_skel.bin" name="wraithSkel" id="0:113"/>
     <BlobAsset file="assets/wraith_crawl.bin" name="wraithCrawl" id="0:114"/>
     <BlobAsset file="assets/wraith_run.bin" name="wraithRun" id="0:115"/>
+    <BlobAsset file="assets/wraith_bite.bin" name="wraithBite" id="0:116"/>
+
+    <ImageAsset file="assets/player_albedo.jpg" name="playerAlbedo" id="0:120"/>
+    <BlobAsset file="assets/player_verts.bin" name="playerVerts" id="0:121"/>
+    <BlobAsset file="assets/player_idx.bin" name="playerIdx" id="0:122"/>
+    <BlobAsset file="assets/player_skel.bin" name="playerSkel" id="0:123"/>
 
     <ScriptAsset file="game.luau" name="game" id="0:80"/>
 </Rive>
