@@ -1894,8 +1894,8 @@ local function evalWraithPose(self: Game)
         rf0, rf1, rAlpha = Anim.sampleParams(rClip, self.runTime)
     end
     local bf0, bf1, bAlpha = 0, 0, 0
-    if dead and hasBite and bClip ~= nil then
-        bf0, bf1, bAlpha = Anim.sampleClamped(bClip, self.deadT * 1.28)
+    if hasBite and self.phase == PHASE.dead and bClip ~= nil then
+        bf0, bf1, bAlpha = Anim.sampleClamped(bClip, 0.55 + self.deadT * 1.25)
     end
 
     local tmp = Mat4.identity()
@@ -2854,29 +2854,29 @@ local function drawScene(self: Game, renderer: Renderer)
     local mx, mz, mYaw = self.mpos.x, self.mpos.z, self.mheadYaw
     local scareFlash = 0
     if self.phase == PHASE.dead and self.deadT < 2.85 then
-        -- Knocked onto the floor as the creature drops and bites on top of you, camera panning up
-        local fallK = clampN(self.deadT / 0.36, 0, 1)
+        -- First-person floor knockdown: watch creature dive onto you, then stare straight up as it bites your face
+        local fallK = clampN(self.deadT / 0.28, 0, 1)
         local fallEase = fallK * fallK
-        local panK = clampN((self.deadT - 0.16) / 0.72, 0, 1)
+        local panK = clampN((self.deadT - 0.18) / 0.36, 0, 1)
         local panEase = 1 - (1 - panK) * (1 - panK) * (1 - panK)
         local baseEyeY = eye.y
-        local bounce = math.sin(clampN((self.deadT - 0.36) / 0.24, 0, 1) * math.pi) * 0.06
-        eye.y = lerp(baseEyeY, self.pos.y + 0.22, fallEase) + bounce
+        local bounce = math.sin(clampN((self.deadT - 0.28) / 0.18, 0, 1) * math.pi) * 0.025
+        eye.y = lerp(baseEyeY, self.pos.y + 0.06, fallEase) + bounce
 
         local fx, fz = math.sin(yaw), math.cos(yaw)
         local rx, rz = math.cos(yaw), -math.sin(yaw)
-        local dist = lerp(2.25, self.scareDist, clampN(self.deadT / 0.25, 0, 1))
-        local biteShift = lerp(0.0, -0.14, panEase)
+        local dist = lerp(math.min(1.56, self.scareDist), self.scareDist, panEase)
+        local biteShift = lerp(-0.14, -0.44, panEase)
         mx = eye.x + fx * dist + rx * biteShift
         mz = eye.z + fz * dist + rz * biteShift
-        mYaw = yaw + math.pi + lerp(0.0, 0.44, panEase)
+        mYaw = yaw + math.pi + lerp(0.06, 0.15, panEase)
 
-        local impactDip = lerp(pitch, -0.06, fallEase)
-        local biteShake = if self.deadT > 0.55 then 0.036 * math.sin(self.time * 47) else 0.022 * math.sin(self.time * 55)
-        pitch = lerp(impactDip, 0.22, panEase) + biteShake
-        yaw = yaw + 0.032 * math.cos(self.time * 53)
+        local impactDip = lerp(pitch, -0.16, fallEase)
+        local biteShake = if self.deadT > 0.35 then 0.055 * math.sin(self.time * 47) else 0.026 * math.sin(self.time * 55)
+        pitch = lerp(impactDip, 1.28, panEase) + biteShake
+        yaw = yaw + 0.048 * math.cos(self.time * 53)
         local fadeOut = 1 - clampN((self.deadT - 2.35) / 0.50, 0, 1)
-        scareFlash = math.max(0.32, 1.0 - self.deadT * 0.28) * fadeOut
+        scareFlash = math.max(0.28, 0.80 - self.deadT * 0.22) * fadeOut
     end
     local fwd, right, up = camBasis(yaw, pitch)
 
@@ -2978,7 +2978,7 @@ local function drawScene(self: Game, renderer: Renderer)
         if self.phase == PHASE.dead then
             local bClip = self.wraithBite
             if bClip ~= nil and self.wraithBones ~= nil and bClip.bones == #self.wraithBones then
-                local bShiftX, bBob, bShiftZ = Anim.sampleRootClamped(bClip, self.deadT * 1.28)
+                local bShiftX, bBob, bShiftZ = Anim.sampleRootClamped(bClip, 0.55 + self.deadT * 1.25)
                 bx = bShiftX * wraithScale
                 bob = bBob * wraithScale
                 bz = bShiftZ * wraithScale
@@ -3278,7 +3278,7 @@ local function newGame(): Game
     return {
         context = nil, font = nil,
         size = Vector.xy(1280, 720), scale = 1, time = 0,
-        phase = PHASE.menu, deadT = 0, scareDist = 2.22, wonT = 0, winTime = 0, pauseT = 0,
+        phase = PHASE.menu, deadT = 0, scareDist = 1.64, wonT = 0, winTime = 0, pauseT = 0,
         pos = v3(4.5, 0, 13.5), yaw = 0, pitch = 0, vel = v3(0, 0, 0),
         stamina = 100, sprinting = false, flashOn = false, hidden = false, hiddenSlot = -1, seenEntering = false,
         noiseLevel = 0, lightExposure = 0, lightPos = v3(4.5, 0, 13.5),
@@ -3363,7 +3363,7 @@ local function resetGame(self: Game)
     self.itemRaise = 0
     self.phase = PHASE.play
     self.deadT = 0
-    self.scareDist = 2.22
+    self.scareDist = 1.64
     self.wonT = 0
     self.winTime = 0
     self.mpos = v3(37.5, 0, 7.5)
@@ -4331,7 +4331,7 @@ local function triggerDeath(self: Game)
         self.yaw = math.atan2(dx, dz)
     end
     local fx, fz = math.sin(self.yaw), math.cos(self.yaw)
-    local targetDist = 2.22
+    local targetDist = 1.64
     local hitAhead = segmentBlocked(self, self.pos.x, self.pos.z, self.pos.x + fx * targetDist, self.pos.z + fz * targetDist, 0.24, self.pos.y)
     if hitAhead ~= nil then
         local clearAhead = targetDist * hitAhead - 0.18
@@ -4343,7 +4343,7 @@ local function triggerDeath(self: Game)
             self.pos.z -= fz * backDist
             clearAhead += backDist
         end
-        targetDist = math.max(1.55, math.min(targetDist, clearAhead))
+        targetDist = math.max(1.52, math.min(targetDist, clearAhead))
     end
     self.scareDist = targetDist
     sfxAt(self, "jumpscare", self.mpos.x, self.mpos.z, 40, 1.0, self.mpos.y)
