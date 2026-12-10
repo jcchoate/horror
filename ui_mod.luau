@@ -31,38 +31,75 @@ function UiMod.drawPlay(self: any, renderer: Renderer)
         renderer:modulateOpacity(1)
     end
 
-    -- hidden: locker slats vs under-bench top shadow overhang
+    -- hidden: shut steel locker door with horizontal louvered peep slots vs under-bench overhang
     if self.hidden then
         local cl = self.closets[self.hiddenSlot]
         if cl ~= nil and cl.kind == "bench" then
+            renderer:save()
             rect(self.dimRect, 0, 0, w, h * 0.16)
             renderer:modulateOpacity(0.75)
             renderer:drawPath(self.dimRect, self.overlay)
+            renderer:restore()
+            renderer:save()
             renderer:modulateOpacity(0.28)
             rect(self.dimRect, 0, 0, w, h)
             renderer:drawPath(self.dimRect, self.overlay)
-            renderer:modulateOpacity(1)
+            renderer:restore()
         else
+            local k = clampN(self.hideDoorT or 1, 0, 1)
+            local t = k * k * (3 - 2 * k)
+            local vx, vy = w * 0.21, h * 0.34
+            local vw, vh = w * 0.58, h * 0.28
+            local lxEnd = vx * t
+            local rxStart = w - (w - (vx + vw)) * t
+            local midW = math.max(0, rxStart - lxEnd)
+
+            -- Solid dark locker door shell + two horizontal louvered metal slats (3 wide peep openings)
             self.slatPath:reset()
-            local n = math.floor(w / 64)
-            for i = 0, n do
-                addRect(self.slatPath, i * 64, -2, 20, h + 4)
+            addRect(self.slatPath, -2, -2, lxEnd + 2, h + 4)
+            addRect(self.slatPath, rxStart, -2, w - rxStart + 4, h + 4)
+            if midW > 1 and t > 0.05 then
+                addRect(self.slatPath, lxEnd, -2, midW, vy + 2)
+                addRect(self.slatPath, lxEnd, vy + vh, midW, h - (vy + vh) + 4)
+                addRect(self.slatPath, vx, vy + vh * 0.32 - 6, vw, 13)
+                addRect(self.slatPath, vx, vy + vh * 0.68 - 6, vw, 13)
             end
-            renderer:modulateOpacity(0.93)
+            renderer:save()
+            renderer:modulateOpacity(0.97)
             renderer:drawPath(self.slatPath, self.slatPaint)
-            renderer:modulateOpacity(1)
-            rect(self.dimRect, 0, 0, w, h)
-            renderer:modulateOpacity(0.5)
+            renderer:restore()
+
+            -- Brushed steel inner vent bezel, louver highlights & door handle jamb
+            if t > 0.15 then
+                self.dimRect:reset()
+                addRect(self.dimRect, vx - 7, vy - 7, vw + 14, 7)
+                addRect(self.dimRect, vx - 7, vy + vh, vw + 14, 7)
+                addRect(self.dimRect, vx - 7, vy, 7, vh)
+                addRect(self.dimRect, vx + vw, vy, 7, vh)
+                addRect(self.dimRect, vx, vy + vh * 0.32 - 6, vw, 4)
+                addRect(self.dimRect, vx, vy + vh * 0.68 - 6, vw, 4)
+                addRect(self.dimRect, rxStart + 18, h * 0.41, 10, h * 0.18)
+                renderer:save()
+                renderer:modulateOpacity(0.85 * t)
+                renderer:drawPath(self.dimRect, self.barBg)
+                renderer:restore()
+            end
+
+            -- Subtle interior locker shadow across the open vent slots
+            renderer:save()
+            rect(self.dimRect, vx, vy, vw, vh)
+            renderer:modulateOpacity(0.14 * t)
             renderer:drawPath(self.dimRect, self.overlay)
-            renderer:modulateOpacity(1)
+            renderer:restore()
         end
     end
 
     -- crosshair
+    renderer:save()
     rect(self.crossRect, w / 2 - 1, h / 2 - 1, 2, 2)
     renderer:modulateOpacity(0.7)
     renderer:drawPath(self.crossRect, self.dotPaint)
-    renderer:modulateOpacity(1)
+    renderer:restore()
 
     -- objective tracker, top-left (breakers downstairs -> escape locks -> Level 3 keycards)
     if self.puz.escapeOpen then

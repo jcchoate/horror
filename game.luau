@@ -75,6 +75,13 @@ type Closet = {
     exitPos: Vec3,
     floor: number,
     occupiedBy: number, -- 0 = free, 1 = host, 2 = guest
+    d1Idx: number?,
+    d2Idx: number?,
+    ox: number?,
+    oz: number?,
+    tx: number?,
+    tz: number?,
+    horiz: boolean?,
 }
 type Item = {
     id: number,
@@ -373,6 +380,7 @@ type Game = {
     partnerSkin: { Mat4 },
     devMode: boolean,
     tDev: Text,
+    hideDoorT: number,
     flashRaise: number,
     itemRaise: number,
     viewMeshes: { [string]: LocalMesh }?,
@@ -986,11 +994,13 @@ local function addLocker(self: Game, px: number, pz: number, dir: number, fyOpt:
 
     -- Back wall + left/right walls + roof
     addBox(self, px + ox * 0.44, fy + 1.10, pz + oz * 0.44, backSx, 2.10, backSz, MAT.closet, 0, true, "", fl)
+    local dIdx: { number } = {}
     for _, s in { -1, 1 } do
         addBox(self, px + tx * s * 0.54, fy + 1.10, pz + tz * s * 0.54, sideSx, 2.10, sideSz, MAT.closet, 0, true, "", fl)
         -- Slightly ajar louvered locker doors on the front face (flag = 1 -> vent slats)
         addBox(self, px - ox * 0.41 + tx * s * 0.36, fy + 1.08, pz - oz * 0.41 + tz * s * 0.36,
             doorSx, 2.04, doorSz, MAT.closet, 1, false, "", fl)
+        dIdx[#dIdx + 1] = #self.boxes
     end
     addBox(self, px, fy + 2.11, pz, roofSx, 0.08, roofSz, MAT.closet, 0, false, "", fl)
 
@@ -1013,6 +1023,13 @@ local function addLocker(self: Game, px: number, pz: number, dir: number, fyOpt:
         exitPos = front,
         floor = fl,
         occupiedBy = 0,
+        d1Idx = dIdx[1],
+        d2Idx = dIdx[2],
+        ox = ox,
+        oz = oz,
+        tx = tx,
+        tz = tz,
+        horiz = horiz,
     }
 end
 
@@ -2910,6 +2927,35 @@ local function drawScene(self: Game, renderer: Renderer)
     end
     uboBuf:write(uboStag, 0, 0, UBO_SIZE)
 
+    -- Sync 3D locker door panels (closed shut when occupied by partner; hidden locally when inside; ajar when free)
+    for i, cl in self.closets do
+        if cl.d1Idx ~= nil and cl.d2Idx ~= nil and cl.ox ~= nil and cl.oz ~= nil and cl.tx ~= nil and cl.tz ~= nil then
+            local b1, b2 = self.boxes[cl.d1Idx], self.boxes[cl.d2Idx]
+            if b1 ~= nil and b2 ~= nil then
+                local localInside = self.hidden and self.hiddenSlot == i
+                local shut3D = (cl.occupiedBy ~= 0) and not localInside
+                local offT = if shut3D then 0.27 else 0.36
+                local span = if shut3D then 0.56 else 0.36
+                local cx1, cz1 = cl.pos.x - cl.ox * 0.41 - cl.tx * offT, cl.pos.z - cl.oz * 0.41 - cl.tz * offT
+                local cx2, cz2 = cl.pos.x - cl.ox * 0.41 + cl.tx * offT, cl.pos.z - cl.oz * 0.41 + cl.tz * offT
+                b1.x, b1.z = cx1, cz1
+                b2.x, b2.z = cx2, cz2
+                b1.sy = if localInside then 0.01 else 2.04
+                b2.sy = if localInside then 0.01 else 2.04
+                if localInside then
+                    b1.sx, b1.sz = 0.01, 0.01
+                    b2.sx, b2.sz = 0.01, 0.01
+                elseif cl.horiz then
+                    b1.sx, b1.sz = span, 0.08
+                    b2.sx, b2.sz = span, 0.08
+                else
+                    b1.sx, b1.sz = 0.08, span
+                    b2.sx, b2.sz = 0.08, span
+                end
+            end
+        end
+    end
+
     -- one fresh quad stream per frame (the depth buffer is cleared in the pass)
     self.vertO = 0
     self.vertE = 0
@@ -3534,7 +3580,7 @@ local function newGame(): Game
         partnerVBuf = nil, partnerIBuf = nil, partnerIdxCount = 0,
         partnerUbo = nil, partnerUboStag = buffer.create(WRAITH_UBO_SIZE),
         partnerBG = nil, partnerWorld = {}, partnerSkin = {},
-        devMode = false, tDev = Text.new(),
+        devMode = false, tDev = Text.new(), hideDoorT = 0,
         flashRaise = 0, itemRaise = 0,
         viewMeshes = buildViewMeshes(),
         animPhase = 0, animHunch = 0.52, animStride = 0.58, animReach = 1.48, animTilt = 0.16, animFreq = 5.4, animCrawl = 1.0,
@@ -3590,6 +3636,7 @@ local function resetGame(self: Game, keepCheckpoint: boolean?)
     self.flashOn = false
     self.hidden = false
     self.hiddenSlot = -1
+    self.hideDoorT = 0
     self.seenEntering = false
     self.noiseLevel = 0
     self.lightExposure = 0
@@ -4436,6 +4483,7 @@ local function updatePlayer(self: Game, dt: number)
         return
     end
     if self.hidden then
+        self.hideDoorT = math.min(1, self.hideDoorT + dt * 6.5)
         self.vel.x = 0
         self.vel.z = 0
         self.sprinting = false
@@ -5092,17 +5140,27 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
     elseif self.mstate == MSTATE.hunt then
         local td = dist2(self.mpos.x, self.mpos.z, self.mtarget.x, self.mtarget.z)
         local tSame = math.abs(self.mpos.y - self.mtarget.y) < 1.2
-        if ((td < 1.15 and tSame) or self.mstateT > 12.0) and lightRate == 0 and not hearingFast then
+        if ((td < 0.55 and tSame) or self.mstateT > 12.0) and lightRate == 0 and not hearingFast then
             setMonsterState(self, MSTATE.search)
         else
-            local sx, sz = nextMazeStep(self, self.mpos.x, self.mpos.y, self.mpos.z, self.mtarget.x, self.mtarget.y, self.mtarget.z)
+            local sx, sz
+            if td < 2.4 and tSame and segmentBlocked(self, self.mpos.x, self.mpos.z, self.mtarget.x, self.mtarget.z, MON_R * 0.70, self.mpos.y) == nil then
+                sx, sz = steerAroundProps(self, self.mpos.x, self.mpos.z, self.mtarget.x, self.mtarget.z, self.mpos.y)
+            else
+                sx, sz = nextMazeStep(self, self.mpos.x, self.mpos.y, self.mpos.z, self.mtarget.x, self.mtarget.y, self.mtarget.z)
+            end
             dir, speed = math.atan2(sz - self.mpos.z, sx - self.mpos.x), MON_SPEED[MSTATE.hunt]
         end
     else
         self.mSwirlT += dt
+        local td = dist2(self.mpos.x, self.mpos.z, self.mtarget.x, self.mtarget.z)
+        local tSame = math.abs(self.mpos.y - self.mtarget.y) < 1.2
         if self.mSwirlT > 4.2 then
             setMonsterState(self, MSTATE.patrol)
             self.mtarget = pickWaypoint(self, 9.0, m.id)
+        elseif td > 0.65 and tSame and self.mSwirlT < 1.2 then
+            local sx, sz = steerAroundProps(self, self.mpos.x, self.mpos.z, self.mtarget.x, self.mtarget.z, self.mpos.y)
+            dir, speed = math.atan2(sz - self.mpos.z, sx - self.mpos.x), MON_SPEED[MSTATE.search]
         else
             local base = math.atan2(self.mtarget.z - self.mpos.z, self.mtarget.x - self.mpos.x)
             local ang = base + self.mSwirlT * 1.1
@@ -5443,6 +5501,7 @@ local function doHide(self: Game, slot: number)
     local cy = cl.pos.y
     self.hidden = true
     self.hiddenSlot = slot
+    self.hideDoorT = 0
     self.flashOn = false
     self.glowHolding = false
     self.seenEntering = false
@@ -5523,6 +5582,7 @@ local function doLeave(self: Game)
     end
     self.hidden = false
     self.hiddenSlot = -1
+    self.hideDoorT = 0
     self.seenEntering = false
     self.noiseLevel = 0
     self.lightExposure = 0
