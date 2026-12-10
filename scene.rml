@@ -125,7 +125,7 @@
     <BlobAsset file="assets/player_walk.bin" name="playerWalk" id="0:124"/>
     <BlobAsset file="assets/player_arms_verts.bin" name="playerArmsVerts" id="0:125"/>
     <BlobAsset file="assets/player_arms_idx.bin" name="playerArmsIdx" id="0:126"/>
-    <ScriptAsset file="anim_mod.luau" isModule="true" name="anim_mod" id="0:127" codeFileId="0:193"/>
+    <ScriptAsset file="anim_mod.luau" isModule="true" name="anim_mod" id="0:72" codeFileId="0:194"/>
 
-    <ScriptAsset file="game.luau" name="game" id="0:80" codeFileId="0:15406"/>
+    <ScriptAsset file="game.luau" name="game" id="0:80" codeFileId="0:15407"/>
 </Rive>
