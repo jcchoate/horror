@@ -500,7 +500,13 @@ local function stopVoice(v: Voice)
     end
 end
 
+-- Level 3 state & helpers packed into a single top-level table to stay well under Luau's 200-local limit
+local L3: any = {}
+
 local function allVoices(self: Game): { Voice }
+    if L3 ~= nil and L3.wadeVoice ~= nil then
+        return { self.hum, self.breath, self.heartbeat, self.sprint, self.playerBreath, self.stepPatrol, self.stepFast, self.tension, L3.wadeVoice }
+    end
     return { self.hum, self.breath, self.heartbeat, self.sprint, self.playerBreath, self.stepPatrol, self.stepFast, self.tension }
 end
 
@@ -765,8 +771,12 @@ local function isOpenCell2(c: number, r: number): boolean
     return inRectList(c, r, FLOOR2_ROOMS) or inPairList(c, r, FLOOR2_DOORS)
 end
 
--- Level 3 state & helpers packed into a single top-level table to stay well under Luau's 200-local limit
-local L3: any = {}
+L3.wadeVoice = newVoice(0.88)
+L3.wadeVolTarget = 0.0
+L3.dryStepT = 0.35
+L3.playerWalk = nil :: AnimClip?
+L3.playerWalkT = 0.0
+L3.playerRootY = 0.0
 
 L3.RECTS = {
     { 12, 9, 12, 35 },  -- Long flooded spine corridor + Exit Airlock (row 35 behind l3ExitDoor)
@@ -1227,10 +1237,9 @@ function L3.build(self: Game)
         addBox(self, lx, fy + 2.50, 104.88, 0.08, 0.08, 0.08, MAT.led + ((k - 1) % 4), 0, false, "l3ExitLed" .. tostring(k), 3)
     end
 
-    -- Flooded Entry Crate (holds Glowstick 5-Pack right inside Level 3 start)
-    addBox(self, 36.65, fy + 0.26, 29.55, 0.68, 0.44, 0.68, MAT.frame, 0, true, "rail", 3)
-    -- Floor 2 new boiler shelf for Utility Key (#7)
+    -- Floor 2 Boiler shelf for Utility Key (#7) & Room 1 West Archive desk for Glowstick 5-Pack
     addShelf(self, 22.8, 26.25, true, fy, 2)
+    addDesk(self, 20.5, 32.0, true, fy, 3)
 
     -- Chaotic tipped/overturned junk clusters pushed toward hallway/room centers (forces weaving!)
     L3.addTippedDesk(self, 37.3, 35.8, 0.42, 0.08, -0.35)
@@ -1307,8 +1316,8 @@ function L3.build(self: Game)
     L3.addKeycard(self, 7, 52.0, fy + 0.56, 82.5, "")               -- Room 4 E Pump Gallery
     L3.addKeycard(self, 8, 10.6, fy + 0.56, 97.5, "l3HatchDoor")    -- Bolted Hatch Vault (Pipe Wrench #8)
 
-    -- Glowstick Pickups: 1 pack of 5 near Level 3 start + 3 single sticks
-    L3.addGlowPickup(self, 36.65, fy + 0.52, 29.55, 5, "")              -- Entry Vestibule 5-Pack
+    -- Glowstick Pickups: 1 pack of 5 on Room 1 Archive desk + 3 single sticks
+    L3.addGlowPickup(self, 20.5,  fy + 0.87, 32.0, 5, "")              -- Room 1 West Archive desk 5-Pack
     L3.addGlowPickup(self, 10.8,  fy + 0.56, 33.8, 1, "l3UtilityDoor")  -- Hidden inside Utility Closet
     L3.addGlowPickup(self, 22.5,  fy + 0.56, 67.5, 1, "")               -- Room 3 Cafeteria table
     L3.addGlowPickup(self, 49.5,  fy + 0.14, 91.5, 1, "")               -- Room 4 Pump Gallery south
@@ -2629,7 +2638,7 @@ function Anim.blendDelta(a: Mat4, b: Mat4, alpha: number): Mat4
     return Anim.quatMat4(cx, cy, cz, cw)
 end
 
--- First-person Remy pose: natural leg stride below camera + raised flashlight/item arms in foreground
+-- First-person Remy pose: baked Mixamo Walking.fbx lower body & idle swing + raised flashlight/item arms
 function Anim.evalPlayer(self: Game, pitch: number)
     local bones = self.playerBones
     if bones == nil then
@@ -2645,10 +2654,27 @@ function Anim.evalPlayer(self: Game, pitch: number)
     local r = clampN(self.itemRaise, 0, 1)
     local aim = -clampN(pitch, -1.05, 0.70) * 0.62
     local downK = clampN((-pitch - 0.55) / 0.75, 0, 1)
-    local wAmp = self.walkBobAmp
+    local wAmp = clampN(self.walkBobAmp, 0, 1)
     local ph = self.walkBobPhase
     local sPh = math.sin(ph)
     local cPh = math.cos(ph)
+
+    local wClip = L3.playerWalk :: AnimClip?
+    local hasWalk = wClip ~= nil and wClip.bones == #bones
+    local wf0, wf1, wAlpha = 0, 0, 0
+    if hasWalk and wClip ~= nil and wAmp > 0.01 then
+        wf0, wf1, wAlpha = Anim.sampleParams(wClip, L3.playerWalkT)
+    end
+    local function sampleWalkDelta(idx: number, weight: number): Mat4
+        if not hasWalk or wClip == nil or weight <= 0.005 then
+            return Mat4.identity()
+        end
+        local qx, qy, qz, qw = Anim.sampleQuat(wClip :: AnimClip, wf0, wf1, wAlpha, idx)
+        if weight < 0.995 then
+            qx, qy, qz, qw = Anim.nlerpQuat(0, 0, 0, 1, qx, qy, qz, qw, weight)
+        end
+        return Anim.quatMat4(qx, qy, qz, qw)
+    end
 
     local lLeg = -0.42 * wAmp * sPh - 0.08 * downK
     local rLeg =  0.42 * wAmp * sPh - 0.08 * downK
@@ -2657,6 +2683,10 @@ function Anim.evalPlayer(self: Game, pitch: number)
     local lFoot = 0.16 * wAmp * cPh
     local rFoot = -0.16 * wAmp * cPh
     local hipYaw = 0.05 * wAmp * sPh
+    local gaitLift = math.max(0, -(L3.playerRootY or 0)) * 1.4
+    local lSwayP = 0.045 * wAmp * sPh + gaitLift
+    local rSwayP = -0.045 * wAmp * sPh + gaitLift
+    local swayY = 0.03 * wAmp * cPh
     local lCurl = lerp(0.28, 1.05, f)
     local rCurl = lerp(0.28, 1.05, r)
     local lThmCurl = lerp(-0.15, -0.55, f)
@@ -2667,59 +2697,69 @@ function Anim.evalPlayer(self: Game, pitch: number)
         local b = bones[i]
         local delta: Mat4? = nil
         if i == pb.hips then
-            if math.abs(hipYaw) > 1e-4 then
+            if hasWalk then
+                delta = sampleWalkDelta(i, wAmp)
+            elseif math.abs(hipYaw) > 1e-4 then
                 delta = axisAngleMat4(b.axY, hipYaw)
             end
         elseif i == pb.spine then
-            if math.abs(hipYaw) > 1e-4 or downK > 0.005 then
-                delta = axisAngleMat4(b.axX, -0.16 * downK) * axisAngleMat4(b.axY, -hipYaw * 0.45)
+            local comp = if math.abs(hipYaw) > 1e-4 or downK > 0.005
+                then axisAngleMat4(b.axX, -0.16 * downK) * axisAngleMat4(b.axY, -hipYaw * 0.45)
+                else Mat4.identity()
+            if hasWalk and wAmp > 0.01 then
+                delta = Anim.blendDelta(comp, sampleWalkDelta(i, 0.35 * wAmp), wAmp * 0.45)
+            elseif math.abs(hipYaw) > 1e-4 or downK > 0.005 then
+                delta = comp
             end
         elseif i == pb.spine1 then
             if math.abs(hipYaw) > 1e-4 or downK > 0.005 then
                 delta = axisAngleMat4(b.axX, -0.14 * downK) * axisAngleMat4(b.axY, -hipYaw * 0.45)
             end
-        elseif i == pb.lThigh then
-            delta = axisAngleMat4(b.axX, lLeg)
-        elseif i == pb.rThigh then
-            delta = axisAngleMat4(b.axX, rLeg)
-        elseif i == pb.lShin then
-            delta = axisAngleMat4(b.axX, lKnee)
-        elseif i == pb.rShin then
-            delta = axisAngleMat4(b.axX, rKnee)
-        elseif i == pb.lFoot then
-            delta = axisAngleMat4(b.axX, lFoot)
-        elseif i == pb.rFoot then
-            delta = axisAngleMat4(b.axX, rFoot)
+        elseif i == pb.lThigh or i == pb.rThigh or i == pb.lShin or i == pb.rShin
+            or i == pb.lFoot or i == pb.rFoot or i == pb.lToe or i == pb.rToe then
+            if hasWalk then
+                delta = sampleWalkDelta(i, wAmp)
+            elseif i == pb.lThigh then delta = axisAngleMat4(b.axX, lLeg)
+            elseif i == pb.rThigh then delta = axisAngleMat4(b.axX, rLeg)
+            elseif i == pb.lShin then delta = axisAngleMat4(b.axX, lKnee)
+            elseif i == pb.rShin then delta = axisAngleMat4(b.axX, rKnee)
+            elseif i == pb.lFoot then delta = axisAngleMat4(b.axX, lFoot)
+            elseif i == pb.rFoot then delta = axisAngleMat4(b.axX, rFoot)
+            end
         elseif i == pb.lShoulder then
-            local idle = Mat4.identity()
+            local idle = if hasWalk then sampleWalkDelta(i, wAmp) else Mat4.identity()
             local raised = axisAngleMat4(b.axZ, -0.08) * axisAngleMat4(b.axY, 0.14)
             delta = Anim.blendDelta(idle, raised, f)
         elseif i == pb.rShoulder then
-            local idle = Mat4.identity()
+            local idle = if hasWalk then sampleWalkDelta(i, wAmp) else Mat4.identity()
             local raised = axisAngleMat4(b.axZ, 0.08) * axisAngleMat4(b.axY, -0.14)
             delta = Anim.blendDelta(idle, raised, r)
         elseif i == pb.lUpperArm then
-            local idle = axisAngleMat4(b.axY, 0.20) * axisAngleMat4(b.axZ, 1.20)
-            local raised = axisAngleMat4(b.axX, aim) * axisAngleMat4(b.axY, 1.36) * axisAngleMat4(b.axZ, 0.20)
+            local restArm = axisAngleMat4(b.axY, 0.20) * axisAngleMat4(b.axZ, 1.20)
+            local idle = if hasWalk and wAmp > 0.01 then Anim.blendDelta(restArm, sampleWalkDelta(i, 1), wAmp * 0.65) else restArm
+            local raised = axisAngleMat4(b.axX, aim + lSwayP) * axisAngleMat4(b.axY, 1.36 + swayY) * axisAngleMat4(b.axZ, 0.20)
             delta = Anim.blendDelta(idle, raised, f)
         elseif i == pb.lForearm then
-            local idle = axisAngleMat4(b.axY, 0.50) * axisAngleMat4(b.axZ, 0.30)
-            local raised = axisAngleMat4(b.axY, -0.06) * axisAngleMat4(b.axZ, -0.72)
+            local restArm = axisAngleMat4(b.axY, 0.50) * axisAngleMat4(b.axZ, 0.30)
+            local idle = if hasWalk and wAmp > 0.01 then Anim.blendDelta(restArm, sampleWalkDelta(i, 1), wAmp * 0.65) else restArm
+            local raised = axisAngleMat4(b.axY, -0.06) * axisAngleMat4(b.axZ, -0.72 + lSwayP * 0.5)
             delta = Anim.blendDelta(idle, raised, f)
         elseif i == pb.lHand then
-            local idle = Mat4.identity()
+            local idle = if hasWalk then sampleWalkDelta(i, wAmp) else Mat4.identity()
             local raised = axisAngleMat4(b.axX, 0.20) * axisAngleMat4(b.axY, -0.46) * axisAngleMat4(b.axZ, 0.42)
             delta = Anim.blendDelta(idle, raised, f)
         elseif i == pb.rUpperArm then
-            local idle = axisAngleMat4(b.axY, -0.20) * axisAngleMat4(b.axZ, -1.20)
-            local raised = axisAngleMat4(b.axX, aim) * axisAngleMat4(b.axY, -1.36) * axisAngleMat4(b.axZ, -0.20)
+            local restArm = axisAngleMat4(b.axY, -0.20) * axisAngleMat4(b.axZ, -1.20)
+            local idle = if hasWalk and wAmp > 0.01 then Anim.blendDelta(restArm, sampleWalkDelta(i, 1), wAmp * 0.65) else restArm
+            local raised = axisAngleMat4(b.axX, aim + rSwayP) * axisAngleMat4(b.axY, -1.36 + swayY) * axisAngleMat4(b.axZ, -0.20)
             delta = Anim.blendDelta(idle, raised, r)
         elseif i == pb.rForearm then
-            local idle = axisAngleMat4(b.axY, -0.50) * axisAngleMat4(b.axZ, -0.30)
-            local raised = axisAngleMat4(b.axY, 0.06) * axisAngleMat4(b.axZ, 0.72)
+            local restArm = axisAngleMat4(b.axY, -0.50) * axisAngleMat4(b.axZ, -0.30)
+            local idle = if hasWalk and wAmp > 0.01 then Anim.blendDelta(restArm, sampleWalkDelta(i, 1), wAmp * 0.65) else restArm
+            local raised = axisAngleMat4(b.axY, 0.06) * axisAngleMat4(b.axZ, 0.72 - rSwayP * 0.5)
             delta = Anim.blendDelta(idle, raised, r)
         elseif i == pb.rHand then
-            local idle = Mat4.identity()
+            local idle = if hasWalk then sampleWalkDelta(i, wAmp) else Mat4.identity()
             local raised = axisAngleMat4(b.axX, 0.20) * axisAngleMat4(b.axY, 0.46) * axisAngleMat4(b.axZ, -0.42)
             delta = Anim.blendDelta(idle, raised, r)
         elseif lThumb[i] then
@@ -3424,7 +3464,7 @@ local function addViewModel(self: Game, eye: Vec3, fwd: Vec3, right: Vec3, up: V
     local pw = self.playerWorld
     local hasRig = self.playerBones ~= nil and #pw >= 56
     local pSy, pCy = math.sin(yaw), math.cos(yaw)
-    local px0, py0, pz0 = eye.x - pSy * 0.22, eye.y - 1.60, eye.z - pCy * 0.22
+    local px0, py0, pz0 = eye.x - pSy * 0.22, eye.y - 1.60 + (L3.playerRootY or 0), eye.z - pCy * 0.22
     local function boneWorld(idx: number): (number, number, number)
         local m = pw[idx]
         local lx, ly, lz = m.m14, m.m24, m.m34
@@ -3650,10 +3690,18 @@ local function drawScene(self: Game, renderer: Renderer)
         and self.pipeP ~= nil and self.playerVBuf ~= nil and self.playerIBuf ~= nil and self.playerIdxCount > 0
     if usePlayerMesh and self.playerUbo ~= nil then
         local pSy, pCy = math.sin(yaw), math.cos(yaw)
-        Vector.xyz(eye.x - pSy * 0.22, eye.y - 1.60, eye.z - pCy * 0.22):writeVec4(self.playerUboStag, 0, 1.0)
+        local pRootY = 0
+        if L3.playerWalk ~= nil and self.walkBobAmp > 0.01 then
+            local _, ry = Anim.sampleRoot(L3.playerWalk, L3.playerWalkT)
+            pRootY = ry * clampN(self.walkBobAmp, 0, 1)
+        end
+        L3.playerRootY = pRootY
+        Vector.xyz(eye.x - pSy * 0.22, eye.y - 1.60 + pRootY, eye.z - pCy * 0.22):writeVec4(self.playerUboStag, 0, 1.0)
         Vector.xyz(pSy, pCy, self.time):writeVec4(self.playerUboStag, 16, 0)
         Anim.evalPlayer(self, pitch)
         self.playerUbo:write(self.playerUboStag, 0, 0, WRAITH_UBO_SIZE)
+    else
+        L3.playerRootY = 0
     end
     addViewModel(self, eye, fwd, right, up, yaw)
     local useWraithMesh = self.pipeM ~= nil and self.wraithVBuf ~= nil and self.wraithIBuf ~= nil and self.wraithIdxCount > 0
@@ -4024,6 +4072,10 @@ local function buildGpu(self: Game, context: Context): boolean
             self.playerBones = pBones
             self.playerWorld = pWorld
             self.playerSkin = pSkin
+            local pWalk = context:blob("playerWalk")
+            if pWalk ~= nil then
+                L3.playerWalk = Anim.loadClip(pWalk.data)
+            end
             Anim.evalPlayer(self, 0)
             local pUbo = GPUBuffer.new({size = WRAITH_UBO_SIZE, usage = 'uniform', data = self.playerUboStag})
             self.playerUbo = pUbo
@@ -4139,6 +4191,9 @@ local function resetGame(self: Game)
     self.lightPos = v3(4.5, 0, 13.5)
     self.walkBobPhase = 0
     self.walkBobAmp = 0
+    L3.playerWalkT = 0
+    L3.dryStepT = 0.35
+    L3.wadeVolTarget = 0
     self.flashRaise = 0
     self.itemRaise = 0
     self.phase = PHASE.play
@@ -4800,17 +4855,20 @@ local function loudSound(self: Game, wx: number, wz: number, radius: number, wyO
         local mZone3 = mFl == 2 and m.pos.z >= 27.0
         if mFl ~= srcFl and not self.doorOpen then continue end
         if mZone3 ~= srcZone3 and not self.puz.escapeOpen then continue end
+        local offX = if m.id == 2 then 0.85 else 0
+        local offZ = if m.id == 2 then -0.85 else 0
+        local tx, tz = collide(self, wx + offX, wz + offZ, MON_R, wy)
         local dy = math.abs(wy - m.pos.y) * 1.2
         local d = dist2(m.pos.x, m.pos.z, wx, wz) + dy
         if d < radius then
             if m.state == MSTATE.patrol or m.state == MSTATE.search then
                 m.state = MSTATE.investigate
-                m.target = v3(wx, wy, wz)
+                m.target = v3(tx, wy, tz)
                 m.stateT = 0
                 m.listenT = 0
                 m.listenMax = listenDurOpt or 3.2
             elseif m.state == MSTATE.investigate or m.state == MSTATE.hunt then
-                m.target = v3(wx, wy, wz)
+                m.target = v3(tx, wy, tz)
                 m.listenT = 0
                 m.listenMax = listenDurOpt or 3.2
             end
@@ -4830,8 +4888,10 @@ function L3.attractGlowstick(self: Game, gx: number, gy: number, gz: number)
         -- Only attract a monster that is fairly nearby (<= 19m); investigate & linger ~5 seconds
         if d <= 19.0 then
             if m.state ~= MSTATE.hunt or dist2(self.pos.x, self.pos.z, m.pos.x, m.pos.z) > 6.5 then
+                local off = if m.id == 2 then 0.9 else 0
+                local tx, tz = collide(self, gx + off, gz - off, MON_R, gy)
                 m.state = MSTATE.investigate
-                m.target = v3(gx, gy, gz)
+                m.target = v3(tx, gy, tz)
                 m.stateT = 0
                 m.listenT = 0
                 m.listenMax = 5.0
@@ -5006,6 +5066,7 @@ local NOISE_DECAY = 1.0           -- seconds to quiet back down when walking/sti
     if moving then
         local bobRate = if self.sprinting then 13.5 else 7.6
         self.walkBobPhase += bobRate * dt
+        L3.playerWalkT += (speedMag / WALK) * dt * 0.85
     end
     local runningFast = self.sprinting or speedMag > WALK + 0.6
     updateVoice(self.sprint, if self.sprinting then 1 else 0, dt)
@@ -5015,20 +5076,29 @@ local NOISE_DECAY = 1.0           -- seconds to quiet back down when walking/sti
         self.noiseLevel = math.max(0, self.noiseLevel - dt / NOISE_DECAY)
     end
 
-    -- Level 3 shallow floodwater footstep splashes (local 11.5m noise unless still, hidden, or on dry pallet)
-    if moving and floorForY(self.pos.y) == 2 and self.pos.z >= 28.0 then
-        if not L3.isOnDrySpot(self, self.pos.x, self.pos.z) then
-            local interval = if self.sprinting then 0.29 else 0.48
-            self.walkSplashT += dt
-            if self.walkSplashT >= interval then
-                self.walkSplashT = 0
-                sfxAt(self, "splash", self.pos.x, self.pos.z, 10, 0.34, self.pos.y)
-                loudSound(self, self.pos.x, self.pos.z, 11.5, self.pos.y)
-            end
+    -- Water-only audio: slow water steps play single_step_water; fast/sprint wading plays waterWade loop; dry floors stay silent
+    local inL3Water = floorForY(self.pos.y) == 2 and self.pos.z >= 28.0 and not L3.isOnDrySpot(self, self.pos.x, self.pos.z)
+    if moving and inL3Water then
+        if self.sprinting or speedMag > WALK + 0.5 then
+            L3.wadeVolTarget = lerp(0.62, 0.94, clampN(speedMag / SPRINT, 0, 1))
+            L3.dryStepT = 0.35
         else
-            self.walkSplashT = 0.25
+            L3.wadeVolTarget = 0
+            L3.dryStepT += dt
+            if L3.dryStepT >= 0.48 then
+                L3.dryStepT = 0
+                sfxAt(self, "waterStep", self.pos.x, self.pos.z, 10, 0.58, self.pos.y)
+            end
+        end
+        local interval = if self.sprinting then 0.29 else 0.48
+        self.walkSplashT += dt
+        if self.walkSplashT >= interval then
+            self.walkSplashT = 0
+            loudSound(self, self.pos.x, self.pos.z, 5.75, self.pos.y)
         end
     else
+        L3.wadeVolTarget = 0
+        L3.dryStepT = 0.38
         self.walkSplashT = 0.25
     end
     L3.updateGlowsticks(self, dt)
@@ -5182,16 +5252,25 @@ local function pickWaypoint(self: Game, minDistOpt: number?, monIdOpt: number?):
     if #wp == 0 then
         return self.mpos
     end
+    local otherM: Monster? = nil
+    for _, om in self.monsters do
+        if om.id ~= monId then
+            otherM = om
+            break
+        end
+    end
     local maxD = if wp == self.waypoints3 then 42 else 26
     local forTries = 0
     repeat
         local w = wp[math.random(1, #wp)]
         local d = dist2(self.mpos.x, self.mpos.z, w.x, w.z)
-        if d > minD and d < maxD then
+        local spreadOk = otherM == nil
+            or (dist2(otherM.pos.x, otherM.pos.z, w.x, w.z) > 9.0 and dist2(otherM.target.x, otherM.target.z, w.x, w.z) > 7.5)
+        if d > minD and d < maxD and spreadOk then
             return w
         end
         forTries += 1
-    until forTries > 28
+    until forTries > 34
     return wp[math.random(1, #wp)]
 end
 
@@ -5242,21 +5321,29 @@ local function toggleIntDoor(self: Game, dr: IntDoor, open: boolean, quiet: bool
     end
 end
 
-local function moveMonster(self: Game, dir: number, speed: number, dt: number)
+local function moveMonster(self: Game, dir: number, speed: number, dt: number, curIdOpt: number?)
     local px, pz = self.mpos.x, self.mpos.z
     local nx = px + math.cos(dir) * speed * dt
     local nz = pz + math.sin(dir) * speed * dt
     nx, nz = collide(self, nx, nz, MON_R, self.mpos.y)
+    -- Personal-space separation between monsters so two Wraiths never fuse/clip into one mesh
+    local curId = curIdOpt or 1
+    for _, other in self.monsters do
+        if other.id ~= curId and math.abs(other.pos.y - self.mpos.y) < 1.3 then
+            local dx, dz = nx - other.pos.x, nz - other.pos.z
+            local md = math.sqrt(dx * dx + dz * dz)
+            if md < 1.45 then
+                local sx = if md > 0.01 then dx / md else (if curId == 2 then 1 else -1)
+                local sz = if md > 0.01 then dz / md else 0
+                local push = (1.45 - md) * 0.65
+                nx, nz = collide(self, nx + sx * push, nz + sz * push, MON_R, self.mpos.y)
+            end
+        end
+    end
     -- If Wraith encounters a shut Floor 2 interior door, slam it open instead of snagging
     if floorForY(self.mpos.y) == 2 and speed > 0 then
         local bashNeed = if self.mstate == MSTATE.patrol then 1.25 else 0.70
-        for _, kc in self.keycards do
-        kc.taken = false
-    end
-    for _, gp in self.glowPickups do
-        gp.taken = false
-    end
-    for _, dr in self.intDoors do
+        for _, dr in self.intDoors do
             if not dr.open and dist2(self.mpos.x, self.mpos.z, dr.pos.x, dr.pos.z) < 1.55 then
                 dr.bashT += dt
                 if dr.bashT >= bashNeed then
@@ -5459,12 +5546,15 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
         end
     end
 
+    if m.id == 2 and speed > 0 and self.mstate ~= MSTATE.hunt then
+        speed *= (if self.mstate == MSTATE.investigate then 0.94 else 0.89)
+    end
     local moveDir = dir + self.mangle
     if speed > 0 then
         local faceYaw = math.atan2(math.cos(moveDir), math.sin(moveDir))
         self.mheadYaw = angleLerp(self.mheadYaw, faceYaw, 1 - math.exp(-8 * dt))
     end
-    moveMonster(self, moveDir, speed, dt)
+    moveMonster(self, moveDir, speed, dt, m.id)
 
     if speed > 0 then
         if dist2(self.mpos.x, self.mpos.z, self.mProgPos.x, self.mProgPos.z) > 0.45
@@ -5505,8 +5595,16 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
         self.mStepPhase += speed * dt
         if self.mStepPhase > stride then
             self.mStepPhase = 0
-            sfxAt(self, if self.mstate == MSTATE.hunt then "monStepFast" else "monStepPatrol",
-                self.mpos.x, self.mpos.z, 26, 1.0, self.mpos.y)
+            local mInWater = floorForY(self.mpos.y) == 2 and self.mpos.z >= 28.0 and not L3.isOnDrySpot(self, self.mpos.x, self.mpos.z)
+            if mInWater then
+                sfxAt(self, "monWade", self.mpos.x, self.mpos.z, 26, if self.mstate == MSTATE.hunt then 0.96 else 0.72, self.mpos.y)
+                if self.mstate == MSTATE.hunt then
+                    sfxAt(self, "monStepFast", self.mpos.x, self.mpos.z, 26, 0.45, self.mpos.y)
+                end
+            else
+                sfxAt(self, if self.mstate == MSTATE.hunt then "monStepFast" else "monStepPatrol",
+                    self.mpos.x, self.mpos.z, 26, 1.0, self.mpos.y)
+            end
         end
     else
         self.mStepPhase = 0
@@ -5678,19 +5776,46 @@ local function doHide(self: Game, slot: number)
         cl.exitPos = v3(cl.prompt.x, cy, cl.prompt.z)
         sfxAt(self, "breakerClunk", cl.pos.x, cl.pos.z, 10, 0.22, cy)
     end
-    -- Break chase immediately across all chasing monsters
+    -- Break chase immediately and split up nearby/chasing monsters so they never camp/stack together
     local ex = cl.exitPos
-    for _, m in self.monsters do
+    local keepIdx, keepD = 0, math.huge
+    for idx, m in self.monsters do
         m.lightExposure = 0
-        if m.state == MSTATE.hunt then
-            m.state = MSTATE.investigate
-            m.target = v3(ex.x, cy, ex.z)
-            m.stateT = 0
-            m.listenT = 0
-            m.listenMax = 3.2
+        if m.state == MSTATE.hunt or m.state == MSTATE.investigate then
+            local d = dist2(m.pos.x, m.pos.z, ex.x, ex.z)
+            if d < keepD then
+                keepD = d
+                keepIdx = idx
+            end
         end
     end
-    if self.mstate == MSTATE.hunt then
+    local svPos = self.mpos
+    for idx, m in self.monsters do
+        if m.state == MSTATE.hunt or m.state == MSTATE.investigate or dist2(m.pos.x, m.pos.z, ex.x, ex.z) < 6.5 then
+            if idx == keepIdx then
+                if m.state == MSTATE.hunt then
+                    m.state = MSTATE.investigate
+                    m.target = v3(ex.x, cy, ex.z)
+                    m.stateT = 0
+                    m.listenT = 0
+                    m.listenMax = 3.0
+                end
+            else
+                self.mpos = m.pos
+                local splitWp = pickWaypoint(self, 12.0, m.id)
+                m.state = MSTATE.patrol
+                m.target = splitWp
+                m.stateT = 0
+                m.listenT = 0
+                m.listenMax = 3.2
+                m.angle = 0
+            end
+        end
+    end
+    self.mpos = svPos
+    if keepIdx > 0 and self.monsters[keepIdx] ~= nil then
+        L3.syncActiveMonster(self, self.monsters[keepIdx])
+    elseif self.mstate == MSTATE.hunt then
         setMonsterState(self, MSTATE.investigate, v3(ex.x, cy, ex.z))
     end
     self.pos = v3(cl.pos.x, cy, cl.pos.z)
@@ -5709,6 +5834,9 @@ local function doLeave(self: Game)
     self.lightPos = v3(self.pos.x, self.pos.y, self.pos.z)
     self.walkBobPhase = 0
     self.walkBobAmp = 0
+    L3.playerWalkT = 0
+    L3.dryStepT = 0.35
+    L3.wadeVolTarget = 0
     if cl ~= nil then
         local ex = cl.exitPos
         self.pos = v3(ex.x, cl.pos.y, ex.z)
@@ -6030,13 +6158,7 @@ local function interactOrPrompt(self: Game, act: boolean): (string, string)
 
     -- 9. Closeable Floor 2 Interior Wooden Doors
     if pfl == 2 then
-        for _, kc in self.keycards do
-        kc.taken = false
-    end
-    for _, gp in self.glowPickups do
-        gp.taken = false
-    end
-    for _, dr in self.intDoors do
+        for _, dr in self.intDoors do
             if dist2(px, pz, dr.pos.x, dr.pos.z) < 1.9 then
                 if act then toggleIntDoor(self, dr, not dr.open, false) end
                 return if dr.open then "[E] CLOSE DOOR" else "[E] OPEN DOOR", "grey"
@@ -6192,6 +6314,11 @@ local function updateLoops(self: Game, dt: number)
         updateVoice(self.breath, 0, dt)
         updateVoice(self.playerBreath, 0, dt)
         updateVoice(self.heartbeat, 0, dt)
+        L3.wadeVolTarget = 0
+    end
+    updateVoice(L3.wadeVoice, if self.phase == PHASE.play and not self.hidden then L3.wadeVolTarget else 0, dt)
+    if isLoopDone(L3.wadeVoice) then
+        restartVoice(L3.wadeVoice)
     end
     if isLoopDone(self.tension) then
         restartVoice(self.tension)
@@ -6768,6 +6895,7 @@ function L3.init(self: Game, context: Context): boolean
     self.stepPatrol.src = context:audio("monStepPatrol")
     self.stepFast.src = context:audio("monStepFast")
     self.patrolSrc = context:audio("monPatrol")
+    L3.wadeVoice.src = context:audio("waterWade")
     if self.canvas == nil then
         buildGpu(self, context)
     end
