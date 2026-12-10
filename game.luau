@@ -1,4 +1,4 @@
--- THE BACKROOMS
+-- KILL THE LIGHT
 -- First-person escape horror. You have a flashlight. It has ears.
 --
 -- One Layout script drives everything:
@@ -4140,7 +4140,7 @@ local function buildHud(self: Game)
         makeText(self, "[E] HIDE UNDER", 26, grey),
     }
     self.tMenu = {
-        makeText(self, "T H E   B A C K R O O M S", 64, Color.rgb(215, 205, 180)),
+        makeText(self, "K I L L   T H E   L I G H T", 64, Color.rgb(215, 205, 180)),
         makeText(self, "THREE ZONES. TWO THREATS. ONE WAY OUT.", 24, dim),
         makeText(self, "WASD  MOVE      ARROWS / MOUSE  LOOK      SHIFT  SPRINT", 24, dim),
         makeText(self, "CLICK / F  FLASHLIGHT    RMB / R  GLOWSTICK    E  USE    G  DROP", 24, dim),

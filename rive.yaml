@@ -1,4 +1,4 @@
-name: horror
+name: Kill the Light
 main: main
 artboard:
   width: 1280
@@ -14,3 +14,6 @@ logs:
 pages:
   workspaceId: 1718088
   name: "horror"
+push:
+  projectId: 2061146
+  fileId: 2788389

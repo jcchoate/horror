@@ -3,36 +3,36 @@
                width="1280" height="720" name="main" id="0:2">
         <LayoutComponentStyle name="Artboard Style" id="0:5"/>
 
-        <Fill name="Background">
-            <SolidColor colorValue="FF000000" name="Color"/>
+        <Fill name="Background" id="0:129">
+            <SolidColor colorValue="FF000000" name="Color" id="0:130"/>
         </Fill>
 
         <LayoutComponent width="1280" height="720" name="Root" id="0:10" styleId="0:11">
             <LayoutComponentStyle layoutWidthScaleType="fill" layoutHeightScaleType="fill"
                 widthUnitsValue="auto" heightUnitsValue="auto" name="Root Style" id="0:11"/>
             <ScriptedLayout scriptAssetId="0:80" name="Game" id="0:12">
-                <FocusData canTouch="false"/>
+                <FocusData canTouch="false" id="0:131"/>
             </ScriptedLayout>
         </LayoutComponent>
 
         <StateMachine name="FocusMachine" id="0:7">
             <StateMachineLayer name="Layer" id="0:8">
-                <AnyState x="-160" y="-120"/>
-                <ExitState x="120" y="-120"/>
-                <EntryState x="-160" y="120">
-                    <StateTransition stateToId="0:14"/>
+                <AnyState x="-160" y="-120" id="0:132"/>
+                <ExitState x="120" y="-120" id="0:133"/>
+                <EntryState x="-160" y="120" id="0:134">
+                    <StateTransition stateToId="0:14" id="0:135"/>
                 </EntryState>
                 <AnimationState x="0" y="120" animationId="0:6" id="0:14">
-                    <FocusActionTarget targetId="0:12"/>
+                    <FocusActionTarget targetId="0:12" id="0:136"/>
                 </AnimationState>
             </StateMachineLayer>
         </StateMachine>
 
         <LinearAnimation loopValue="oneShot" duration="1" name="HoldFocus" id="0:6">
-            <KeyedObject objectId="0:12">
-                <KeyedProperty propertyKey="18">
-                    <KeyFrameDouble value="1" interpolationType="linear"/>
-                    <KeyFrameDouble value="1" interpolationType="linear" frame="1"/>
+            <KeyedObject objectId="0:12" id="0:137">
+                <KeyedProperty propertyKey="18" id="0:138">
+                    <KeyFrameDouble value="1" interpolationType="linear" id="0:139"/>
+                    <KeyFrameDouble value="1" interpolationType="linear" frame="1" id="0:140"/>
                 </KeyedProperty>
             </KeyedObject>
         </LinearAnimation>
@@ -70,22 +70,22 @@
         <ViewModelPropertyBoolean name="pointerLock" id="0:56"/>
         <ViewModelPropertyNumber name="rightClick" id="0:57"/>
         <ViewModelInstance name="Default" id="0:41" exports="true">
-            <ViewModelInstanceEnum propertyValue="0:74" viewModelPropertyId="0:42"/>
-            <ViewModelInstanceEnum propertyValue="0:78" viewModelPropertyId="0:43"/>
-            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:44"/>
-            <ViewModelInstanceNumber propertyValue="100" viewModelPropertyId="0:45"/>
-            <ViewModelInstanceBoolean propertyValue="false" viewModelPropertyId="0:46"/>
-            <ViewModelInstanceBoolean propertyValue="false" viewModelPropertyId="0:47"/>
-            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:48"/>
-            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:49"/>
-            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:50"/>
-            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:51"/>
-            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:52"/>
-            <ViewModelInstanceString propertyValue="arrow" viewModelPropertyId="0:53"/>
-            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:54"/>
-            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:55"/>
-            <ViewModelInstanceBoolean propertyValue="false" viewModelPropertyId="0:56"/>
-            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:57"/>
+            <ViewModelInstanceEnum propertyValue="0:74" viewModelPropertyId="0:42" id="0:141"/>
+            <ViewModelInstanceEnum propertyValue="0:78" viewModelPropertyId="0:43" id="0:142"/>
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:44" id="0:143"/>
+            <ViewModelInstanceNumber propertyValue="100" viewModelPropertyId="0:45" id="0:144"/>
+            <ViewModelInstanceBoolean propertyValue="false" viewModelPropertyId="0:46" id="0:145"/>
+            <ViewModelInstanceBoolean propertyValue="false" viewModelPropertyId="0:47" id="0:146"/>
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:48" id="0:147"/>
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:49" id="0:148"/>
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:50" id="0:149"/>
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:51" id="0:150"/>
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:52" id="0:151"/>
+            <ViewModelInstanceString propertyValue="arrow" viewModelPropertyId="0:53" id="0:152"/>
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:54" id="0:153"/>
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:55" id="0:154"/>
+            <ViewModelInstanceBoolean propertyValue="false" viewModelPropertyId="0:56" id="0:155"/>
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:57" id="0:156"/>
         </ViewModelInstance>
     </ViewModel>
 
@@ -125,7 +125,7 @@
     <BlobAsset file="assets/player_walk.bin" name="playerWalk" id="0:124"/>
     <BlobAsset file="assets/player_arms_verts.bin" name="playerArmsVerts" id="0:125"/>
     <BlobAsset file="assets/player_arms_idx.bin" name="playerArmsIdx" id="0:126"/>
-    <ScriptAsset file="anim_mod.luau" name="anim_mod" id="0:127"/>
+    <ScriptAsset file="anim_mod.luau" name="anim_mod" id="0:127" codeFileId="0:193"/>
 
-    <ScriptAsset file="game.luau" name="game" id="0:80"/>
+    <ScriptAsset file="game.luau" name="game" id="0:80" codeFileId="0:15406"/>
 </Rive>
