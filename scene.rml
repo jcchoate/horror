@@ -110,7 +110,7 @@
     <AudioAsset file="assets/sfx/waterWade.wav" name="waterWade" id="0:107"/>
     <AudioAsset file="assets/sfx/monWade.wav" name="monWade" id="0:108"/>
     <AudioAsset file="assets/sfx/waterStep.wav" name="waterStep" id="0:109"/>
-    <ImageAsset file="assets/wraith_albedo.jpg" name="wraithAlbedo" id="0:110"/>
+    <ImageAsset file="assets/wraith_albedo.jpg" format="jpeg" name="wraithAlbedo" id="0:110"/>
     <BlobAsset file="assets/wraith_verts.bin" name="wraithVerts" id="0:111"/>
     <BlobAsset file="assets/wraith_idx.bin" name="wraithIdx" id="0:112"/>
     <BlobAsset file="assets/wraith_skel.bin" name="wraithSkel" id="0:113"/>
@@ -118,14 +118,14 @@
     <BlobAsset file="assets/wraith_run.bin" name="wraithRun" id="0:115"/>
     <BlobAsset file="assets/wraith_bite.bin" name="wraithBite" id="0:116"/>
 
-    <ImageAsset file="assets/player_albedo.jpg" name="playerAlbedo" id="0:120"/>
+    <ImageAsset file="assets/player_albedo.jpg" format="jpeg" name="playerAlbedo" id="0:120"/>
     <BlobAsset file="assets/player_verts.bin" name="playerVerts" id="0:121"/>
     <BlobAsset file="assets/player_idx.bin" name="playerIdx" id="0:122"/>
     <BlobAsset file="assets/player_skel.bin" name="playerSkel" id="0:123"/>
     <BlobAsset file="assets/player_walk.bin" name="playerWalk" id="0:124"/>
     <BlobAsset file="assets/player_arms_verts.bin" name="playerArmsVerts" id="0:125"/>
     <BlobAsset file="assets/player_arms_idx.bin" name="playerArmsIdx" id="0:126"/>
-    <ScriptAsset file="anim_mod.luau" name="anim_mod" id="0:127" codeFileId="0:193"/>
+    <ScriptAsset file="anim_mod.luau" isModule="true" name="anim_mod" id="0:127" codeFileId="0:193"/>
 
     <ScriptAsset file="game.luau" name="game" id="0:80" codeFileId="0:15406"/>
 </Rive>
