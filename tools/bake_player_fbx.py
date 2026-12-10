@@ -137,10 +137,20 @@ def bake_player(fbx_path: str = "/Users/jared/horror/assets/Remy.fbx", assets_di
 
     head_bones = {bone_names.index(b) for b in ("Head", "HeadTop_End", "LeftEye", "RightEye") if b in bone_names}
     neck_idx = bone_names.index("Neck") if "Neck" in bone_names else -1
+    arm_bones = {
+        i for i, b in enumerate(bone_names)
+        if b.startswith("LeftArm") or b.startswith("LeftForeArm") or b.startswith("LeftHand")
+        or b.startswith("RightArm") or b.startswith("RightForeArm") or b.startswith("RightHand")
+    }
+    shoulder_bones = {bone_names.index(b) for b in ("LeftShoulder", "RightShoulder") if b in bone_names}
 
     vert_map = {}
     verts_list = []
     indices = []
+
+    arms_vmap = {}
+    arms_vlist = []
+    arms_idx = []
 
     for gname in ("Tops", "Bottoms", "Shoes", "Body"):
         g = geoms_wanted[gname]
@@ -168,12 +178,20 @@ def bake_player(fbx_path: str = "/Users/jared/horror/assets/Remy.fbx", assets_di
 
         ctrl_jw = []
         ctrl_is_head = [False] * nv_ctrl
+        ctrl_is_arm = [False] * nv_ctrl
+        ctrl_arm_only = [False] * nv_ctrl
         for vi in range(nv_ctrl):
             lst = sorted(ctrl_weights[vi], key=lambda x: -x[1])[:4]
             s = sum(w for _, w in lst) or 1.0
             j = [b for b, _ in lst] + [0] * (4 - len(lst))
             w = [wt / s for _, wt in lst] + [0.0] * (4 - len(lst))
             ctrl_jw.append((j, w))
+            aw = sum(wt for b, wt in lst if b in arm_bones) / s
+            sw = sum(wt for b, wt in lst if b in shoulder_bones) / s
+            if aw > 0.18 or sw > 0.45:
+                ctrl_is_arm[vi] = True
+            if aw > 0.25:
+                ctrl_arm_only[vi] = True
             if gname == "Body":
                 py_m = raw_verts[3 * vi + 1] * scale_m + y_shift_m
                 hw = sum(wt for b, wt in lst if b in head_bones) / s
@@ -193,15 +211,20 @@ def bake_player(fbx_path: str = "/Users/jared/horror/assets/Remy.fbx", assets_di
         q_u, q_v = QUADRANT_OFFSET[gname]
         k = 0
         for p in polys:
-            skip_poly = gname == "Body" and any(ctrl_is_head[vi] for vi in p)
-            tri_corners = []
-            for vi in p:
-                if not skip_poly:
-                    ui = uv_idx[k]
+            is_head = gname == "Body" and any(ctrl_is_head[vi] for vi in p)
+            is_arm_body = (gname == "Body" or gname == "Tops") and any(ctrl_is_arm[vi] for vi in p)
+            is_detached_arm = (gname == "Body") and not is_head and all(ctrl_arm_only[vi] for vi in p)
+            skip_body = is_head or is_arm_body
+
+            def push_poly(vmap, vlist, out_idx):
+                tri = []
+                kk = k
+                for vi in p:
+                    ui = uv_idx[kk]
                     if nrm_map == "ByVertice":
                         nx, ny, nz = -nrm[3 * vi], nrm[3 * vi + 1], nrm[3 * vi + 2]
                     else:
-                        nx, ny, nz = -nrm[3 * k], nrm[3 * k + 1], nrm[3 * k + 2]
+                        nx, ny, nz = -nrm[3 * kk], nrm[3 * kk + 1], nrm[3 * kk + 2]
                     nl = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
                     nx, ny, nz = nx / nl, ny / nl, nz / nl
 
@@ -211,40 +234,47 @@ def bake_player(fbx_path: str = "/Users/jared/horror/assets/Remy.fbx", assets_di
                     v_atlas = q_v + v0 * 0.5
 
                     key = (gname, vi, round(nx, 3), round(ny, 3), round(nz, 3), round(u_atlas, 4), round(v_atlas, 4))
-                    idx_out = vert_map.get(key)
+                    idx_out = vmap.get(key)
                     if idx_out is None:
                         px = -raw_verts[3 * vi] * scale_m
                         py = raw_verts[3 * vi + 1] * scale_m + y_shift_m
                         pz = raw_verts[3 * vi + 2] * scale_m
                         j, w = ctrl_jw[vi]
-                        idx_out = len(verts_list)
-                        vert_map[key] = idx_out
-                        verts_list.append((px, py, pz, u_atlas, nx, ny, nz, v_atlas, *j, *w))
-                    tri_corners.append(idx_out)
-                k += 1
+                        idx_out = len(vlist)
+                        vmap[key] = idx_out
+                        vlist.append((px, py, pz, u_atlas, nx, ny, nz, v_atlas, *j, *w))
+                    tri.append(idx_out)
+                    kk += 1
+                for t in range(1, len(tri) - 1):
+                    out_idx.extend((tri[0], tri[t + 1], tri[t]))
 
-            if not skip_poly:
-                for t in range(1, len(tri_corners) - 1):
-                    indices.extend((tri_corners[0], tri_corners[t + 1], tri_corners[t]))
+            if not skip_body:
+                push_poly(vert_map, verts_list, indices)
+            if is_detached_arm:
+                push_poly(arms_vmap, arms_vlist, arms_idx)
+            k += len(p)
 
-    assert len(verts_list) <= 65535, f"Too many vertices ({len(verts_list)}) for uint16"
+    assert len(verts_list) <= 65535 and len(arms_vlist) <= 65535
 
-    v_out = bytearray()
-    for v in verts_list:
-        v_out.extend(struct.pack("<16f", *v))
-    i_out = struct.pack(f"<{len(indices)}H", *indices)
+    def write_mesh_bins(v_path, i_path, vlist, idxlist):
+        vo = bytearray()
+        for v in vlist:
+            vo.extend(struct.pack("<16f", *v))
+        io = struct.pack(f"<{len(idxlist)}H", *idxlist)
+        with open(v_path, "wb") as f: f.write(vo)
+        with open(i_path, "wb") as f: f.write(io)
+        return len(vo), len(io)
 
     with open(os.path.join(assets_dir, "player_skel.bin"), "wb") as f:
         f.write(skel_out)
-    with open(os.path.join(assets_dir, "player_verts.bin"), "wb") as f:
-        f.write(v_out)
-    with open(os.path.join(assets_dir, "player_idx.bin"), "wb") as f:
-        f.write(i_out)
+    bv, bi = write_mesh_bins(os.path.join(assets_dir, "player_verts.bin"), os.path.join(assets_dir, "player_idx.bin"), verts_list, indices)
+    av, ai = write_mesh_bins(os.path.join(assets_dir, "player_arms_verts.bin"), os.path.join(assets_dir, "player_arms_idx.bin"), arms_vlist, arms_idx)
 
     with open("/Users/jared/horror/tools/player_bones.json", "w") as f:
         json.dump(bone_names, f, indent=2)
 
-    print(f"Baked Remy FPS player: {len(order)} bones, {len(verts_list)} verts ({len(v_out)/1024:.1f} KiB), {len(indices)//3} tris ({len(i_out)/1024:.1f} KiB)")
+    print(f"Baked armless Remy body: {len(verts_list)} verts ({bv/1024:.1f} KiB), {len(indices)//3} tris ({bi/1024:.1f} KiB)")
+    print(f"Baked detached FPS arms: {len(arms_vlist)} verts ({av/1024:.1f} KiB), {len(arms_idx)//3} tris ({ai/1024:.1f} KiB)")
     print(f"Height scale={scale_m:.6f}, Eye bones y={[round(float(w_bind[name_to_id[e]][1,3]), 3) for e in ('LeftEye','RightEye') if e in name_to_id]}")
     pb_names = {
         "hips": "Hips", "spine": "Spine", "spine1": "Spine1", "spine2": "Spine2", "neck": "Neck", "head": "Head",

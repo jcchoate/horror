@@ -39,6 +39,7 @@ local KEY = {
     a = 65, d = 68, s = 83, w = 87, e = 69, f = 70, g = 71, q = 81, r = 82, t = 84, space = 32,
     enter = 257, esc = 256, shiftL = 340, shiftR = 344,
     up = 265, down = 264, left = 263, right = 262,
+    n = 78, k1 = 49, k2 = 50, k3 = 51,
 }
 
 type Box = {
@@ -290,6 +291,16 @@ type Game = {
     playerBones: { WraithBone }?,
     playerWorld: { Mat4 },
     playerSkin: { Mat4 },
+    armsVBuf: GPUBuffer?,
+    armsIBuf: GPUBuffer?,
+    armsIdxCount: number,
+    armsUbo: GPUBuffer?,
+    armsUboStag: buffer,
+    armsBG: GPUBindGroup?,
+    armsWorld: { Mat4 },
+    armsSkin: { Mat4 },
+    devMode: boolean,
+    tDev: Text,
     flashRaise: number,
     itemRaise: number,
     viewMeshes: { [string]: LocalMesh }?,
@@ -1606,12 +1617,13 @@ local function buildMaze(self: Game)
             for gx = math.floor((b.x - b.sx / 2) / 4), math.floor((b.x + b.sx / 2) / 4) do
                 for gz = math.floor((b.z - b.sz / 2) / 4), math.floor((b.z + b.sz / 2) / 4) do
                     local key = gx * 1000 + gz
-                    local list = self.grid[key]
+                    local list: { number }? = self.grid[key]
                     if list == nil then
-                        list = {}
-                        self.grid[key] = list
+                        local fresh: { number } = { i }
+                        self.grid[key] = fresh
+                    else
+                        list[#list + 1] = i
                     end
-                    list[#list + 1] = i
                 end
             end
         end
@@ -1683,12 +1695,12 @@ local function buildMaze(self: Game)
                 local idx = f * NAV_CELLS + iz * NAV_W + ix + 1
                 local cx, cz = ix * NAV_STEP, iz * NAV_STEP
                 local mc, mr = math.floor(cx / CELL), math.floor(cz / CELL)
-                local open
+                local open: boolean = false
                 if f == 0 then
                     open = mc < MAPW and mr < MAPH and (isOpenCell(mc, mr) or (mc == 15 and mr == 7))
                 else
                     if mr >= 9 then
-                        open = L3.isOpenCell(mc, mr)
+                        open = (L3.isOpenCell(mc, mr) :: boolean)
                     else
                         open = mc < MAPW and (isOpenCell2(mc, mr) or (mc == 15 and (mr == 5 or mr == 6)))
                     end
@@ -2132,152 +2144,8 @@ local function norm3(x: number, y: number, z: number): { number }
     return { x / len, y / len, z / len }
 end
 
-local function axisAngleMat4(ax: { number }, rad: number): Mat4
-    if math.abs(rad) < 1e-5 then
-        return Mat4.identity()
-    end
-    local x, y, z = ax[1], ax[2], ax[3]
-    local c = math.cos(rad)
-    local s = math.sin(rad)
-    local t = 1 - c
-    return Mat4.values(
-        t * x * x + c,     t * x * y + s * z, t * x * z - s * y, 0,
-        t * x * y - s * z, t * y * y + c,     t * y * z + s * x, 0,
-        t * x * z + s * y, t * y * z - s * x, t * z * z + c,     0,
-        0, 0, 0, 1
-    )
-end
-
-local Anim = {}
-
-function Anim.quatMat4(x: number, y: number, z: number, w: number): Mat4
-    local xx, yy, zz = x * x, y * y, z * z
-    local xy, xz, yz = x * y, x * z, y * z
-    local wx, wy, wz = w * x, w * y, w * z
-    return Mat4.values(
-        1 - 2 * (yy + zz), 2 * (xy + wz),     2 * (xz - wy),     0,
-        2 * (xy - wz),     1 - 2 * (xx + zz), 2 * (yz + wx),     0,
-        2 * (xz + wy),     2 * (yz - wx),     1 - 2 * (xx + yy), 0,
-        0, 0, 0, 1
-    )
-end
-
-function Anim.mat4ToQuat(m: Mat4): (number, number, number, number)
-    local tr = m.m11 + m.m22 + m.m33
-    local x, y, z, w
-    if tr > 0 then
-        local s = math.sqrt(tr + 1) * 2
-        w = 0.25 * s
-        x = (m.m23 - m.m32) / s
-        y = (m.m31 - m.m13) / s
-        z = (m.m12 - m.m21) / s
-    elseif m.m11 > m.m22 and m.m11 > m.m33 then
-        local s = math.sqrt(1 + m.m11 - m.m22 - m.m33) * 2
-        w = (m.m23 - m.m32) / s
-        x = 0.25 * s
-        y = (m.m21 + m.m12) / s
-        z = (m.m31 + m.m13) / s
-    elseif m.m22 > m.m33 then
-        local s = math.sqrt(1 + m.m22 - m.m11 - m.m33) * 2
-        w = (m.m31 - m.m13) / s
-        x = (m.m21 + m.m12) / s
-        y = 0.25 * s
-        z = (m.m32 + m.m23) / s
-    else
-        local s = math.sqrt(1 + m.m33 - m.m11 - m.m22) * 2
-        w = (m.m12 - m.m21) / s
-        x = (m.m31 + m.m13) / s
-        y = (m.m32 + m.m23) / s
-        z = 0.25 * s
-    end
-    local n = math.sqrt(x * x + y * y + z * z + w * w)
-    if n < 1e-6 then
-        return 0, 0, 0, 1
-    end
-    return x / n, y / n, z / n, w / n
-end
-
-function Anim.nlerpQuat(x0: number, y0: number, z0: number, w0: number,
-    x1: number, y1: number, z1: number, w1: number, a: number): (number, number, number, number)
-    if x0 * x1 + y0 * y1 + z0 * z1 + w0 * w1 < 0 then
-        x1, y1, z1, w1 = -x1, -y1, -z1, -w1
-    end
-    local x = x0 + (x1 - x0) * a
-    local y = y0 + (y1 - y0) * a
-    local z = z0 + (z1 - z0) * a
-    local w = w0 + (w1 - w0) * a
-    local n = math.sqrt(x * x + y * y + z * z + w * w)
-    if n < 1e-6 then
-        return 0, 0, 0, 1
-    end
-    return x / n, y / n, z / n, w / n
-end
-
-function Anim.sampleParams(clip: AnimClip, time: number): (number, number, number)
-    local frames, dur = clip.frames, clip.dur
-    if frames <= 0 or dur <= 0 then
-        return 0, 0, 0
-    end
-    local u = ((time % dur) / dur) * frames
-    local f0 = math.floor(u) % frames
-    local f1 = (f0 + 1) % frames
-    return f0, f1, u - math.floor(u)
-end
-
-function Anim.sampleClamped(clip: AnimClip, time: number): (number, number, number)
-    local frames, dur = clip.frames, clip.dur
-    if frames <= 1 or dur <= 0 then
-        return 0, 0, 0
-    end
-    local u = clampN(time / dur, 0, 1) * (frames - 1)
-    local f0 = math.min(math.floor(u), frames - 2)
-    local f1 = f0 + 1
-    return f0, f1, u - f0
-end
-
-function Anim.sampleRoot(clip: AnimClip, time: number): (number, number)
-    local f0, f1, alpha = Anim.sampleParams(clip, time)
-    local stride = 16 + clip.bones * 16
-    local off0 = 16 + f0 * stride
-    local off1 = 16 + f1 * stride
-    local rx = lerp(buffer.readf32(clip.buf, off0), buffer.readf32(clip.buf, off1), alpha)
-    local ry = lerp(buffer.readf32(clip.buf, off0 + 4), buffer.readf32(clip.buf, off1 + 4), alpha)
-    return rx, ry
-end
-
-function Anim.sampleRootClamped(clip: AnimClip, time: number): (number, number, number)
-    local f0, f1, alpha = Anim.sampleClamped(clip, time)
-    local stride = 16 + clip.bones * 16
-    local off0 = 16 + f0 * stride
-    local off1 = 16 + f1 * stride
-    local rx = lerp(buffer.readf32(clip.buf, off0), buffer.readf32(clip.buf, off1), alpha)
-    local ry = lerp(buffer.readf32(clip.buf, off0 + 4), buffer.readf32(clip.buf, off1 + 4), alpha)
-    local rz = lerp(buffer.readf32(clip.buf, off0 + 8), buffer.readf32(clip.buf, off1 + 8), alpha)
-    return rx, ry, rz
-end
-
-function Anim.sampleQuat(clip: AnimClip, f0: number, f1: number, alpha: number, i: number): (number, number, number, number)
-    local stride = 16 + clip.bones * 16
-    local qOff0 = 16 + f0 * stride + 16 + (i - 1) * 16
-    local qOff1 = 16 + f1 * stride + 16 + (i - 1) * 16
-    return Anim.nlerpQuat(
-        buffer.readf32(clip.buf, qOff0), buffer.readf32(clip.buf, qOff0 + 4), buffer.readf32(clip.buf, qOff0 + 8), buffer.readf32(clip.buf, qOff0 + 12),
-        buffer.readf32(clip.buf, qOff1), buffer.readf32(clip.buf, qOff1 + 4), buffer.readf32(clip.buf, qOff1 + 8), buffer.readf32(clip.buf, qOff1 + 12),
-        alpha
-    )
-end
-
-function Anim.loadClip(data: buffer): AnimClip?
-    if buffer.len(data) < 16 then
-        return nil
-    end
-    return {
-        buf = data,
-        frames = buffer.readu32(data, 0),
-        bones = buffer.readu32(data, 4),
-        dur = buffer.readf32(data, 8),
-    }
-end
+local Anim = require('anim_mod')
+local axisAngleMat4 = Anim.axisAngleMat4
 
 local function loadWraithSkel(buf: buffer): ({ WraithBone }, { Mat4 }, { Mat4 })
     local count = buffer.readu32(buf, 0)
@@ -2600,186 +2468,6 @@ local function evalWraithPose(self: Game, uboStagOpt: buffer?, worldOpt: { Mat4 
         end
         Mat4.multiplyAffine(skin[i], world[i], b.ibm)
         skin[i]:writeToBuffer(uboStag, 32 + (i - 1) * 64)
-    end
-end
-
--- 1-based bone indices from assets/player_skel.bin (Mixamo Remy, 67 bones)
-Anim.playerRig = {
-    PB = {
-        hips = 1, spine = 2, spine1 = 3, spine2 = 4, neck = 5, head = 6,
-        lShoulder = 8, lUpperArm = 9, lForearm = 10, lHand = 11,
-        rShoulder = 36, rUpperArm = 37, rForearm = 38, rHand = 39,
-        lThigh = 60, lShin = 61, lFoot = 62, lToe = 63,
-        rThigh = 33, rShin = 34, rFoot = 65, rToe = 66,
-    },
-    lThumb = { [12] = true, [13] = true, [30] = true, [31] = true } :: { [number]: boolean },
-    lFinger = {
-        [16] = true, [17] = true, [18] = true, [19] = true, [20] = true, [21] = true, [22] = true, [23] = true,
-        [24] = true, [25] = true, [26] = true, [27] = true, [28] = true, [29] = true, [32] = true, [35] = true,
-    } :: { [number]: boolean },
-    rThumb = { [44] = true, [45] = true, [46] = true, [47] = true } :: { [number]: boolean },
-    rFinger = {
-        [40] = true, [41] = true, [42] = true, [43] = true,
-        [48] = true, [49] = true, [50] = true, [51] = true,
-        [52] = true, [53] = true, [54] = true, [55] = true,
-        [56] = true, [57] = true, [58] = true, [59] = true,
-    } :: { [number]: boolean },
-}
-
-function Anim.blendDelta(a: Mat4, b: Mat4, alpha: number): Mat4
-    if alpha <= 0.005 then
-        return a
-    elseif alpha >= 0.995 then
-        return b
-    end
-    local ax, ay, az, aw = Anim.mat4ToQuat(a)
-    local bx, by, bz, bw = Anim.mat4ToQuat(b)
-    local cx, cy, cz, cw = Anim.nlerpQuat(ax, ay, az, aw, bx, by, bz, bw, alpha)
-    return Anim.quatMat4(cx, cy, cz, cw)
-end
-
--- First-person Remy pose: baked Mixamo Walking.fbx lower body & idle swing + raised flashlight/item arms
-function Anim.evalPlayer(self: Game, pitch: number)
-    local bones = self.playerBones
-    if bones == nil then
-        return
-    end
-    local world = self.playerWorld
-    local skin = self.playerSkin
-    local rig = Anim.playerRig
-    local pb = rig.PB
-    local lThumb, lFinger = rig.lThumb, rig.lFinger
-    local rThumb, rFinger = rig.rThumb, rig.rFinger
-    local f = clampN(self.flashRaise, 0, 1)
-    local r = clampN(self.itemRaise, 0, 1)
-    local aim = -clampN(pitch, -1.05, 0.70) * 0.62
-    local downK = clampN((-pitch - 0.55) / 0.75, 0, 1)
-    local wAmp = clampN(self.walkBobAmp, 0, 1)
-    local ph = self.walkBobPhase
-    local sPh = math.sin(ph)
-    local cPh = math.cos(ph)
-
-    local wClip = L3.playerWalk :: AnimClip?
-    local hasWalk = wClip ~= nil and wClip.bones == #bones
-    local wf0, wf1, wAlpha = 0, 0, 0
-    if hasWalk and wClip ~= nil and wAmp > 0.01 then
-        wf0, wf1, wAlpha = Anim.sampleParams(wClip, L3.playerWalkT)
-    end
-    local function sampleWalkDelta(idx: number, weight: number): Mat4
-        if not hasWalk or wClip == nil or weight <= 0.005 then
-            return Mat4.identity()
-        end
-        local qx, qy, qz, qw = Anim.sampleQuat(wClip :: AnimClip, wf0, wf1, wAlpha, idx)
-        if weight < 0.995 then
-            qx, qy, qz, qw = Anim.nlerpQuat(0, 0, 0, 1, qx, qy, qz, qw, weight)
-        end
-        return Anim.quatMat4(qx, qy, qz, qw)
-    end
-
-    local lLeg = -0.42 * wAmp * sPh - 0.08 * downK
-    local rLeg =  0.42 * wAmp * sPh - 0.08 * downK
-    local lKnee = math.max(0, 0.48 * wAmp * (cPh + 0.35)) + 0.06 * downK
-    local rKnee = math.max(0, 0.48 * wAmp * (-cPh + 0.35)) + 0.06 * downK
-    local lFoot = 0.16 * wAmp * cPh
-    local rFoot = -0.16 * wAmp * cPh
-    local hipYaw = 0.05 * wAmp * sPh
-    local gaitLift = math.max(0, -(L3.playerRootY or 0)) * 1.4
-    local lSwayP = 0.045 * wAmp * sPh + gaitLift
-    local rSwayP = -0.045 * wAmp * sPh + gaitLift
-    local swayY = 0.03 * wAmp * cPh
-    local lCurl = lerp(0.28, 1.05, f)
-    local rCurl = lerp(0.28, 1.05, r)
-    local lThmCurl = lerp(-0.15, -0.55, f)
-    local rThmCurl = lerp(0.15, 0.55, r)
-
-    local tmp = Mat4.identity()
-    for i = 1, #bones do
-        local b = bones[i]
-        local delta: Mat4? = nil
-        if i == pb.hips then
-            if hasWalk then
-                delta = sampleWalkDelta(i, wAmp)
-            elseif math.abs(hipYaw) > 1e-4 then
-                delta = axisAngleMat4(b.axY, hipYaw)
-            end
-        elseif i == pb.spine then
-            local comp = if math.abs(hipYaw) > 1e-4 or downK > 0.005
-                then axisAngleMat4(b.axX, -0.16 * downK) * axisAngleMat4(b.axY, -hipYaw * 0.45)
-                else Mat4.identity()
-            if hasWalk and wAmp > 0.01 then
-                delta = Anim.blendDelta(comp, sampleWalkDelta(i, 0.35 * wAmp), wAmp * 0.45)
-            elseif math.abs(hipYaw) > 1e-4 or downK > 0.005 then
-                delta = comp
-            end
-        elseif i == pb.spine1 then
-            if math.abs(hipYaw) > 1e-4 or downK > 0.005 then
-                delta = axisAngleMat4(b.axX, -0.14 * downK) * axisAngleMat4(b.axY, -hipYaw * 0.45)
-            end
-        elseif i == pb.lThigh or i == pb.rThigh or i == pb.lShin or i == pb.rShin
-            or i == pb.lFoot or i == pb.rFoot or i == pb.lToe or i == pb.rToe then
-            if hasWalk then
-                delta = sampleWalkDelta(i, wAmp)
-            elseif i == pb.lThigh then delta = axisAngleMat4(b.axX, lLeg)
-            elseif i == pb.rThigh then delta = axisAngleMat4(b.axX, rLeg)
-            elseif i == pb.lShin then delta = axisAngleMat4(b.axX, lKnee)
-            elseif i == pb.rShin then delta = axisAngleMat4(b.axX, rKnee)
-            elseif i == pb.lFoot then delta = axisAngleMat4(b.axX, lFoot)
-            elseif i == pb.rFoot then delta = axisAngleMat4(b.axX, rFoot)
-            end
-        elseif i == pb.lShoulder then
-            local idle = if hasWalk then sampleWalkDelta(i, wAmp) else Mat4.identity()
-            local raised = axisAngleMat4(b.axZ, -0.08) * axisAngleMat4(b.axY, 0.14)
-            delta = Anim.blendDelta(idle, raised, f)
-        elseif i == pb.rShoulder then
-            local idle = if hasWalk then sampleWalkDelta(i, wAmp) else Mat4.identity()
-            local raised = axisAngleMat4(b.axZ, 0.08) * axisAngleMat4(b.axY, -0.14)
-            delta = Anim.blendDelta(idle, raised, r)
-        elseif i == pb.lUpperArm then
-            local restArm = axisAngleMat4(b.axY, 0.20) * axisAngleMat4(b.axZ, 1.20)
-            local idle = if hasWalk and wAmp > 0.01 then Anim.blendDelta(restArm, sampleWalkDelta(i, 1), wAmp * 0.65) else restArm
-            local raised = axisAngleMat4(b.axX, aim + lSwayP) * axisAngleMat4(b.axY, 1.36 + swayY) * axisAngleMat4(b.axZ, 0.20)
-            delta = Anim.blendDelta(idle, raised, f)
-        elseif i == pb.lForearm then
-            local restArm = axisAngleMat4(b.axY, 0.50) * axisAngleMat4(b.axZ, 0.30)
-            local idle = if hasWalk and wAmp > 0.01 then Anim.blendDelta(restArm, sampleWalkDelta(i, 1), wAmp * 0.65) else restArm
-            local raised = axisAngleMat4(b.axY, -0.06) * axisAngleMat4(b.axZ, -0.72 + lSwayP * 0.5)
-            delta = Anim.blendDelta(idle, raised, f)
-        elseif i == pb.lHand then
-            local idle = if hasWalk then sampleWalkDelta(i, wAmp) else Mat4.identity()
-            local raised = axisAngleMat4(b.axX, 0.20) * axisAngleMat4(b.axY, -0.46) * axisAngleMat4(b.axZ, 0.42)
-            delta = Anim.blendDelta(idle, raised, f)
-        elseif i == pb.rUpperArm then
-            local restArm = axisAngleMat4(b.axY, -0.20) * axisAngleMat4(b.axZ, -1.20)
-            local idle = if hasWalk and wAmp > 0.01 then Anim.blendDelta(restArm, sampleWalkDelta(i, 1), wAmp * 0.65) else restArm
-            local raised = axisAngleMat4(b.axX, aim + rSwayP) * axisAngleMat4(b.axY, -1.36 + swayY) * axisAngleMat4(b.axZ, -0.20)
-            delta = Anim.blendDelta(idle, raised, r)
-        elseif i == pb.rForearm then
-            local restArm = axisAngleMat4(b.axY, -0.50) * axisAngleMat4(b.axZ, -0.30)
-            local idle = if hasWalk and wAmp > 0.01 then Anim.blendDelta(restArm, sampleWalkDelta(i, 1), wAmp * 0.65) else restArm
-            local raised = axisAngleMat4(b.axY, 0.06) * axisAngleMat4(b.axZ, 0.72 - rSwayP * 0.5)
-            delta = Anim.blendDelta(idle, raised, r)
-        elseif i == pb.rHand then
-            local idle = if hasWalk then sampleWalkDelta(i, wAmp) else Mat4.identity()
-            local raised = axisAngleMat4(b.axX, 0.20) * axisAngleMat4(b.axY, 0.46) * axisAngleMat4(b.axZ, -0.42)
-            delta = Anim.blendDelta(idle, raised, r)
-        elseif lThumb[i] then
-            delta = axisAngleMat4(b.axY, lThmCurl)
-        elseif lFinger[i] then
-            delta = axisAngleMat4(b.axZ, lCurl)
-        elseif rThumb[i] then
-            delta = axisAngleMat4(b.axY, rThmCurl)
-        elseif rFinger[i] then
-            delta = axisAngleMat4(b.axZ, -rCurl)
-        end
-
-        local lmat = if delta ~= nil then Mat4.multiplyAffine(tmp, b.localRest, delta) else b.localRest
-        if b.parent > 0 then
-            Mat4.multiplyAffine(world[i], world[b.parent], lmat)
-        else
-            Mat4.multiplyAffine(world[i], Mat4.identity(), lmat)
-        end
-        Mat4.multiplyAffine(skin[i], world[i], b.ibm)
-        skin[i]:writeToBuffer(self.playerUboStag, 32 + (i - 1) * 64)
     end
 end
 
@@ -3461,14 +3149,11 @@ local function addViewModel(self: Game, eye: Vec3, fwd: Vec3, right: Vec3, up: V
     if meshes == nil then
         return
     end
-    local pw = self.playerWorld
+    local pw = self.armsWorld
     local hasRig = self.playerBones ~= nil and #pw >= 56
-    local pSy, pCy = math.sin(yaw), math.cos(yaw)
-    local px0, py0, pz0 = eye.x - pSy * 0.22, eye.y - 1.60 + (L3.playerRootY or 0), eye.z - pCy * 0.22
     local function boneWorld(idx: number): (number, number, number)
         local m = pw[idx]
-        local lx, ly, lz = m.m14, m.m24, m.m34
-        return px0 + lx * pCy + lz * pSy, py0 + ly, pz0 - lx * pSy + lz * pCy
+        return eye.x + m.m14, eye.y + m.m24, eye.z + m.m34
     end
     local function emitGripMesh(m: LocalMesh, idxB: number, pnkB: number, mid1B: number, mid2B: number, mid3B: number, thmB: number, fwdPush: number, upShift: number)
         local ix, iy, iz = boneWorld(idxB)
@@ -3698,10 +3383,34 @@ local function drawScene(self: Game, renderer: Renderer)
         L3.playerRootY = pRootY
         Vector.xyz(eye.x - pSy * 0.22, eye.y - 1.60 + pRootY, eye.z - pCy * 0.22):writeVec4(self.playerUboStag, 0, 1.0)
         Vector.xyz(pSy, pCy, self.time):writeVec4(self.playerUboStag, 16, 0)
-        Anim.evalPlayer(self, pitch)
+        if self.playerBones ~= nil then
+            Anim.evalPlayer(self.playerBones, self.playerWorld, self.playerSkin, self.playerUboStag,
+                L3.playerWalk :: AnimClip?, L3.playerWalkT, pitch, self.walkBobAmp, self.walkBobPhase)
+        end
         self.playerUbo:write(self.playerUboStag, 0, 0, WRAITH_UBO_SIZE)
     else
         L3.playerRootY = 0
+    end
+    if self.armsBG == nil and self.armsUbo ~= nil and self.playerImg ~= nil and self.playerImg.width > 0
+        and self.wraithLayout ~= nil and self.wraithSampler ~= nil then
+        self.armsBG = GPUBindGroup.new({
+            layout = self.wraithLayout,
+            ubos = {{slot = 0, buffer = self.armsUbo}},
+            textures = {{slot = 1, view = self.playerImg:view()}},
+            samplers = {{slot = 2, sampler = self.wraithSampler}},
+        })
+    end
+    local useArmsMesh = (self.phase == PHASE.play or self.phase == PHASE.paused) and not self.hidden
+        and self.pipeP ~= nil and self.armsBG ~= nil and self.armsVBuf ~= nil and self.armsIBuf ~= nil
+        and self.armsIdxCount > 0 and (self.flashRaise > 0.01 or self.itemRaise > 0.01)
+    if self.armsUbo ~= nil and (self.phase == PHASE.play or self.phase == PHASE.paused) and not self.hidden then
+        Vector.xyz(eye.x, eye.y, eye.z):writeVec4(self.armsUboStag, 0, 1.0)
+        Vector.xyz(0, 1, self.time):writeVec4(self.armsUboStag, 16, 0)
+        if self.playerBones ~= nil then
+            Anim.evalFpsArms(self.playerBones, self.armsWorld, self.armsSkin, self.armsUboStag,
+                self.flashRaise, self.itemRaise, self.walkBobAmp, self.walkBobPhase, fwd, right, up)
+        end
+        self.armsUbo:write(self.armsUboStag, 0, 0, WRAITH_UBO_SIZE)
     end
     addViewModel(self, eye, fwd, right, up, yaw)
     local useWraithMesh = self.pipeM ~= nil and self.wraithVBuf ~= nil and self.wraithIBuf ~= nil and self.wraithIdxCount > 0
@@ -3856,6 +3565,13 @@ local function drawScene(self: Game, renderer: Renderer)
         pass:setVertexBuffer(0, self.playerVBuf)
         pass:setIndexBuffer(self.playerIBuf, 'uint16')
         pass:drawIndexed(self.playerIdxCount)
+    end
+    if useArmsMesh and self.pipeP ~= nil and self.armsBG ~= nil and self.armsVBuf ~= nil and self.armsIBuf ~= nil then
+        pass:setPipeline(self.pipeP)
+        pass:setBindGroup(1, self.armsBG)
+        pass:setVertexBuffer(0, self.armsVBuf)
+        pass:setIndexBuffer(self.armsIBuf, 'uint16')
+        pass:drawIndexed(self.armsIdxCount)
     end
     if drawShroud and self.pipeS ~= nil and self.shroudVBuf ~= nil then
         pass:setPipeline(self.pipeS)
@@ -4076,7 +3792,7 @@ local function buildGpu(self: Game, context: Context): boolean
             if pWalk ~= nil then
                 L3.playerWalk = Anim.loadClip(pWalk.data)
             end
-            Anim.evalPlayer(self, 0)
+            Anim.evalPlayer(pBones, pWorld, pSkin, self.playerUboStag, L3.playerWalk :: AnimClip?, L3.playerWalkT, 0, 0, 0)
             local pUbo = GPUBuffer.new({size = WRAITH_UBO_SIZE, usage = 'uniform', data = self.playerUboStag})
             self.playerUbo = pUbo
             self.playerImg = pImg
@@ -4087,6 +3803,34 @@ local function buildGpu(self: Game, context: Context): boolean
                     textures = {{slot = 1, view = pImg:view()}},
                     samplers = {{slot = 2, sampler = wSamp}},
                 })
+            end
+            local paVerts = context:blob("playerArmsVerts")
+            local paIdx = context:blob("playerArmsIdx")
+            if paVerts ~= nil and paIdx ~= nil then
+                self.armsVBuf = GPUBuffer.new({size = paVerts.size, usage = 'vertex', data = paVerts.data, immutable = true})
+                self.armsIBuf = GPUBuffer.new({size = paIdx.size, usage = 'index', data = paIdx.data, immutable = true})
+                local ac = math.floor(paIdx.size / 2)
+                if (ac % 3) ~= 0 then
+                    ac -= (ac % 3)
+                end
+                self.armsIdxCount = ac
+                self.armsWorld = {}
+                self.armsSkin = {}
+                for bi = 1, #pBones do
+                    self.armsWorld[bi] = Mat4.identity()
+                    self.armsSkin[bi] = Mat4.identity()
+                end
+                Anim.evalFpsArms(pBones, self.armsWorld, self.armsSkin, self.armsUboStag, 0, 0, 0, 0, v3(0, 0, 1), v3(1, 0, 0), v3(0, 1, 0))
+                local paUbo = GPUBuffer.new({size = WRAITH_UBO_SIZE, usage = 'uniform', data = self.armsUboStag})
+                self.armsUbo = paUbo
+                if pImg.width > 0 then
+                    self.armsBG = GPUBindGroup.new({
+                        layout = wLayout,
+                        ubos = {{slot = 0, buffer = paUbo}},
+                        textures = {{slot = 1, view = pImg:view()}},
+                        samplers = {{slot = 2, sampler = wSamp}},
+                    })
+                end
             end
         end
     end
@@ -4137,6 +3881,10 @@ local function newGame(): Game
         playerUbo = nil, playerUboStag = buffer.create(WRAITH_UBO_SIZE),
         playerBG = nil, playerImg = nil,
         playerBones = nil, playerWorld = {}, playerSkin = {},
+        armsVBuf = nil, armsIBuf = nil, armsIdxCount = 0,
+        armsUbo = nil, armsUboStag = buffer.create(WRAITH_UBO_SIZE),
+        armsBG = nil, armsWorld = {}, armsSkin = {},
+        devMode = false, tDev = Text.new(),
         flashRaise = 0, itemRaise = 0,
         viewMeshes = buildViewMeshes(),
         animPhase = 0, animHunch = 0.52, animStride = 0.58, animReach = 1.48, animTilt = 0.16, animFreq = 5.4, animCrawl = 1.0,
@@ -4377,6 +4125,7 @@ local function buildHud(self: Game)
         makeText(self, "ESCAPE UNLOCKED", 26, green),
     }
     self.tDropHint = makeText(self, "[G] DROP", 20, dim)
+    self.tDev = if self.devMode then makeText(self, "DEV MODE: [N] NEXT LEVEL  [1/2/3] FLOOR", 18, Color.rgb(235, 190, 90)) else Text.new()
     self.tHandText = makeText(self, "HAND: EMPTY", 24, dim)
     self.tHandKey = "EMPTY"
     self.tDynPrompt = makeText(self, "", 26, grey)
@@ -6410,6 +6159,9 @@ function L3.drawPlay(self: Game, renderer: Renderer)
     else
         drawTextLeft(self.tBreakers[self.breakersOn + 1], renderer, 26, 20)
     end
+    if self.devMode then
+        drawTextLeft(self.tDev, renderer, 26, 52)
+    end
 
     -- dynamic interaction prompt, lower centre
     local pStr, pTone = interactOrPrompt(self, false)
@@ -6772,6 +6524,75 @@ function L3.resize(self: Game, size: Vector, scale: number)
     end
 end
 
+local function devSkip(self: Game, targetFloor: number)
+    resetGame(self)
+    if targetFloor <= 1 then
+        return
+    end
+    for _, br in self.breakers do
+        br.on = true
+        br.leverAnim = 1
+        for _, b in self.boxes do
+            if b.mat == MAT.led + br.ledIdx then
+                b.flag = 1
+            end
+        end
+    end
+    self.breakersOn = #self.breakers
+    self.signOn = true
+    self.doorUnlocked = true
+    self.doorOpen = true
+    shrinkTagged(self, "door", false)
+    if targetFloor == 2 then
+        self.pos = v3(46.5, 0, 22.4)
+        self.yaw = math.pi
+        self.pitch = 0
+        self.flashOn = true
+        self.flashRaise = 1
+        return
+    end
+    -- Target Floor 3: unlock all Floor 2 escape locks and position at Floor 3 threshold
+    self.puz.fuseCoverOpen = true
+    self.puz.fuseInserted = true
+    self.puz.workshopUnlocked = true
+    self.puz.closetOpen = true
+    self.puz.safeOpen = true
+    self.puz.escapeChainCut = true
+    self.puz.escapePlanksRemoved = true
+    self.puz.deadboltUnlocked = true
+    self.puz.escapeOpen = true
+    shrinkTagged(self, "fuseCover", false)
+    shrinkTagged(self, "wsChain", false)
+    shrinkTagged(self, "wsDoor", false)
+    shrinkTagged(self, "closetPlank", true)
+    shrinkTagged(self, "safeDoor", true)
+    shrinkTagged(self, "escapeChain", false)
+    shrinkTagged(self, "escapePlank", false)
+    shrinkTagged(self, "escapeDeadbolt", false)
+    shrinkTagged(self, "escapeDoor", false)
+    for _, b in self.boxes do
+        if b.tag == "fuseCore" then
+            b.x, b.y, b.z = 34.8, FLOOR_H + 1.25, 26.72
+            b.sx, b.sy, b.sz = 0.14, 0.22, 0.10
+        elseif b.tag == "escapeSign" then
+            b.flag = 3
+        end
+    end
+    local wp2 = self.waypoints2[1]
+    if self.monsters[1] ~= nil and wp2 ~= nil then
+        local m1 = self.monsters[1]
+        m1.pos = v3(wp2.x, wp2.y, wp2.z)
+        m1.progPos = v3(wp2.x, wp2.y, wp2.z)
+        m1.target = v3(wp2.x, wp2.y, wp2.z)
+        m1.state = MSTATE.patrol
+    end
+    self.pos = v3(37.5, FLOOR_H, 27.3)
+    self.yaw = 0
+    self.pitch = 0
+    self.flashOn = true
+    self.flashRaise = 1
+end
+
 function L3.draw(self: Game, renderer: Renderer)
     if self.phase == PHASE.play then
         L3.drawPlay(self, renderer)
@@ -6831,6 +6652,20 @@ function L3.keyboardEvent(self: Game, event: KeyboardEvent): boolean
         end
     elseif key == KEY.esc then
         L3.pauseGame(self)
+    elseif self.devMode then
+        if key == KEY.k1 then
+            devSkip(self, 1)
+        elseif key == KEY.k2 then
+            devSkip(self, 2)
+        elseif key == KEY.k3 then
+            devSkip(self, 3)
+        elseif key == KEY.n then
+            if not self.doorOpen then
+                devSkip(self, 2)
+            else
+                devSkip(self, 3)
+            end
+        end
     end
     return true
 end
