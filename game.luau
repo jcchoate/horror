@@ -246,6 +246,9 @@ type Game = {
     doorUnlocked: boolean,
     breakersOn: number,
     signOn: boolean,
+    checkpointLevel: number,
+    cpDoorOpen: boolean,
+    cpNoticeT: number,
     keys: { [number]: boolean },
 
     -- GPU scene (scene.wgsl): the GPU resources are built in init and
@@ -353,6 +356,8 @@ type Game = {
     tWin: { Text },
     tPause: { Text },
     tFlick: Text,
+    tCpNotice: Text,
+    tCpDeath: { Text },
     vign: Paint,
     vign2: Paint,
     slatPaint: Paint,
@@ -3867,7 +3872,8 @@ local function newGame(): Game
             escapeChainCut = false, escapePlanksRemoved = false, deadboltUnlocked = false, escapeOpen = false,
             l3VentOpen = false, l3CageOpen = false, l3UtilityOpen = false, l3HatchOpen = false, l3ExitOpen = false,
         },
-        doorOpen = false, doorUnlocked = false, breakersOn = 0, signOn = false, keys = {},
+        doorOpen = false, doorUnlocked = false, breakersOn = 0, signOn = false,
+        checkpointLevel = 1, cpDoorOpen = false, cpNoticeT = 0, keys = {},
         canvas = nil, depthTex = nil, depthView = nil,
         vbufO = nil, vbufE = nil, uboBuf = nil, bindGroup = nil,
         pipeO = nil, pipeE = nil, pipeM = nil, pipeS = nil,
@@ -3905,6 +3911,7 @@ local function newGame(): Game
         tKeycardText = Text.new(), tKeycardKey = "",
         tGlowText = Text.new(), tGlowKey = "",
         tMenu = {}, tDeath = {}, tWin = {}, tPause = {}, tFlick = Text.new(),
+        tCpNotice = Text.new(), tCpDeath = {},
         vign = Paint.with({ color = Color.rgb(0, 0, 0), style = 'fill' }),
         vign2 = Paint.with({ color = Color.rgb(0, 0, 0), style = 'fill' }),
         slatPaint = Paint.with({ color = Color.rgb(0, 0, 0), style = 'fill' }),
@@ -3922,8 +3929,8 @@ local function newGame(): Game
     }
 end
 
--- begin (or restart) a run
-local function resetGame(self: Game)
+-- begin (or restart) a run; keepCheckpoint restores unlocked level progression while resetting items to spawn
+local function resetGame(self: Game, keepCheckpoint: boolean?)
     self.pos = v3(4.5, 0, 13.5)
     self.yaw = 0
     self.pitch = 0
@@ -4099,6 +4106,13 @@ local function resetGame(self: Game)
     -- re-baseline the mouse so a stale pointer position can't twitch the camera
     self.lastPointerX = nil
     self.lastPointerY = nil
+    self.cpNoticeT = 0
+    if not keepCheckpoint then
+        self.checkpointLevel = 1
+        self.cpDoorOpen = false
+    elseif self.checkpointLevel >= 2 then
+        L3.applyLevelUnlocks(self, self.checkpointLevel, self.cpDoorOpen)
+    end
 end
 
 
@@ -4161,6 +4175,12 @@ local function buildHud(self: Game)
         makeText(self, "P A U S E D", 64, Color.rgb(215, 205, 180)),
         makeText(self, "PRESS ESC OR SPACE TO RESUME", 28, Color.rgb(220, 210, 180)),
         makeText(self, "PRESS R TO RESTART", 22, dim),
+    }
+    self.tCpNotice = makeText(self, "CHECKPOINT SAVED", 24, green)
+    self.tCpDeath = {
+        makeText(self, "CHECKPOINT: LEVEL 2 UNLOCKED", 24, green),
+        makeText(self, "CHECKPOINT: LEVEL 3 UNLOCKED", 24, green),
+        makeText(self, "PRESS SPACE TO RESPAWN AT CHECKPOINT", 24, dim),
     }
 
     -- fear vignette: transparent centre, dark red edges (repositioned per frame)
@@ -5456,6 +5476,58 @@ local function shrinkTagged(self: Game, tag: string, clearCollide: boolean)
     end
 end
 
+-- Apply progression state up to unlocked level (shared by checkpoint respawn & devSkip)
+function L3.applyLevelUnlocks(self: Game, level: number, openStairDoor: boolean)
+    if level < 2 then
+        return
+    end
+    for _, br in self.breakers do
+        br.on = true
+        br.leverAnim = 1
+        for _, b in self.boxes do
+            if b.mat == MAT.led + br.ledIdx then
+                b.flag = 1
+            end
+        end
+    end
+    self.breakersOn = #self.breakers
+    self.signOn = true
+    self.doorUnlocked = true
+    if openStairDoor or level >= 3 then
+        self.doorOpen = true
+        shrinkTagged(self, "door", false)
+    end
+    if level < 3 then
+        return
+    end
+    self.puz.fuseCoverOpen = true
+    self.puz.fuseInserted = true
+    self.puz.workshopUnlocked = true
+    self.puz.closetOpen = true
+    self.puz.safeOpen = true
+    self.puz.escapeChainCut = true
+    self.puz.escapePlanksRemoved = true
+    self.puz.deadboltUnlocked = true
+    self.puz.escapeOpen = true
+    shrinkTagged(self, "fuseCover", false)
+    shrinkTagged(self, "wsChain", false)
+    shrinkTagged(self, "wsDoor", false)
+    shrinkTagged(self, "closetPlank", true)
+    shrinkTagged(self, "safeDoor", true)
+    shrinkTagged(self, "escapeChain", false)
+    shrinkTagged(self, "escapePlank", false)
+    shrinkTagged(self, "escapeDeadbolt", false)
+    shrinkTagged(self, "escapeDoor", false)
+    for _, b in self.boxes do
+        if b.tag == "fuseCore" then
+            b.x, b.y, b.z = 34.8, FLOOR_H + 1.25, 26.72
+            b.sx, b.sy, b.sz = 0.14, 0.22, 0.10
+        elseif b.tag == "escapeSign" then
+            b.flag = 3
+        end
+    end
+end
+
 local function dropHeldItem(self: Game, quiet: boolean?)
     local hid = self.heldItem
     if hid == 0 then
@@ -5522,6 +5594,10 @@ local function flipBreaker(self: Game, br: Breaker)
     if self.breakersOn >= 4 then
         self.signOn = true
         self.doorUnlocked = true
+        if self.checkpointLevel < 2 then
+            self.checkpointLevel = 2
+            self.cpNoticeT = 3.2
+        end
         sfxAt(self, "exitBuzzer", DOOR_X, DOOR_Z, 60, 0.4, 0) -- a distant buzzer
     end
 end
@@ -5691,6 +5767,7 @@ local function interactOrPrompt(self: Game, act: boolean): (string, string)
         if self.doorUnlocked then
             if act then
                 self.doorOpen = true
+                self.cpDoorOpen = true
                 sfxAt(self, "breakerClunk", DOOR_X, DOOR_Z, 14, 0.5, 0)
                 shrinkTagged(self, "door", false)
             end
@@ -5804,6 +5881,11 @@ local function interactOrPrompt(self: Game, act: boolean): (string, string)
         elseif escapeLocksCleared(self) == 4 then
             if act then
                 self.puz.escapeOpen = true
+                self.cpDoorOpen = true
+                if self.checkpointLevel < 3 then
+                    self.checkpointLevel = 3
+                    self.cpNoticeT = 3.2
+                end
                 shrinkTagged(self, "escapeDoor", false)
                 sfxAt(self, "exitBuzzer", 37.5, 27.0, 35, 0.7, FLOOR_H)
             end
@@ -6193,6 +6275,12 @@ function L3.drawPlay(self: Game, renderer: Renderer)
     if self.devMode then
         drawTextLeft(self.tDev, renderer, 26, 52)
     end
+    if self.cpNoticeT > 0 then
+        local a = clampN(self.cpNoticeT / 0.8, 0, 1)
+        renderer:modulateOpacity(a)
+        drawTextCentered(self.tCpNotice, renderer, w / 2, 26)
+        renderer:modulateOpacity(1)
+    end
 
     -- dynamic interaction prompt, lower centre
     local pStr, pTone = interactOrPrompt(self, false)
@@ -6333,9 +6421,13 @@ function L3.drawDead(self: Game, renderer: Renderer)
     else
         rect(self.blackRect, 0, 0, w, h)
         renderer:drawPath(self.blackRect, self.overlay)
-        drawTextCentered(self.tDeath[1], renderer, w / 2, h * 0.42)
+        drawTextCentered(self.tDeath[1], renderer, w / 2, h * 0.40)
+        if self.checkpointLevel >= 2 and self.tCpDeath[self.checkpointLevel - 1] ~= nil then
+            drawTextCentered(self.tCpDeath[self.checkpointLevel - 1], renderer, w / 2, h * 0.50)
+        end
         renderer:modulateOpacity(0.55 + 0.45 * math.sin(self.time * 2.2))
-        drawTextCentered(self.tDeath[2], renderer, w / 2, h * 0.58)
+        local retryText = if self.checkpointLevel >= 2 and self.tCpDeath[3] ~= nil then self.tCpDeath[3] else self.tDeath[2]
+        drawTextCentered(retryText, renderer, w / 2, h * 0.60)
         renderer:modulateOpacity(1)
     end
 end
@@ -6512,6 +6604,9 @@ function L3.advance(self: Game, seconds: number): boolean
         end
         updatePlayer(self, dt)
         updateMonster(self, dt)
+        if self.cpNoticeT > 0 then
+            self.cpNoticeT = math.max(0, self.cpNoticeT - dt)
+        end
         for _, br in self.breakers do
             if br.on and br.leverAnim < 1 then
                 br.leverAnim = math.min(1, br.leverAnim + dt * 6.5)
@@ -6556,24 +6651,11 @@ function L3.resize(self: Game, size: Vector, scale: number)
 end
 
 local function devSkip(self: Game, targetFloor: number)
-    resetGame(self)
+    resetGame(self, false)
     if targetFloor <= 1 then
         return
     end
-    for _, br in self.breakers do
-        br.on = true
-        br.leverAnim = 1
-        for _, b in self.boxes do
-            if b.mat == MAT.led + br.ledIdx then
-                b.flag = 1
-            end
-        end
-    end
-    self.breakersOn = #self.breakers
-    self.signOn = true
-    self.doorUnlocked = true
-    self.doorOpen = true
-    shrinkTagged(self, "door", false)
+    L3.applyLevelUnlocks(self, targetFloor, true)
     if targetFloor == 2 then
         self.pos = v3(46.5, 0, 22.4)
         self.yaw = math.pi
@@ -6581,33 +6663,6 @@ local function devSkip(self: Game, targetFloor: number)
         self.flashOn = true
         self.flashRaise = 1
         return
-    end
-    -- Target Floor 3: unlock all Floor 2 escape locks and position at Floor 3 threshold
-    self.puz.fuseCoverOpen = true
-    self.puz.fuseInserted = true
-    self.puz.workshopUnlocked = true
-    self.puz.closetOpen = true
-    self.puz.safeOpen = true
-    self.puz.escapeChainCut = true
-    self.puz.escapePlanksRemoved = true
-    self.puz.deadboltUnlocked = true
-    self.puz.escapeOpen = true
-    shrinkTagged(self, "fuseCover", false)
-    shrinkTagged(self, "wsChain", false)
-    shrinkTagged(self, "wsDoor", false)
-    shrinkTagged(self, "closetPlank", true)
-    shrinkTagged(self, "safeDoor", true)
-    shrinkTagged(self, "escapeChain", false)
-    shrinkTagged(self, "escapePlank", false)
-    shrinkTagged(self, "escapeDeadbolt", false)
-    shrinkTagged(self, "escapeDoor", false)
-    for _, b in self.boxes do
-        if b.tag == "fuseCore" then
-            b.x, b.y, b.z = 34.8, FLOOR_H + 1.25, 26.72
-            b.sx, b.sy, b.sz = 0.14, 0.22, 0.10
-        elseif b.tag == "escapeSign" then
-            b.flag = 3
-        end
     end
     local wp2 = self.waypoints2[1]
     if self.monsters[1] ~= nil and wp2 ~= nil then
@@ -6652,13 +6707,21 @@ function L3.keyboardEvent(self: Game, event: KeyboardEvent): boolean
         if key == KEY.esc or key == KEY.space or key == KEY.enter then
             L3.resumeGame(self)
         elseif key == KEY.r then
-            resetGame(self)
+            resetGame(self, false)
         end
         return true
     end
-    if self.phase == PHASE.menu or self.phase == PHASE.dead or self.phase == PHASE.won then
+    if self.phase == PHASE.dead then
         if key == KEY.space or key == KEY.enter then
-            resetGame(self)
+            resetGame(self, true)
+        elseif key == KEY.r then
+            resetGame(self, false)
+        end
+        return true
+    end
+    if self.phase == PHASE.menu or self.phase == PHASE.won then
+        if key == KEY.space or key == KEY.enter then
+            resetGame(self, false)
         end
         return true
     end
