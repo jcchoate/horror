@@ -4967,40 +4967,17 @@ local function senseLight(self: Game, pd: number, losPlayer: boolean): (number, 
     return rate, bestLx, bestLz
 end
 
--- a random waypoint across accessible floors, strongly preferring the player's current zone
+-- Pick a patrol waypoint across the two active levels where the player is:
+--   Player on L1/L2 -> roam L1 & L2; Player on L3 -> roam L3 & L2.
+-- Monsters stay on their current floor for multiple stops before crossing stairs so they never follow the player up/down stairs unless actively pursuing.
 local function pickWaypoint(self: Game, minDistOpt: number?, monIdOpt: number?): Vec3
-    local minD = minDistOpt or 4.0
+    local minD = minDistOpt or 5.0
     local monId = monIdOpt or 1
     local pFloor = floorForY(self.pos.y)
     local pZone = if pFloor == 1 then 1 elseif self.pos.z >= 27.0 then 3 else 2
-    local wp = self.waypoints
-    if monId == 2 then
-        if not self.puz.escapeOpen or #self.waypoints3 == 0 then
-            wp = self.waypoints3
-        elseif pZone == 3 then
-            wp = if math.random() < 0.88 or #self.waypoints2 == 0 then self.waypoints3 else self.waypoints2
-        elseif pZone == 2 then
-            wp = if math.random() < 0.72 and #self.waypoints2 > 0 then self.waypoints2 else self.waypoints3
-        elseif self.doorOpen and #self.waypoints > 0 then
-            local r = math.random()
-            wp = if r < 0.45 then self.waypoints elseif r < 0.80 and #self.waypoints2 > 0 then self.waypoints2 else self.waypoints3
-        else
-            wp = if #self.waypoints2 > 0 and math.random() < 0.5 then self.waypoints2 else self.waypoints3
-        end
-    else
-        if not self.doorOpen then
-            wp = self.waypoints
-        elseif pZone == 3 and self.puz.escapeOpen and #self.waypoints3 > 0 then
-            wp = if math.random() < 0.80 or #self.waypoints2 == 0 then self.waypoints3 else self.waypoints2
-        elseif pZone == 2 and #self.waypoints2 > 0 then
-            wp = if math.random() < 0.75 then self.waypoints2 else self.waypoints
-        elseif #self.waypoints2 > 0 and math.random() < 0.30 then
-            wp = self.waypoints2
-        end
-    end
-    if #wp == 0 then
-        return self.mpos
-    end
+    local mFloor = floorForY(self.mpos.y)
+    local mZone = if mFloor == 1 then 1 elseif self.mpos.z >= 27.0 then 3 else 2
+
     local otherM: Monster? = nil
     for _, om in self.monsters do
         if om.id ~= monId then
@@ -5008,7 +4985,59 @@ local function pickWaypoint(self: Game, minDistOpt: number?, monIdOpt: number?):
             break
         end
     end
-    local maxD = if wp == self.waypoints3 then 42 else 26
+    local otherZone = 0
+    if otherM ~= nil then
+        local oFl = floorForY(otherM.pos.y)
+        otherZone = if oFl == 1 then 1 elseif otherM.pos.z >= 27.0 then 3 else 2
+    end
+
+    local zoneA, zoneB = 1, 2
+    if monId == 2 and not self.puz.escapeOpen then
+        zoneA, zoneB = 3, 3
+    elseif monId == 1 and not self.doorOpen then
+        zoneA, zoneB = 1, 1
+    elseif pZone == 3 and self.puz.escapeOpen then
+        zoneA, zoneB = 3, 2
+    elseif self.doorOpen then
+        zoneA, zoneB = 1, 2
+    else
+        zoneA, zoneB = 1, 1
+    end
+
+    local function zoneWps(z: number): { Vec3 }
+        if z == 3 and #self.waypoints3 > 0 then
+            return self.waypoints3
+        elseif z == 2 and #self.waypoints2 > 0 then
+            return self.waypoints2
+        end
+        return self.waypoints
+    end
+
+    local targetZone = zoneA
+    if zoneA ~= zoneB then
+        if mZone == zoneA or mZone == zoneB then
+            local altZone = if mZone == zoneA then zoneB else zoneA
+            -- Stay on current floor most of the time (~72%, or ~58% if partner is already here) so monsters don't ping-pong the stairs
+            local crossChance = if otherZone == mZone then 0.42 else 0.28
+            targetZone = if math.random() < crossChance then altZone else mZone
+        else
+            -- Currently outside the two active zones (e.g. player climbed to L3 while monster was in L1): move into the active pair
+            if otherZone == zoneA then
+                targetZone = zoneB
+            elseif otherZone == zoneB then
+                targetZone = zoneA
+            else
+                targetZone = if math.random() < 0.62 then zoneA else zoneB
+            end
+        end
+    end
+
+    local wp = zoneWps(targetZone)
+    if #wp == 0 then
+        return self.mpos
+    end
+    local crossZone = targetZone ~= mZone
+    local maxD = if crossZone then 95 elseif wp == self.waypoints3 then 42 else 28
     local forTries = 0
     repeat
         local w = wp[math.random(1, #wp)]
@@ -5019,7 +5048,7 @@ local function pickWaypoint(self: Game, minDistOpt: number?, monIdOpt: number?):
             return w
         end
         forTries += 1
-    until forTries > 34
+    until forTries > 40
     return wp[math.random(1, #wp)]
 end
 
@@ -5097,7 +5126,6 @@ local function moveMonster(self: Game, dir: number, speed: number, dt: number, c
                 dr.bashT += dt
                 if dr.bashT >= bashNeed then
                     toggleIntDoor(self, dr, true, false)
-                    loudSound(self, dr.pos.x, dr.pos.z, 18, dr.pos.y)
                 end
             else
                 dr.bashT = math.max(0, dr.bashT - dt * 0.5)
@@ -5235,9 +5263,12 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
     if self.mstate == MSTATE.patrol then
         local td = dist2(self.mpos.x, self.mpos.z, self.mtarget.x, self.mtarget.z)
         local tSame = math.abs(self.mpos.y - self.mtarget.y) < 1.2
-        if (td < 0.8 and tSame) or self.mstateT > 16 then
+        local tZone = if floorForY(self.mtarget.y) == 1 then 1 elseif self.mtarget.z >= 27.0 then 3 else 2
+        local mZone = if floorForY(self.mpos.y) == 1 then 1 elseif self.mpos.z >= 27.0 then 3 else 2
+        local patTimeout = if tSame and tZone == mZone then 18.0 else 42.0
+        if (td < 0.8 and tSame) or self.mstateT > patTimeout then
             if self.mstateT > 2.5 then
-                self.mtarget = pickWaypoint(self, 4.0, m.id)
+                self.mtarget = pickWaypoint(self, 5.0, m.id)
                 self.mstateT = 0
             end
         else
