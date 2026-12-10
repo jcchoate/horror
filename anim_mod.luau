@@ -208,11 +208,13 @@ Anim.playerRig = {
     } :: { [number]: boolean },
 }
 
--- First-person Remy full-body pose (armless): Walking.fbx lower body & subtle downward pitch lean
-function Anim.evalPlayer(bones: { AnimBone }, world: { Mat4 }, skin: { Mat4 }, uboStag: buffer,
-    wClip: AnimClip?, walkT: number, pitch: number, walkBobAmp: number, walkBobPhase: number)
-    local pb = Anim.playerRig.PB
-    local downK = clampN((-pitch - 0.55) / 0.75, 0, 1)
+-- Shared Remy armature evaluator: local FPS (pitch torso lean, legs only) or remote 3P (full body + head + raised hands)
+local function evalRemyArmature(bones: { AnimBone }, world: { Mat4 }, skin: { Mat4 }, uboStag: buffer,
+    wClip: AnimClip?, walkT: number, pitch: number, walkBobAmp: number, walkBobPhase: number,
+    isRemote: boolean, flashRaise: number, itemRaise: number)
+    local rig = Anim.playerRig
+    local pb = rig.PB
+    local downK = if isRemote then 0 else clampN((-pitch - 0.55) / 0.75, 0, 1)
     local wAmp = clampN(walkBobAmp, 0, 1)
     local sPh, cPh = math.sin(walkBobPhase), math.cos(walkBobPhase)
 
@@ -240,6 +242,12 @@ function Anim.evalPlayer(bones: { AnimBone }, world: { Mat4 }, skin: { Mat4 }, u
     local rFoot = -0.16 * wAmp * cPh
     local hipYaw = 0.05 * wAmp * sPh
 
+    local fR, rR = clampN(flashRaise, 0, 1), clampN(itemRaise, 0, 1)
+    local lSwayP, rSwayP, swayY = 0.045 * wAmp * sPh, -0.045 * wAmp * sPh, 0.03 * wAmp * cPh
+    local lCurl, rCurl = lerp(0.28, 1.05, fR), lerp(0.28, 1.05, rR)
+    local lThmCurl, rThmCurl = lerp(-0.15, -0.55, fR), lerp(0.15, 0.55, rR)
+    local pitchAim = clampN(pitch, -0.85, 0.85)
+
     local tmp = Mat4.identity()
     for i = 1, #bones do
         local b = bones[i]
@@ -263,6 +271,48 @@ function Anim.evalPlayer(bones: { AnimBone }, world: { Mat4 }, skin: { Mat4 }, u
             if math.abs(hipYaw) > 1e-4 or downK > 0.005 then
                 delta = Anim.axisAngleMat4(b.axX, -0.14 * downK) * Anim.axisAngleMat4(b.axY, -hipYaw * 0.45)
             end
+        elseif isRemote and (i == pb.neck or i == pb.head) then
+            delta = Anim.axisAngleMat4(b.axX, -pitchAim * 0.35)
+        elseif isRemote and (i == pb.lShoulder or i == pb.lUpperArm or i == pb.lForearm or i == pb.lHand) then
+            local role = if i == pb.lShoulder then 1 elseif i == pb.lUpperArm then 2 elseif i == pb.lForearm then 3 else 4
+            if fR > 0.02 then
+                local aimX = if role == 2 then -pitchAim * 0.65 else 0
+                delta = Anim.armSideDelta(b, role, fR, lSwayP + aimX, swayY, 1)
+            else
+                -- Natural relaxed hanging arms that swing slightly during walking (never T-pose)
+                local hangWalk = if hasWalk and wAmp > 0.01 then sampleWalkDelta(i, wAmp) else nil
+                if role == 1 then
+                    delta = Anim.armEuler(b, -0.05, 0, 0.14)
+                elseif role == 2 then
+                    local rest = Anim.armEuler(b, -0.10 + 0.22 * wAmp * sPh, 0.10, 1.18)
+                    delta = if hangWalk ~= nil then Anim.blendDelta(rest, hangWalk, 0.35 * wAmp) else rest
+                elseif role == 3 then
+                    delta = Anim.armEuler(b, 0.08, 0.18, -0.18)
+                else
+                    delta = Anim.armEuler(b, 0.0, 0.0, 0.08)
+                end
+            end
+        elseif isRemote and (i == pb.rShoulder or i == pb.rUpperArm or i == pb.rForearm or i == pb.rHand) then
+            local role = if i == pb.rShoulder then 1 elseif i == pb.rUpperArm then 2 elseif i == pb.rForearm then 3 else 4
+            if rR > 0.02 then
+                delta = Anim.armSideDelta(b, role, rR, rSwayP, swayY, -1)
+            else
+                local hangWalk = if hasWalk and wAmp > 0.01 then sampleWalkDelta(i, wAmp) else nil
+                if role == 1 then
+                    delta = Anim.armEuler(b, -0.05, 0, -0.14)
+                elseif role == 2 then
+                    local rest = Anim.armEuler(b, -0.10 - 0.22 * wAmp * sPh, -0.10, -1.18)
+                    delta = if hangWalk ~= nil then Anim.blendDelta(rest, hangWalk, 0.35 * wAmp) else rest
+                elseif role == 3 then
+                    delta = Anim.armEuler(b, 0.08, -0.18, 0.18)
+                else
+                    delta = Anim.armEuler(b, 0.0, 0.0, -0.08)
+                end
+            end
+        elseif isRemote and rig.lThumb[i] then delta = Anim.axisAngleMat4(b.axY, lThmCurl)
+        elseif isRemote and rig.lFinger[i] then delta = Anim.axisAngleMat4(b.axZ, lCurl)
+        elseif isRemote and rig.rThumb[i] then delta = Anim.axisAngleMat4(b.axY, rThmCurl)
+        elseif isRemote and rig.rFinger[i] then delta = Anim.axisAngleMat4(b.axZ, -rCurl)
         elseif i == pb.lThigh or i == pb.rThigh or i == pb.lShin or i == pb.rShin
             or i == pb.lFoot or i == pb.rFoot or i == pb.lToe or i == pb.rToe then
             if hasWalk then
@@ -285,6 +335,19 @@ function Anim.evalPlayer(bones: { AnimBone }, world: { Mat4 }, skin: { Mat4 }, u
         Mat4.multiplyAffine(skin[i], world[i], b.ibm)
         skin[i]:writeToBuffer(uboStag, 32 + (i - 1) * 64)
     end
+end
+
+-- First-person Remy full-body pose (armless): Walking.fbx lower body & subtle downward pitch lean
+function Anim.evalPlayer(bones: { AnimBone }, world: { Mat4 }, skin: { Mat4 }, uboStag: buffer,
+    wClip: AnimClip?, walkT: number, pitch: number, walkBobAmp: number, walkBobPhase: number)
+    evalRemyArmature(bones, world, skin, uboStag, wClip, walkT, pitch, walkBobAmp, walkBobPhase, false, 0, 0)
+end
+
+-- Third-person partner Remy pose: complete connected head, arms, torso & legs with light/item raises
+function Anim.evalRemotePlayer(bones: { AnimBone }, world: { Mat4 }, skin: { Mat4 }, uboStag: buffer,
+    wClip: AnimClip?, walkT: number, pitch: number, walkBobAmp: number, walkBobPhase: number,
+    flashRaise: number, itemRaise: number)
+    evalRemyArmature(bones, world, skin, uboStag, wClip, walkT, pitch, walkBobAmp, walkBobPhase, true, flashRaise, itemRaise)
 end
 
 function Anim.armEuler(b: AnimBone, x: number, y: number, z: number): Mat4

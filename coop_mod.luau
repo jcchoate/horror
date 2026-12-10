@@ -1,0 +1,1599 @@
+-- Co-op map layouts, Floor 1/2/3 geometry builders, navgrid baking & network state codec
+
+local CoopMod: any = {}
+local OPS: any = {}
+
+local CELL = 3
+local WALLH = 3.0
+local FLOOR_H = 3.6
+local MON_R = 0.45
+local NAV_STEP = 0.5
+local NAV_W, NAV_H = 132, 250
+local NAV_CELLS = NAV_W * NAV_H
+
+local GATE_TAG_ID: { [string]: number } = {
+    door = 1, wsDoor = 2, escapeDoor = 3, l3UtilityDoor = 4,
+    l3CageDoor = 5, l3VentDoor = 6, l3HatchDoor = 7, l3ExitDoor = 8,
+}
+
+-- Floor 1 solo rooms as { colStart, rowStart, colEnd, rowEnd }
+CoopMod.SOLO_ROOMS = {
+    { 1, 1, 4, 4 },   -- C1 (spawn)
+    { 6, 1, 8, 3 },   -- R1
+    { 10, 1, 13, 3 }, -- R2
+    { 1, 5, 4, 7 },   -- C2
+    { 6, 5, 8, 8 },   -- E
+    { 10, 5, 13, 8 }, -- R3
+}
+
+CoopMod.SOLO_DOORS = {
+    { 5, 2 }, { 9, 2 }, { 11, 4 }, { 9, 6 }, { 5, 6 }, { 14, 7 },
+}
+
+CoopMod.SOLO_FLOOR2_ROOMS = {
+    { 10, 5, 13, 8 }, -- Main Foyer
+    { 10, 1, 13, 3 }, -- Maintenance Workshop
+    { 6, 5, 8, 6 },   -- Guest Bedroom
+    { 6, 1, 8, 3 },   -- Study / Director's Office
+    { 6, 8, 8, 8 },   -- Boiler Corridor
+}
+
+CoopMod.SOLO_FLOOR2_DOORS = {
+    { 14, 5 }, { 11, 4 }, { 9, 5 }, { 7, 4 }, { 7, 7 }, { 9, 8 }, { 12, 9 },
+}
+
+CoopMod.SOLO_L3_RECTS = {
+    { 12, 9, 12, 35 },  -- Long flooded spine corridor + Exit Airlock
+    { 11, 13, 12, 15 }, -- Spine Hub A
+    { 11, 24, 12, 26 }, -- Spine Hub B
+    { 3, 10, 4, 11 },   -- Utility Closet
+    { 6, 10, 9, 15 },   -- Room 1: West Archive (north-east)
+    { 3, 13, 5, 15 },   -- Room 1: West Archive (south-west wing)
+    { 5, 16, 5, 17 },   -- West Bypass
+    { 14, 11, 17, 15 }, -- Room 2: East Generator Bay
+    { 16, 17, 17, 18 }, -- Chained Cage
+    { 14, 16, 14, 21 }, -- East Catwalk Bypass
+    { 4, 18, 9, 25 },   -- Room 3: West Submerged Cafeteria
+    { 2, 21, 2, 24 },   -- Screwed Service Vent
+    { 14, 22, 17, 31 }, -- Room 4: East Pump Gallery
+    { 6, 26, 6, 27 },   -- SW Bypass
+    { 6, 28, 10, 33 },  -- Room 5: South Security Vault
+    { 3, 30, 4, 33 },   -- Bolted Pressure Hatch Vault
+}
+
+CoopMod.SOLO_L3_DOORS = {
+    { 5, 11 },
+    { 10, 11 }, { 11, 11 }, { 10, 14 },
+    { 13, 12 }, { 13, 15 },
+    { 16, 16 },
+    { 10, 20 }, { 11, 20 }, { 10, 24 },
+    { 3, 23 },
+    { 13, 23 }, { 13, 30 },
+    { 11, 29 }, { 11, 32 },
+    { 5, 31 },
+}
+
+CoopMod.COOP_F1_ROOMS = {
+    { 1, 6, 5, 9 },   -- SW Spawn Hall
+    { 1, 1, 5, 4 },   -- NW Archive Wing
+    { 7, 1, 11, 3 },  -- N Lab
+    { 7, 5, 11, 7 },  -- Central Atrium
+    { 7, 9, 11, 10 }, -- S Gallery Loop
+    { 13, 1, 17, 4 }, -- NE Power Hall (Stairwell Door at 18,2)
+    { 13, 6, 17, 9 }, -- SE Storage Bay
+}
+
+CoopMod.COOP_F1_DOORS = {
+    { 3, 5 },
+    { 6, 2 }, { 6, 6 }, { 6, 9 },
+    { 9, 4 }, { 9, 8 },
+    { 12, 2 }, { 12, 6 }, { 12, 9 },
+    { 15, 5 },
+    { 18, 2 }, -- NE Power -> Stairwell lower landing (19, 2)
+}
+
+CoopMod.COOP_F2_ROOMS = {
+    { 13, 4, 17, 7 }, -- East Foyer (from Stairwell 18, 5)
+    { 13, 1, 17, 2 }, -- NE Chained Workshop (behind 15, 3)
+    { 7, 1, 11, 3 },  -- N Dormitory (Boarded Closet)
+    { 1, 1, 5, 4 },   -- NW Director's Office (Iron Safe)
+    { 1, 6, 5, 9 },   -- SW Pump Annex
+    { 7, 5, 11, 10 }, -- South Escape Gallery (Escape Door at 9, 11)
+}
+
+CoopMod.COOP_F2_DOORS = {
+    { 18, 5 }, { 15, 3 }, { 12, 5 }, { 12, 2 }, { 9, 4 }, { 6, 2 }, { 3, 5 }, { 6, 8 }, { 9, 11 },
+}
+
+CoopMod.COOP_L3_RECTS = {
+    { 9, 11, 9, 40 },   -- Flooded Spine + Exit Airlock (row 40 behind l3ExitDoor)
+    { 8, 16, 10, 18 },  -- Spine Hub A
+    { 8, 26, 10, 28 },  -- Spine Hub B
+    { 8, 35, 10, 38 },  -- Exit Foyer (dual exit terminals flanking 9,39)
+    { 1, 14, 2, 16 },   -- Utility Closet (behind l3UtilityDoor at 3,15)
+    { 4, 13, 7, 18 },   -- West Turbine Hall
+    { 4, 20, 7, 27 },   -- West Flooded Cafeteria
+    { 1, 22, 2, 25 },   -- Screwed Service Vent (behind l3VentDoor at 3,24)
+    { 4, 29, 7, 36 },   -- South-West Archive Vault
+    { 1, 32, 2, 35 },   -- Bolted Hatch Vault (behind l3HatchDoor at 3,33)
+    { 11, 12, 16, 17 }, -- East Generator Hall
+    { 14, 19, 16, 21 }, -- Chained Cage (behind l3CageDoor at 15,18)
+    { 11, 18, 12, 24 }, -- East Catwalk Bypass
+    { 11, 25, 16, 31 }, -- East Pump Gallery
+    { 11, 33, 15, 38 }, -- South-East Locker & Relay Wing
+}
+
+CoopMod.COOP_L3_DOORS = {
+    { 3, 15 }, { 8, 14 }, { 5, 19 }, { 3, 24 }, { 8, 22 }, { 5, 28 }, { 8, 31 },
+    { 3, 33 }, { 10, 14 }, { 15, 18 }, { 13, 26 }, { 10, 28 }, { 13, 32 }, { 10, 34 },
+}
+
+local function v3(x: number, y: number, z: number): { x: number, y: number, z: number }
+    return { x = x, y = y, z = z }
+end
+
+function CoopMod.bind(ops: any)
+    OPS = ops
+end
+
+function CoopMod.cellCenter(c: number, r: number): (number, number)
+    return c * CELL + CELL / 2, r * CELL + CELL / 2
+end
+
+function CoopMod.inRectList(c: number, r: number, rects: { { number } }): boolean
+    for _, rm in rects do
+        if c >= rm[1] and c <= rm[3] and r >= rm[2] and r <= rm[4] then
+            return true
+        end
+    end
+    return false
+end
+
+function CoopMod.inPairList(c: number, r: number, pairs: { { number } }): boolean
+    for _, d in pairs do
+        if d[1] == c and d[2] == r then
+            return true
+        end
+    end
+    return false
+end
+
+function CoopMod.isOpenCell1(self: any, c: number, r: number): boolean
+    if self.cfg.coop then
+        return CoopMod.inRectList(c, r, CoopMod.COOP_F1_ROOMS) or CoopMod.inPairList(c, r, CoopMod.COOP_F1_DOORS)
+    end
+    return CoopMod.inRectList(c, r, CoopMod.SOLO_ROOMS) or CoopMod.inPairList(c, r, CoopMod.SOLO_DOORS)
+end
+
+function CoopMod.isOpenCell2(self: any, c: number, r: number): boolean
+    if self.cfg.coop then
+        return CoopMod.inRectList(c, r, CoopMod.COOP_F2_ROOMS) or CoopMod.inPairList(c, r, CoopMod.COOP_F2_DOORS)
+    end
+    return CoopMod.inRectList(c, r, CoopMod.SOLO_FLOOR2_ROOMS) or CoopMod.inPairList(c, r, CoopMod.SOLO_FLOOR2_DOORS)
+end
+
+function CoopMod.isOpenL3(self: any, c: number, r: number): boolean
+    if self.cfg.coop then
+        return r >= 11 and (CoopMod.inRectList(c, r, CoopMod.COOP_L3_RECTS) or CoopMod.inPairList(c, r, CoopMod.COOP_L3_DOORS))
+    end
+    return r >= 9 and (CoopMod.inRectList(c, r, CoopMod.SOLO_L3_RECTS) or CoopMod.inPairList(c, r, CoopMod.SOLO_L3_DOORS))
+end
+
+function CoopMod.makeCfg(coop: boolean): any
+    if not coop then
+        return {
+            coop = false,
+            f1MapW = 16, f1MapH = 10, l3MaxR = 35, l3MaxC = 18,
+            maxX = 56.5, maxZ = 107.5,
+            stairCol = 15, stairPartCol = 14, stairDoorRow = 7, stairUpperDoorRow = 5,
+            stairDir = -1, stairX = 46.5, stairZLo = 21.0, stairZHi = 16.2,
+            stairZoneXMin = 44.8, stairZoneZMin = 15.0, stairZoneZMax = 24.0,
+            stairBridgeLowZ = 42, stairBridgeHiZ = 41, stairBridgeXMin = 91, stairBridgeXMax = 95,
+            f2SplitZ = 27.0,
+            spawn1 = v3(4.5, 0, 13.5), spawn2 = v3(4.5, 0, 13.5),
+            breakerGoal = 4, keycardGoal = 8,
+            doorPos = v3(43.5, 1.3, 22.5),
+            escapePos = v3(37.5, FLOOR_H + 1.3, 27.0),
+            fuseBoxPos = v3(34.8, FLOOR_H + 1.25, 26.82), fuseBoxYaw = math.pi,
+            fuseCorePos = v3(34.8, FLOOR_H + 1.25, 26.72), fuseWallZ = 26.94,
+            wsDoorPos = v3(34.5, FLOOR_H + 1.3, 13.5), wsHoriz = true,
+            closetPos = v3(18.85, FLOOR_H + 1.1, 18.0),
+            safePos = v3(20.0, FLOOR_H + 0.55, 4.02),
+            escapeChainPos = v3(37.5, FLOOR_H + 1.15, 26.78),
+            escapeDeadboltPos = v3(38.62, FLOOR_H + 1.24, 26.86),
+            escapePlankPos = v3(37.5, FLOOR_H + 1.18, 26.80),
+            l3UtilityPos = v3(16.5, FLOOR_H + 1.3, 34.5), l3UtilityHoriz = false,
+            l3CagePos = v3(49.5, FLOOR_H + 1.3, 49.5), l3CageHoriz = true,
+            l3VentPos = v3(10.5, FLOOR_H + 1.3, 70.5), l3VentHoriz = false,
+            l3HatchPos = v3(16.5, FLOOR_H + 1.3, 94.5), l3HatchHoriz = false,
+            l3ExitPos = v3(37.5, FLOOR_H + 1.3, 105.0), l3ExitWinZ = 105.2,
+            swStair = {}, swEscape = {}, swExit = {},
+        }
+    end
+    return {
+        coop = true,
+        f1MapW = 20, f1MapH = 12, l3MaxR = 40, l3MaxC = 17,
+        maxX = 62.5, maxZ = 122.5,
+        stairCol = 19, stairPartCol = 18, stairDoorRow = 2, stairUpperDoorRow = 5,
+        stairDir = 1, stairX = 58.5, stairZLo = 9.0, stairZHi = 13.8,
+        stairZoneXMin = 56.8, stairZoneZMin = 6.0, stairZoneZMax = 16.5,
+        stairBridgeLowZ = 17, stairBridgeHiZ = 18, stairBridgeXMin = 115, stairBridgeXMax = 119,
+        f2SplitZ = 33.0,
+        spawn1 = v3(4.5, 0, 22.5), spawn2 = v3(5.8, 0, 24.5),
+        breakerGoal = 6, keycardGoal = 12,
+        doorPos = v3(55.5, 1.3, 7.5),
+        escapePos = v3(28.5, FLOOR_H + 1.3, 33.0),
+        fuseBoxPos = v3(25.8, FLOOR_H + 1.25, 32.82), fuseBoxYaw = math.pi,
+        fuseCorePos = v3(25.8, FLOOR_H + 1.25, 32.72), fuseWallZ = 32.94,
+        wsDoorPos = v3(46.5, FLOOR_H + 1.3, 10.5), wsHoriz = true,
+        closetPos = v3(21.45, FLOOR_H + 1.1, 10.5),
+        safePos = v3(5.0, FLOOR_H + 0.55, 4.02),
+        escapeChainPos = v3(28.5, FLOOR_H + 1.15, 32.78),
+        escapeDeadboltPos = v3(29.62, FLOOR_H + 1.24, 32.86),
+        escapePlankPos = v3(28.5, FLOOR_H + 1.18, 32.80),
+        l3UtilityPos = v3(10.5, FLOOR_H + 1.3, 46.5), l3UtilityHoriz = false,
+        l3CagePos = v3(46.5, FLOOR_H + 1.3, 55.5), l3CageHoriz = true,
+        l3VentPos = v3(10.5, FLOOR_H + 1.3, 73.5), l3VentHoriz = false,
+        l3HatchPos = v3(10.5, FLOOR_H + 1.3, 100.5), l3HatchHoriz = false,
+        l3ExitPos = v3(28.5, FLOOR_H + 1.3, 117.0), l3ExitWinZ = 117.2,
+        swStair = { v3(40.0, 1.25, 4.2), v3(52.8, 1.25, 13.8) },
+        swEscape = { v3(21.6, FLOOR_H + 1.25, 30.5), v3(35.4, FLOOR_H + 1.25, 30.5) },
+        swExit = { v3(24.4, FLOOR_H + 1.25, 115.0), v3(32.6, FLOOR_H + 1.25, 115.0) },
+    }
+end
+
+function CoopMod.emptyPartner(): any
+    return {
+        connected = false,
+        pos = v3(4.5, 0, 13.5), smoothPos = v3(4.5, 0, 13.5),
+        yaw = 0, smoothYaw = 0, pitch = 0, smoothPitch = 0,
+        flashOn = false, glowHolding = false, hidden = false, hiddenSlot = -1,
+        heldItem = 0, walkAmp = 0, walkT = 0, walkBobPhase = 0,
+        flashRaise = 0, itemRaise = 0, sprinting = false, noiseLevel = 0, wadeT = 0, stepT = 0,
+    }
+end
+
+function CoopMod.addWallSwitchBox(self: any, p: any, tag: string, ledTag: string, fl: number)
+    local MAT = OPS.MAT
+    OPS.addBox(self, p.x, p.y, p.z, 0.32, 0.42, 0.16, MAT.closet, 0, false, tag, fl)
+    OPS.addBox(self, p.x + 0.08, p.y + 0.14, p.z - 0.09, 0.06, 0.06, 0.06, MAT.led, 0, false, ledTag, fl)
+end
+
+function CoopMod.buildL3(self: any)
+    local MAT = OPS.MAT
+    local L3 = OPS.L3
+    local fy = FLOOR_H
+    local ceilY = FLOOR_H + WALLH + 0.04
+    for r = 11, 40 do
+        for c = 0, 17 do
+            local x, z = CoopMod.cellCenter(c, r)
+            if L3.isOpenCell(self, c, r) then
+                if not (c == 9 and r == 11) then
+                    OPS.addBox(self, x, fy - 0.04, z, CELL, 0.16, CELL, MAT.floor, 2, false, "", 3)
+                    OPS.addBox(self, x, ceilY, z, CELL, 0.08, CELL, MAT.ceiling, 0, false, "", 3)
+                end
+            else
+                local f2Done = (r == 11) and (c >= 7 and c <= 11)
+                if not f2Done then
+                    local adj = false
+                    for dr = -1, 1 do
+                        for dc = -1, 1 do
+                            if L3.isOpenCell(self, c + dc, r + dr) then
+                                adj = true
+                                break
+                            end
+                        end
+                        if adj then break end
+                    end
+                    if adj then
+                        OPS.addBox(self, x, fy + WALLH / 2, z, CELL, WALLH + 0.12, CELL, MAT.wall, 0, true, "", 3)
+                    end
+                end
+            end
+        end
+    end
+
+    OPS.addL3Doors(self, fy, 12)
+    CoopMod.addWallSwitchBox(self, self.cfg.swExit[1], "swExit1", "swExitLed1", 3)
+    CoopMod.addWallSwitchBox(self, self.cfg.swExit[2], "swExit2", "swExitLed2", 3)
+
+    L3.addTippedDesk(self, 28.5, 42.5, 0.48, 0.08, -0.32)
+    L3.addTippedShelf(self, 27.6, 52.0, -0.55, 0.20, 0.14)
+    L3.addTippedDesk(self, 29.2, 65.5, 0.72, 0.18, 0.20)
+    L3.addTippedShelf(self, 27.8, 79.5, -0.38, -0.18, 0.24)
+    L3.addTippedDesk(self, 29.0, 93.0, 0.95, 0.14, -0.26)
+    L3.addTippedShelf(self, 27.9, 105.0, -0.48, 0.22, -0.15)
+
+    L3.addTippedDesk(self, 16.5, 42.0, 0.25, 0.05, -0.10)
+    L3.addTippedShelf(self, 17.5, 49.0, 0.85, 0.18, 0.14)
+    L3.addTippedDesk(self, 5.2,  46.5, -0.20, 0.04, 0.04)
+    L3.addTippedDesk(self, 46.5, 40.5, 0.35, 0.06, -0.05)
+    L3.addTippedShelf(self, 41.0, 44.0, 1.05, -0.16, 0.22)
+    L3.addTippedDesk(self, 19.5, 51.0, 0.10, 0.0, 0.0)
+    L3.addTippedDesk(self, 14.5, 64.5, -0.28, 0.08, -0.08)
+    L3.addTippedShelf(self, 18.0, 72.0, 0.65, 0.22, 0.15)
+    L3.addTippedDesk(self, 45.5, 81.0, 0.18, -0.06, 0.05)
+    L3.addTippedShelf(self, 40.0, 88.5, -0.75, 0.18, -0.16)
+    L3.addTippedDesk(self, 14.5, 93.0, 0.42, 0.06, 0.08)
+    L3.addTippedShelf(self, 18.0, 101.0, -0.52, -0.18, 0.25)
+    L3.addTippedDesk(self, 5.2,  103.5, 0.22, 0.04, -0.05)
+    L3.addTippedDesk(self, 39.5, 112.0, -0.30, 0.05, 0.04)
+
+    L3.addCeilingDoor(self, 28.5, 48.0, 0.42)
+    L3.addCeilingDoor(self, 18.0, 68.0, 1.05)
+    L3.addCeilingDoor(self, 41.0, 84.0, -0.55)
+    L3.addCeilingDoor(self, 28.5, 102.0, 0.78)
+    L3.addChairWall(self, 29.88, fy + 2.15, 39.0, math.pi, 0.24)
+    L3.addChairWall(self, 27.12, fy + 2.05, 60.0, 0, -0.28)
+    L3.addChairWall(self, 29.88, fy + 2.25, 88.0, math.pi, 0.18)
+    L3.addChairWall(self, 27.12, fy + 2.10, 108.0, 0, -0.22)
+
+    L3.addSecLight(self, 27.20, fy + 2.45, 37.5, 1.3)
+    L3.addSecLight(self, 49.75, fy + 2.45, 43.0, 2.9)
+    L3.addSecLight(self, 12.25, fy + 2.45, 71.0, 4.5)
+    L3.addSecLight(self, 29.75, fy + 2.45, 112.0, 6.1)
+
+    for _, ds in {
+        {28.5, 37.5}, {25.5, 51.0}, {28.5, 62.5}, {25.5, 76.5}, {28.5, 90.0}, {28.5, 106.5},
+        {17.0, 46.5}, {44.5, 46.5}, {17.0, 68.5}, {43.5, 84.0}, {17.0, 97.0}, {38.0, 105.0},
+    } do
+        L3.addDryPallet(self, ds[1], ds[2])
+    end
+
+    OPS.addLocker(self, 23.4, 53.0, 0, fy, 3)
+    OPS.addLocker(self, 50.4, 48.0, 0, fy, 3)
+    OPS.addLocker(self, 12.6, 69.0, 1, fy, 3)
+    OPS.addLocker(self, 50.4, 91.5, 0, fy, 3)
+    OPS.addLocker(self, 23.4, 102.0, 0, fy, 3)
+    OPS.addLocker(self, 47.4, 111.0, 0, fy, 3)
+    OPS.addBench(self, 18.0, 39.5, true, fy, 3, false)
+    OPS.addBench(self, 20.5, 77.5, true, fy, 3, false)
+    OPS.addBench(self, 37.5, 81.0, false, fy, 3, false)
+    OPS.addBench(self, 15.5, 106.5, true, fy, 3, false)
+
+    L3.addKeycard(self, 1,  16.5, fy + 0.89, 42.0,  "")
+    L3.addKeycard(self, 2,  5.2,  fy + 0.89, 46.5,  "l3UtilityDoor")
+    L3.addKeycard(self, 3,  46.5, fy + 0.89, 40.5,  "")
+    L3.addKeycard(self, 4,  46.5, fy + 0.50, 63.0,  "l3CageDoor")
+    L3.addKeycard(self, 5,  14.5, fy + 0.89, 64.5,  "")
+    L3.addKeycard(self, 6,  5.2,  fy + 0.50, 73.5,  "l3VentDoor")
+    L3.addKeycard(self, 7,  45.5, fy + 0.89, 81.0,  "")
+    L3.addKeycard(self, 8,  41.0, fy + 0.14, 91.5,  "")
+    L3.addKeycard(self, 9,  14.5, fy + 0.89, 93.0,  "")
+    L3.addKeycard(self, 10, 5.2,  fy + 0.89, 103.5, "l3HatchDoor")
+    L3.addKeycard(self, 11, 41.5, fy + 0.14, 108.0, "")
+    L3.addKeycard(self, 12, 39.5, fy + 0.89, 112.0, "")
+
+    L3.addGlowPickup(self, 19.5, fy + 0.89, 51.0,  5, "")
+    L3.addGlowPickup(self, 4.5,  fy + 0.56, 43.5,  1, "l3UtilityDoor")
+    L3.addGlowPickup(self, 19.5, fy + 0.56, 76.5,  1, "")
+    L3.addGlowPickup(self, 37.5, fy + 0.14, 88.5,  1, "")
+    L3.addGlowPickup(self, 43.5, fy + 0.14, 113.0, 1, "")
+end
+
+function CoopMod.addFloor2LockKit(self: any, includeDualEscSw: boolean)
+    local MAT = OPS.MAT
+    local c = self.cfg
+    local ex = c.escapePos
+    local fb = c.fuseBoxPos
+    local ws = c.wsDoorPos
+    local cl = c.closetPos
+    local sf = c.safePos
+
+    OPS.addBox(self, ex.x, ex.y, ex.z, 3.0, 2.6, 0.16, MAT.door, 0, true, "escapeDoor", 2)
+    OPS.addBox(self, ex.x, FLOOR_H + 2.85, ex.z, 3.0, 0.4, 0.4, MAT.sign, 2, false, "escapeSign", 2)
+    OPS.addBox(self, ex.x - 1.5, ex.y, ex.z, 0.35, 2.6, 0.4, MAT.frame, 0, false, "", 2)
+    OPS.addBox(self, ex.x + 1.5, ex.y, ex.z, 0.35, 2.6, 0.4, MAT.frame, 0, false, "", 2)
+    OPS.addBox(self, fb.x, fb.y, fb.z - 0.12, 0.52, 0.68, 0.06, MAT.closet, 1, false, "fuseCover", 2)
+    OPS.addBox(self, c.fuseCorePos.x, -10.0, c.fuseCorePos.z, 0.14, 0.22, 0.10, MAT.item, 3, false, "fuseCore", 2)
+    OPS.addBox(self, ex.x, FLOOR_H + 1.15, ex.z - 0.14, 2.75, 0.10, 0.10, MAT.frame, 0, false, "escapeChain", 2)
+    OPS.addBox(self, ex.x, FLOOR_H + 1.02, ex.z - 0.18, 0.20, 0.26, 0.12, MAT.item, 2, false, "escapeChain", 2)
+    OPS.addBox(self, ex.x, FLOOR_H + 1.68, ex.z - 0.16, 2.84, 0.20, 0.08, MAT.door, 0, false, "escapePlank", 2)
+    OPS.addBox(self, ex.x, FLOOR_H + 0.68, ex.z - 0.16, 2.84, 0.20, 0.08, MAT.door, 0, false, "escapePlank", 2)
+    OPS.addBox(self, c.escapeDeadboltPos.x, c.escapeDeadboltPos.y, c.escapeDeadboltPos.z - 0.01, 0.28, 0.28, 0.12, MAT.item, 6, false, "escapeDeadbolt", 2)
+
+    if includeDualEscSw then
+        CoopMod.addWallSwitchBox(self, c.swEscape[1], "swEscape1", "swEscLed1", 2)
+        CoopMod.addWallSwitchBox(self, c.swEscape[2], "swEscape2", "swEscLed2", 2)
+    end
+
+    OPS.addBox(self, ws.x, ws.y, ws.z, 3.0, 2.6, 0.16, MAT.door, 0, true, "wsDoor", 2)
+    OPS.addBox(self, ws.x - 1.5, ws.y, ws.z, 0.32, 2.6, 0.36, MAT.frame, 0, false, "", 2)
+    OPS.addBox(self, ws.x + 1.5, ws.y, ws.z, 0.32, 2.6, 0.36, MAT.frame, 0, false, "", 2)
+    OPS.addBox(self, ws.x, FLOOR_H + 1.20, ws.z, 2.75, 0.10, 0.28, MAT.frame, 0, false, "wsChain", 2)
+    OPS.addBox(self, ws.x, FLOOR_H + 1.06, ws.z + 0.16, 0.20, 0.26, 0.10, MAT.item, 2, false, "wsChain", 2)
+
+    local clBase = cl.x - 0.40
+    OPS.addBox(self, clBase, FLOOR_H + 1.10, cl.z - 0.66, 0.85, 2.20, 0.08, MAT.closet, 0, true, "", 2)
+    OPS.addBox(self, clBase, FLOOR_H + 1.10, cl.z + 0.66, 0.85, 2.20, 0.08, MAT.closet, 0, true, "", 2)
+    OPS.addBox(self, clBase, FLOOR_H + 2.16, cl.z, 0.85, 0.08, 1.40, MAT.closet, 0, false, "", 2)
+    OPS.addBox(self, clBase, FLOOR_H + 0.90, cl.z, 0.78, 0.06, 1.26, MAT.door, 0, false, "", 2)
+    OPS.addBox(self, cl.x - 0.01, FLOOR_H + 1.42, cl.z, 0.08, 0.20, 1.36, MAT.door, 0, true, "closetPlank", 2)
+    OPS.addBox(self, cl.x - 0.01, FLOOR_H + 0.82, cl.z, 0.08, 0.20, 1.36, MAT.door, 0, true, "closetPlank", 2)
+
+    local sfCenterZ = sf.z - 0.42
+    OPS.addBox(self, sf.x, FLOOR_H + 0.55, sfCenterZ - 0.44, 1.02, 1.10, 0.08, MAT.frame, 0, true, "", 2)
+    OPS.addBox(self, sf.x - 0.47, FLOOR_H + 0.55, sfCenterZ, 0.08, 1.10, 0.86, MAT.frame, 0, true, "", 2)
+    OPS.addBox(self, sf.x + 0.47, FLOOR_H + 0.55, sfCenterZ, 0.08, 1.10, 0.86, MAT.frame, 0, true, "", 2)
+    OPS.addBox(self, sf.x, FLOOR_H + 1.06, sfCenterZ, 1.02, 0.08, 0.86, MAT.frame, 0, false, "", 2)
+    OPS.addBox(self, sf.x, FLOOR_H + 0.44, sfCenterZ, 0.86, 0.06, 0.76, MAT.closet, 0, false, "", 2)
+    OPS.addBox(self, sf.x, FLOOR_H + 0.55, sf.z, 0.96, 1.04, 0.08, MAT.closet, 0, true, "safeDoor", 2)
+end
+
+function CoopMod.buildF12(self: any)
+    local MAT = OPS.MAT
+    local L3 = OPS.L3
+    for r = 0, 11 do
+        for c = 0, 18 do
+            local x, z = CoopMod.cellCenter(c, r)
+            local doorway = (c == 18 and r == 2)
+            if CoopMod.isOpenCell1(self, c, r) or doorway then
+                OPS.addBox(self, x, 0.04, z, CELL, 0.08, CELL, MAT.floor, 0, false, "", 1)
+                OPS.addBox(self, x, WALLH + 0.04, z, CELL, 0.08, CELL, MAT.ceiling, 0, false, "", 1)
+            else
+                local seesRoom = CoopMod.isOpenCell1(self, c - 1, r) or CoopMod.isOpenCell1(self, c + 1, r)
+                    or CoopMod.isOpenCell1(self, c, r - 1) or CoopMod.isOpenCell1(self, c, r + 1)
+                if seesRoom then
+                    if c == 18 and r == 5 then
+                        OPS.addBox(self, x, 1.76, z, CELL, 3.52, CELL, MAT.pillar, 0, true, "", 1)
+                    elseif c == 18 and (r == 3 or r == 4) then
+                        OPS.addBox(self, x, WALLH / 2, z, CELL, WALLH, CELL, MAT.pillar, 0, true, "", 0)
+                        OPS.addBox(self, x, WALLH + 0.30, z, CELL, 0.60, CELL, MAT.pillar, 0, false, "", 0)
+                        OPS.addBox(self, x, FLOOR_H + WALLH / 2, z, CELL, WALLH, CELL, MAT.pillar, 0, true, "", 0)
+                    else
+                        OPS.addBox(self, x, WALLH / 2, z, CELL, WALLH, CELL, MAT.wall, 0, true, "", 1)
+                    end
+                end
+            end
+        end
+    end
+
+    local function addStairWallCol(wx: number, wz: number, sx: number, sz: number)
+        OPS.addBox(self, wx, WALLH / 2, wz, sx, WALLH, sz, MAT.pillar, 0, true, "", 0)
+        OPS.addBox(self, wx, WALLH + 0.30, wz, sx, 0.60, sz, MAT.pillar, 0, false, "", 0)
+        OPS.addBox(self, wx, FLOOR_H + WALLH / 2, wz, sx, WALLH, sz, MAT.pillar, 0, true, "", 0)
+    end
+    addStairWallCol(58.5, 4.5, 3.0, 3.0)
+    addStairWallCol(58.5, 19.5, 3.0, 3.0)
+    for r = 1, 6 do
+        addStairWallCol(60.5, r * CELL + CELL / 2, 1.0, 3.0)
+    end
+    for r = 2, 5 do
+        OPS.addBox(self, 58.5, FLOOR_H + WALLH + 0.04, r * CELL + CELL / 2, 3.0, 0.08, 3.0, MAT.ceiling, 0, false, "", 0)
+    end
+    OPS.addBox(self, 58.5, 0.04, 7.5, 3.0, 0.08, 3.0, MAT.pillar, 0, false, "", 0)
+    OPS.addBox(self, 58.5, FLOOR_H + 0.04, 15.15, 3.0, 0.08, 2.7, MAT.pillar, 0, false, "", 0)
+    local stepN = 12
+    local run = 4.8 / stepN
+    local rise = FLOOR_H / stepN
+    for s = 1, stepN do
+        local sz = 9.0 + (s - 0.5) * run
+        local sy = s * rise
+        OPS.addBox(self, 58.5, sy * 0.5, sz, 2.96, sy, run + 0.02, MAT.pillar, 0, false, "", 0)
+    end
+    local railN = 24
+    local railRun = 4.8 / railN
+    local railRise = FLOOR_H / railN
+    for s = 1, railN do
+        local sz = 9.0 + (s - 0.5) * railRun
+        local ry = (s - 0.5) * railRise + 0.82
+        OPS.addBox(self, 57.10, ry, sz, 0.06, railRise + 0.06, railRun + 0.03, MAT.frame, 0, false, "", 0)
+        OPS.addBox(self, 59.90, ry, sz, 0.06, railRise + 0.06, railRun + 0.03, MAT.frame, 0, false, "", 0)
+    end
+    OPS.addBox(self, 57.10, 0.48, 9.0, 0.08, 0.96, 0.08, MAT.frame, 0, false, "", 0)
+    OPS.addBox(self, 59.90, 0.48, 9.0, 0.08, 0.96, 0.08, MAT.frame, 0, false, "", 0)
+    OPS.addBox(self, 57.10, FLOOR_H + 0.44, 13.8, 0.08, 0.88, 0.08, MAT.frame, 0, false, "", 0)
+    OPS.addBox(self, 59.90, FLOOR_H + 0.44, 13.8, 0.08, 0.88, 0.08, MAT.frame, 0, false, "", 0)
+    OPS.addBox(self, 57.05, FLOOR_H + 0.44, 11.4, 0.14, 0.88, 4.80, MAT.frame, 0, true, "rail", 0)
+
+    local f2CeilY = FLOOR_H + WALLH + 0.04
+    for r = 0, 11 do
+        for c = 0, 18 do
+            local x, z = CoopMod.cellCenter(c, r)
+            local escDoor = (c == 9 and r == 11)
+            if CoopMod.isOpenCell2(self, c, r) or escDoor then
+                OPS.addBox(self, x, FLOOR_H - 0.04, z, CELL, 0.16, CELL, MAT.floor, if escDoor then 2 else 0, false, "", if escDoor then 3 else 2)
+                OPS.addBox(self, x, f2CeilY, z, CELL, 0.08, CELL, MAT.ceiling, 0, false, "", if escDoor then 3 else 2)
+            elseif not (c == 18 and (r == 3 or r == 4)) then
+                local sees2 = CoopMod.isOpenCell2(self, c - 1, r) or CoopMod.isOpenCell2(self, c + 1, r)
+                    or CoopMod.isOpenCell2(self, c, r - 1) or CoopMod.isOpenCell2(self, c, r + 1)
+                if sees2 then
+                    OPS.addBox(self, x, FLOOR_H + WALLH / 2, z, CELL, WALLH + 0.12, CELL, MAT.wall, 0, true, "", 2)
+                    if c == 18 and r == 2 then
+                        OPS.addBox(self, x, 3.28, z, CELL, 0.56, CELL, MAT.pillar, 0, false, "", 0)
+                    end
+                end
+            end
+        end
+    end
+
+    for _, p in {
+        { 2, 7 }, { 4, 8 }, { 2, 2 }, { 4, 3 }, { 8, 2 }, { 10, 2 },
+        { 8, 6 }, { 10, 6 }, { 8, 10 }, { 14, 2 }, { 16, 3 }, { 14, 7 }, { 16, 8 },
+    } do
+        local x, z = CoopMod.cellCenter(p[1], p[2])
+        OPS.addBox(self, x, WALLH / 2, z, 1, WALLH, 1, MAT.pillar, 0, true, "", 1)
+    end
+    for _, p in { { 14, 5 }, { 16, 6 }, { 10, 2 }, { 3, 2 }, { 3, 8 }, { 8, 7 }, { 10, 8 } } do
+        local x, z = CoopMod.cellCenter(p[1], p[2])
+        OPS.addBox(self, x, FLOOR_H + WALLH / 2, z, 1, WALLH, 1, MAT.pillar, 0, true, "", 2)
+    end
+
+    local brSpecs = {
+        { pos = v3(6.0,   1.2, 3.04),  yaw = 0 },
+        { pos = v3(17.96, 1.2, 25.5),  yaw = -math.pi * 0.5 },
+        { pos = v3(27.0,  1.2, 3.04),  yaw = 0 },
+        { pos = v3(28.5,  1.2, 32.96), yaw = math.pi },
+        { pos = v3(53.96, 1.2, 22.5),  yaw = -math.pi * 0.5 },
+        { pos = v3(45.0,  1.2, 3.04),  yaw = 0 },
+    }
+    for i, spec in brSpecs do
+        local p, yaw = spec.pos, spec.yaw
+        self.breakers[i] = { pos = p, on = false, ledIdx = i - 1, faceYaw = yaw, leverAnim = 0 }
+        local ca, sa = math.cos(yaw), math.sin(yaw)
+        local lx = p.x + ca * 0.125 + sa * 0.152
+        local lz = p.z - sa * 0.125 + ca * 0.152
+        OPS.addBox(self, lx, p.y + 0.17, lz, 0.055, 0.055, 0.055, MAT.led + ((i - 1) % 4), 0, false, "brLed" .. tostring(i), 1)
+    end
+
+    CoopMod.addWallSwitchBox(self, self.cfg.swStair[1], "swStair1", "swStairLed1", 1)
+    CoopMod.addWallSwitchBox(self, self.cfg.swStair[2], "swStair2", "swStairLed2", 1)
+
+    OPS.addBox(self, 55.5, 1.3, 7.5, 0.15, 2.6, 3.0, MAT.door, 0, true, "door", 1)
+    OPS.addBox(self, 55.5, 2.85, 7.5, 0.4, 0.4, 3.0, MAT.sign, 0, false, "sign", 1)
+    OPS.addBox(self, 55.5, 1.3, 6.0, 0.4, 2.6, 0.35, MAT.frame, 0, false, "", 1)
+    OPS.addBox(self, 55.5, 1.3, 9.0, 0.4, 2.6, 0.35, MAT.frame, 0, false, "", 1)
+
+    CoopMod.addFloor2LockKit(self, true)
+
+    OPS.addIntDoor(self, 37.5, 16.5, false)
+    OPS.addIntDoor(self, 28.5, 13.5, true)
+    OPS.addIntDoor(self, 19.5, 7.5, false)
+    OPS.addIntDoor(self, 19.5, 25.5, false)
+
+    OPS.addLocker(self, 3.6, 27.0, 1, 0, 1)
+    OPS.addLocker(self, 16.5, 3.6, 3, 0, 1)
+    OPS.addLocker(self, 30.0, 15.6, 3, 0, 1)
+    OPS.addLocker(self, 39.6, 21.0, 1, 0, 1)
+    OPS.addLocker(self, 53.4, 13.5, 0, 0, 1)
+    OPS.addLocker(self, 22.5, 30.0, 2, 0, 1)
+    OPS.addLocker(self, 53.4, 19.5, 0, FLOOR_H, 2)
+    OPS.addLocker(self, 34.5, 3.6, 3, FLOOR_H, 2)
+    OPS.addLocker(self, 3.6, 9.0, 1, FLOOR_H, 2)
+    OPS.addLocker(self, 21.6, 22.5, 1, FLOOR_H, 2)
+    OPS.addLocker(self, 16.5, 27.0, 0, FLOOR_H, 2)
+
+    OPS.addBench(self, 10.5, 21.0, true, 0, 1, false)
+    OPS.addBench(self, 25.5, 19.5, true, 0, 1, false)
+    OPS.addBench(self, 46.5, 7.5, true, 0, 1, false)
+    OPS.addBench(self, 10.5, 9.5, true, 0, 1, false)
+    OPS.addBench(self, 43.5, 19.5, true, FLOOR_H, 2, false)
+    OPS.addBench(self, 28.5, 6.2, true, FLOOR_H, 2, true)
+    OPS.addBench(self, 10.5, 22.5, true, FLOOR_H, 2, false)
+    OPS.addBench(self, 10.5, 10.0, true, FLOOR_H, 2, false)
+
+    OPS.addDesk(self, 4.8, 12.2, true, 0, 1)
+    OPS.addDesk(self, 31.8, 30.2, true, 0, 1)
+    OPS.addDesk(self, 46.5, 25.2, false, 0, 1)
+    OPS.addDesk(self, 50.8, 5.2, true, FLOOR_H, 2)
+    OPS.addShelf(self, 5.2, 24.5, true, FLOOR_H, 2)
+    OPS.addDesk(self, 13.5, 5.2, true, FLOOR_H, 2)
+    OPS.addShelf(self, 32.5, 20.5, true, FLOOR_H, 2)
+    OPS.addShelf(self, 24.0, 20.5, false, 0, 1)
+
+    OPS.addItem(self, 1, "SCREWDRIVER",  v3(4.8,  0.86, 12.2),           0.07, 0.07, 0.34, 1)
+    OPS.addItem(self, 2, "BOLT CUTTERS", v3(31.8, 0.86, 30.2),           0.34, 0.08, 0.14, 1)
+    OPS.addItem(self, 3, "POWER FUSE",   v3(46.5, 0.89, 25.2),           0.11, 0.15, 0.11, 1)
+    OPS.addItem(self, 4, "CROWBAR",      v3(50.8, FLOOR_H + 0.86, 5.2),  0.46, 0.07, 0.10, 2)
+    OPS.addItem(self, 5, "SAFE KEY",     v3(21.45, FLOOR_H + 0.98, 10.5), 0.20, 0.06, 0.10, 2)
+    OPS.addItem(self, 6, "MASTER KEY",   v3(5.0,  FLOOR_H + 0.52, 3.65), 0.24, 0.06, 0.12, 2)
+    OPS.addItem(self, 7, "UTILITY KEY",  v3(5.2,  FLOOR_H + 1.19, 24.5), 0.22, 0.06, 0.11, 2)
+    OPS.addItem(self, 8, "PIPE WRENCH",  v3(13.5, FLOOR_H + 0.86, 5.2),  0.42, 0.07, 0.12, 2)
+
+    L3.build(self)
+
+    for _, p in { {13.5, 19.5}, {25.5, 7.5}, {37.5, 19.5}, {49.5, 19.5} } do
+        OPS.addBox(self, p[1], 0.09, p[2], 1.5, 0.02, 1.5, MAT.floor, 1, false, "", 1)
+        self.hazards[#self.hazards + 1] = { pos = v3(p[1], 0, p[2]), kind = 0, armed = true, floor = 1 }
+    end
+    for _, p in { {19.5, 7.5}, {25.5, 25.5}, {37.5, 7.5}, {46.5, 19.5} } do
+        OPS.addBox(self, p[1], 0.095, p[2], 1.15, 0.035, 0.42, MAT.door, 0, false, "", 1)
+        self.hazards[#self.hazards + 1] = { pos = v3(p[1], 0, p[2]), kind = 1, armed = true, floor = 1 }
+    end
+    for _, p in { {43.5, 16.5}, {25.5, 19.5}, {10.5, 19.5} } do
+        OPS.addBox(self, p[1], FLOOR_H + 0.05, p[2], 1.5, 0.02, 1.5, MAT.floor, 1, false, "", 2)
+        self.hazards[#self.hazards + 1] = { pos = v3(p[1], FLOOR_H, p[2]), kind = 0, armed = true, floor = 2 }
+    end
+    for _, p in { {31.5, 25.5}, {25.5, 7.5}, {10.5, 16.5} } do
+        OPS.addBox(self, p[1], FLOOR_H + 0.055, p[2], 1.15, 0.035, 0.42, MAT.door, 0, false, "", 2)
+        self.hazards[#self.hazards + 1] = { pos = v3(p[1], FLOOR_H, p[2]), kind = 1, armed = true, floor = 2 }
+    end
+end
+
+function CoopMod.bakeGridAndNav(self: any)
+    local L3 = OPS.L3
+    for i, b in self.boxes do
+        if b.collide then
+            for gx = math.floor((b.x - b.sx / 2) / 4), math.floor((b.x + b.sx / 2) / 4) do
+                for gz = math.floor((b.z - b.sz / 2) / 4), math.floor((b.z + b.sz / 2) / 4) do
+                    local key = gx * 1000 + gz
+                    local list: { number }? = self.grid[key]
+                    if list == nil then
+                        local fresh: { number } = { i }
+                        self.grid[key] = fresh
+                    else
+                        list[#list + 1] = i
+                    end
+                end
+            end
+        end
+    end
+
+    local cfg = self.cfg
+    local l3StartR = if cfg.coop then 11 else 9
+    for r = 0, cfg.l3MaxR do
+        for c = 0, 19 do
+            if r < cfg.f1MapH and c < cfg.f1MapW and CoopMod.isOpenCell1(self, c, r) then
+                local x, z = CoopMod.cellCenter(c, r)
+                local blocked = false
+                for _, b in self.boxes do
+                    if b.collide and b.floor == 1 and OPS.pointInBox(x, z, b, 0.5) then blocked = true; break end
+                end
+                if not blocked then self.waypoints[#self.waypoints + 1] = v3(x, 0, z) end
+            end
+            if r < cfg.f1MapH and c < cfg.f1MapW and CoopMod.isOpenCell2(self, c, r) then
+                local x, z = CoopMod.cellCenter(c, r)
+                local blocked = false
+                for _, b in self.boxes do
+                    if b.collide and b.floor == 2 and OPS.pointInBox(x, z, b, 0.5) then blocked = true; break end
+                end
+                if not blocked then self.waypoints2[#self.waypoints2 + 1] = v3(x, FLOOR_H, z) end
+            end
+            if r >= l3StartR and r < cfg.l3MaxR and L3.isOpenCell(self, c, r) then
+                local x, z = CoopMod.cellCenter(c, r)
+                local blocked = false
+                for _, b in self.boxes do
+                    if b.collide and b.floor >= 2 and OPS.pointInBox(x, z, b, 0.5) then blocked = true; break end
+                end
+                if not blocked then self.waypoints3[#self.waypoints3 + 1] = v3(x, FLOOR_H, z) end
+            end
+        end
+    end
+
+    local function bakeStaticNavCell(fl: number, cx: number, cz: number): (boolean, number)
+        local gate = 0
+        for _, b in self.boxes do
+            local matchFloor = (b.floor == 0) or (fl == 1 and b.floor == 1) or (fl >= 2 and b.floor >= 2)
+            if b.collide and matchFloor and b.tag ~= "intDoor" then
+                local gid = GATE_TAG_ID[b.tag] or 0
+                if gid == 0 then
+                    if OPS.pointInBox(cx, cz, b, MON_R + 0.01) then
+                        return true, 0
+                    end
+                elseif OPS.pointInBox(cx, cz, b, MON_R + 0.01) then
+                    gate = gid
+                end
+            end
+        end
+        return false, gate
+    end
+    for f = 0, 1 do
+        for iz = 0, NAV_H - 1 do
+            for ix = 0, NAV_W - 1 do
+                local idx = f * NAV_CELLS + iz * NAV_W + ix + 1
+                local cx, cz = ix * NAV_STEP, iz * NAV_STEP
+                local mc, mr = math.floor(cx / CELL), math.floor(cz / CELL)
+                local open: boolean = false
+                if f == 0 then
+                    open = mc < cfg.f1MapW and mr < cfg.f1MapH and (CoopMod.isOpenCell1(self, mc, mr) or (mc == cfg.stairCol and mr == cfg.stairDoorRow))
+                else
+                    if mr >= l3StartR then
+                        open = (L3.isOpenCell(self, mc, mr) :: boolean)
+                    else
+                        local onStair2 = if cfg.coop then (mc == 19 and mr >= 3 and mr <= 5) else (mc == 15 and (mr == 5 or mr == 6))
+                        open = mc < cfg.f1MapW and (CoopMod.isOpenCell2(self, mc, mr) or onStair2)
+                    end
+                end
+                if open then
+                    local blk, gate = bakeStaticNavCell(f + 1, cx, cz)
+                    self.navBlocked[idx] = blk
+                    self.navGate[idx] = gate
+                else
+                    self.navBlocked[idx] = true
+                    self.navGate[idx] = 0
+                end
+            end
+        end
+    end
+end
+
+function CoopMod.genRoomCode(): string
+    local chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    local out = ""
+    for _ = 1, 4 do
+        local idx = math.random(1, #chars)
+        out ..= string.sub(chars, idx, idx)
+    end
+    return out
+end
+
+function CoopMod.syncVisualsFromFlags(self: any)
+    local MAT = OPS.MAT
+    local cfg = self.cfg
+    for i, br in self.breakers do
+        if br.on then br.leverAnim = 1 end
+        local ledTag = "brLed" .. tostring(i)
+        for _, b in self.boxes do
+            if b.tag == ledTag then b.flag = if br.on then 1 else 0 end
+        end
+    end
+    local function setDoorOpen(tag: string, open: boolean, rx: number, ry: number, rz: number, sx: number, sy: number, sz: number)
+        for _, b in self.boxes do
+            if b.tag == tag then
+                if open then
+                    b.sx, b.sy, b.sz = 0.01, 0.01, 0.01
+                    if tag ~= "door" and tag ~= "escapeDoor" then b.collide = false end
+                else
+                    b.x, b.y, b.z = rx, ry, rz
+                    b.sx, b.sy, b.sz = sx, sy, sz
+                    b.collide = true
+                end
+            end
+        end
+    end
+    setDoorOpen("door", self.doorOpen, cfg.doorPos.x, cfg.doorPos.y, cfg.doorPos.z, 0.15, 2.6, 3.0)
+    setDoorOpen("escapeDoor", self.puz.escapeOpen, cfg.escapePos.x, cfg.escapePos.y, cfg.escapePos.z, 3.0, 2.6, 0.16)
+    setDoorOpen("wsDoor", self.puz.workshopUnlocked, cfg.wsDoorPos.x, cfg.wsDoorPos.y, cfg.wsDoorPos.z, 3.0, 2.6, 0.16)
+    setDoorOpen("safeDoor", self.puz.safeOpen, cfg.safePos.x, cfg.safePos.y, cfg.safePos.z, 0.96, 1.04, 0.08)
+    setDoorOpen("l3UtilityDoor", self.puz.l3UtilityOpen, cfg.l3UtilityPos.x, cfg.l3UtilityPos.y, cfg.l3UtilityPos.z, 0.18, 2.6, 3.0)
+    setDoorOpen("l3CageDoor", self.puz.l3CageOpen, cfg.l3CagePos.x, cfg.l3CagePos.y, cfg.l3CagePos.z, 3.0, 2.6, 0.18)
+    setDoorOpen("l3VentDoor", self.puz.l3VentOpen, cfg.l3VentPos.x, cfg.l3VentPos.y, cfg.l3VentPos.z, 0.18, 2.6, 3.0)
+    setDoorOpen("l3HatchDoor", self.puz.l3HatchOpen, cfg.l3HatchPos.x, cfg.l3HatchPos.y, cfg.l3HatchPos.z, 0.18, 2.6, 3.0)
+    setDoorOpen("l3ExitDoor", self.puz.l3ExitOpen, cfg.l3ExitPos.x, cfg.l3ExitPos.y, cfg.l3ExitPos.z, 3.0, 2.6, 0.18)
+    for _, b in self.boxes do
+        if b.tag == "fuseCover" then
+            if self.puz.fuseCoverOpen then b.sx, b.sy, b.sz = 0.01, 0.01, 0.01
+            else b.x, b.y, b.z = cfg.fuseBoxPos.x, cfg.fuseBoxPos.y, cfg.fuseWallZ - 0.24; b.sx, b.sy, b.sz = 0.52, 0.68, 0.06 end
+        elseif b.tag == "fuseCore" then
+            if self.puz.fuseInserted then b.x, b.y, b.z = cfg.fuseCorePos.x, cfg.fuseCorePos.y, cfg.fuseCorePos.z; b.sx, b.sy, b.sz = 0.14, 0.22, 0.10
+            else b.y = -10.0 end
+        elseif b.tag == "escapeSign" then
+            b.flag = if self.puz.fuseInserted then 3 else 2
+        elseif b.tag == "escapeChain" then
+            if self.puz.escapeChainCut then b.sx, b.sy, b.sz = 0.01, 0.01, 0.01
+            else b.sx = if b.mat == MAT.frame then 2.75 else 0.20; b.sy = if b.mat == MAT.frame then 0.10 else 0.26; b.sz = if b.mat == MAT.frame then 0.10 else 0.12 end
+        elseif b.tag == "escapePlank" then
+            if self.puz.escapePlanksRemoved then b.sx, b.sy, b.sz = 0.01, 0.01, 0.01 else b.sx, b.sy, b.sz = 2.84, 0.20, 0.08 end
+        elseif b.tag == "escapeDeadbolt" then
+            if self.puz.deadboltUnlocked then b.sx, b.sy, b.sz = 0.01, 0.01, 0.01 else b.sx, b.sy, b.sz = 0.28, 0.28, 0.12 end
+        elseif b.tag == "wsChain" then
+            if self.puz.workshopUnlocked then b.sx, b.sy, b.sz = 0.01, 0.01, 0.01
+            else b.sx = if b.mat == MAT.frame then 2.75 else 0.20; b.sy = if b.mat == MAT.frame then 0.10 else 0.26; b.sz = if b.mat == MAT.frame then 0.28 else 0.10 end
+        elseif b.tag == "closetPlank" then
+            if self.puz.closetOpen then b.sx, b.sy, b.sz = 0.01, 0.01, 0.01; b.collide = false
+            else b.sx, b.sy, b.sz = 0.08, 0.20, 1.36; b.collide = true end
+        elseif b.tag == "l3ExitSign" then
+            b.flag = if self.keycardsHeld >= cfg.keycardGoal then 3 else 2
+        elseif string.sub(b.tag, 1, 9) == "l3ExitLed" then
+            local kIdx = tonumber(string.sub(b.tag, 10)) or 99
+            b.flag = if kIdx <= self.keycardsHeld then 1 else 0
+        end
+    end
+    for _, it in self.items do
+        local bx = self.boxes[it.boxIdx]
+        if bx ~= nil then
+            if it.heldBy == 0 then
+                bx.x, bx.y, bx.z = it.pos.x, it.pos.y, it.pos.z
+                bx.sx, bx.sy, bx.sz = it.sx, it.sy, it.sz
+                bx.floor = OPS.floorForY(it.pos.y)
+            else
+                bx.x, bx.y, bx.z = 0, -10, 0
+                bx.sx, bx.sy, bx.sz = 0.01, 0.01, 0.01
+            end
+        end
+    end
+end
+
+function CoopMod.encodePuzMask(p: any): number
+    local m = 0
+    local flags = {
+        p.fuseCoverOpen, p.fuseInserted, p.workshopUnlocked, p.closetOpen, p.safeOpen,
+        p.escapeChainCut, p.escapePlanksRemoved, p.deadboltUnlocked, p.escapeOpen,
+        p.l3VentOpen, p.l3CageOpen, p.l3UtilityOpen, p.l3HatchOpen, p.l3ExitOpen,
+        p.swStairDone, p.swEscapeDone,
+    }
+    for i, f in flags do
+        if f then m += bit32.lshift(1, i - 1) end
+    end
+    return m
+end
+
+local function bitFlag(m: number, k: number): boolean
+    return bit32.btest(m, bit32.lshift(1, k))
+end
+
+function CoopMod.decodePuzMask(p: any, m: number)
+    p.fuseCoverOpen = bitFlag(m, 0)
+    p.fuseInserted = bitFlag(m, 1)
+    p.workshopUnlocked = bitFlag(m, 2)
+    p.closetOpen = bitFlag(m, 3)
+    p.safeOpen = bitFlag(m, 4)
+    p.escapeChainCut = bitFlag(m, 5)
+    p.escapePlanksRemoved = bitFlag(m, 6)
+    p.deadboltUnlocked = bitFlag(m, 7)
+    p.escapeOpen = bitFlag(m, 8)
+    p.l3VentOpen = bitFlag(m, 9)
+    p.l3CageOpen = bitFlag(m, 10)
+    p.l3UtilityOpen = bitFlag(m, 11)
+    p.l3HatchOpen = bitFlag(m, 12)
+    p.l3ExitOpen = bitFlag(m, 13)
+    p.swStairDone = bitFlag(m, 14)
+    p.swEscapeDone = bitFlag(m, 15)
+end
+
+local function b2i(v: any): number
+    return if v then 1 else 0
+end
+
+function CoopMod.sendHostSnapshot(self: any)
+    if self.vmNetOut == nil or self.vmNetSeqOut == nil then return end
+    local L3 = OPS.L3
+    local brMask = 0
+    for i, br in self.breakers do if br.on then brMask += bit32.lshift(1, i - 1) end end
+    local intMask = 0
+    for i, dr in self.intDoors do if dr.open then intMask += bit32.lshift(1, i - 1) end end
+    local kcMask = 0
+    for i, kc in self.keycards do if kc.taken then kcMask += bit32.lshift(1, i - 1) end end
+    local gpMask = 0
+    for i, gp in self.glowPickups do if gp.taken then gpMask += bit32.lshift(1, i - 1) end end
+    local puzMask = CoopMod.encodePuzMask(self.puz)
+    local h1 = string.format("%d;%d;%d;%d;%d;%d;%d;%d;%d;%d;%d;%d",
+        self.phase :: number, self.checkpointLevel :: number, b2i(self.cpDoorOpen),
+        brMask, b2i(self.doorUnlocked), b2i(self.doorOpen),
+        puzMask, intMask, kcMask, gpMask, self.keycardsHeld :: number, self.glowSticks :: number)
+    local h2 = string.format("%d;%d;%d;%d;%d;%d;%d;%d",
+        b2i(self.puz.swStairDone or OPS.isSwitchActive(self, self.swStair[1])),
+        b2i(self.puz.swStairDone or OPS.isSwitchActive(self, self.swStair[2])),
+        b2i(self.puz.swEscapeDone or OPS.isSwitchActive(self, self.swEscape[1])),
+        b2i(self.puz.swEscapeDone or OPS.isSwitchActive(self, self.swEscape[2])),
+        b2i(self.puz.l3ExitOpen or OPS.isSwitchActive(self, self.swExit[1])),
+        b2i(self.puz.l3ExitOpen or OPS.isSwitchActive(self, self.swExit[2])),
+        self.killerIdx :: number, self.deathVictim :: number)
+    local h3 = string.format("%.2f;%.2f;%.2f;%.3f;%.3f;%d;%d;%d;%d;%.2f;%.2f;%.2f;%d",
+        self.pos.x :: number, self.pos.y :: number, self.pos.z :: number, self.yaw :: number, self.pitch :: number,
+        b2i(self.flashOn), b2i(self.glowHolding),
+        b2i(self.hidden), self.hiddenSlot :: number, self.walkBobAmp :: number, L3.playerWalkT :: number,
+        self.time :: number, self.partner.heldItem :: number)
+    local head = h1 .. ";" .. h2 .. ";" .. h3
+    local itParts: { string } = {}
+    for _, it in self.items do
+        itParts[#itParts + 1] = string.format("%d:%.2f:%.2f:%.2f", it.heldBy :: number, it.pos.x :: number, it.pos.y :: number, it.pos.z :: number)
+    end
+    local monParts: { string } = {}
+    for _, m in self.monsters do
+        monParts[#monParts + 1] = string.format("%.2f,%.2f,%.2f,%.3f,%d,%.2f,%.2f,%.2f",
+            m.pos.x :: number, m.pos.y :: number, m.pos.z :: number, m.headYaw :: number, m.state :: number, m.animCrawl :: number, m.runTime :: number, m.crawlTime :: number)
+    end
+    local glParts: { string } = {}
+    for _, lg in self.liveGlows do
+        glParts[#glParts + 1] = string.format("%.2f,%.2f,%.2f,%.2f,%.2f,%.1f", lg.pos.x :: number, lg.pos.y :: number, lg.pos.z :: number, lg.rot.x :: number, lg.rot.y :: number, lg.life :: number)
+    end
+    local sfxStr = string.format("%d,%s,%.1f,%.1f,%.1f,%.0f,%.2f", self.txSfxSeq :: number, self.txSfxName :: string, self.txSfxX :: number, self.txSfxY :: number, self.txSfxZ :: number, self.txSfxRad :: number, self.txSfxVol :: number)
+    self.vmNetOut.value = table.concat({ "S", head, table.concat(itParts, ","), table.concat(monParts, "~"), table.concat(glParts, "~"), sfxStr }, "|")
+    self.netSeqOut += 1
+    self.vmNetSeqOut.value = self.netSeqOut
+end
+
+function CoopMod.sendGuestState(self: any)
+    if self.vmNetOut == nil or self.vmNetSeqOut == nil then return end
+    local L3 = OPS.L3
+    local g1 = string.format("G;%.2f;%.2f;%.2f;%.3f;%.3f;%d;%d;%d;%d;%.2f;%.2f",
+        self.pos.x :: number, self.pos.y :: number, self.pos.z :: number, self.yaw :: number, self.pitch :: number,
+        b2i(self.flashOn), b2i(self.glowHolding),
+        b2i(self.hidden), self.hiddenSlot :: number, self.walkBobAmp :: number, L3.playerWalkT :: number)
+    local g2 = string.format("%d;%.2f;%d;%d;%d;%.2f;%.2f;%.2f",
+        b2i(self.sprinting), self.noiseLevel :: number,
+        self.guestActSeq :: number, self.guestDropSeq :: number, self.guestThrowSeq :: number,
+        self.guestThrowVel.x :: number, self.guestThrowVel.y :: number, self.guestThrowVel.z :: number)
+    self.vmNetOut.value = g1 .. ";" .. g2
+    self.netSeqOut += 1
+    self.vmNetSeqOut.value = self.netSeqOut
+end
+
+function CoopMod.applyIncoming(self: any, raw: string)
+    if raw == "" then return end
+    local PHASE = OPS.PHASE
+    local L3 = OPS.L3
+    local tag = string.sub(raw, 1, 2)
+    if tag == "G;" and self.netRole == "host" then
+        local f = string.split(raw, ";")
+        if #f < 20 then return end
+        local p2 = self.partner
+        p2.connected = true
+        p2.pos.x = tonumber(f[2]) or p2.pos.x
+        p2.pos.y = tonumber(f[3]) or p2.pos.y
+        p2.pos.z = tonumber(f[4]) or p2.pos.z
+        p2.yaw = tonumber(f[5]) or p2.yaw
+        p2.pitch = tonumber(f[6]) or p2.pitch
+        p2.flashOn = (tonumber(f[7]) or 0) > 0.5
+        p2.glowHolding = (tonumber(f[8]) or 0) > 0.5
+        p2.hidden = (tonumber(f[9]) or 0) > 0.5
+        p2.hiddenSlot = math.floor(tonumber(f[10]) or -1)
+        p2.walkAmp = tonumber(f[11]) or 0
+        p2.walkT = tonumber(f[12]) or 0
+        p2.sprinting = (tonumber(f[13]) or 0) > 0.5
+        p2.noiseLevel = tonumber(f[14]) or 0
+        for i, cl in self.closets do
+            if p2.hidden and p2.hiddenSlot == i and cl.occupiedBy ~= 1 then
+                cl.occupiedBy = 2
+            elseif cl.occupiedBy == 2 then
+                cl.occupiedBy = 0
+            end
+        end
+        local aSeq = math.floor(tonumber(f[15]) or 0)
+        if aSeq ~= self.lastGuestActSeq then
+            self.lastGuestActSeq = aSeq
+            OPS.interactPlayer(self, 2, p2.pos.x, p2.pos.y, p2.pos.z, p2.yaw, true)
+        end
+        local dSeq = math.floor(tonumber(f[16]) or 0)
+        if dSeq ~= self.lastGuestDropSeq then
+            self.lastGuestDropSeq = dSeq
+            OPS.dropItemFor(self, 2, p2.pos.x, p2.pos.y, p2.pos.z, p2.yaw, false)
+        end
+        local tSeq = math.floor(tonumber(f[17]) or 0)
+        if tSeq ~= self.lastGuestThrowSeq then
+            self.lastGuestThrowSeq = tSeq
+            if self.glowSticks > 0 then
+                self.glowSticks -= 1
+                local fwd, right, up = OPS.camBasis(p2.yaw, p2.pitch)
+                local sp = v3(p2.pos.x + fwd.x * 0.44 - right.x * 0.14 - up.x * 0.08,
+                    p2.pos.y + 1.56 + fwd.y * 0.44 - right.y * 0.14 - up.y * 0.08,
+                    p2.pos.z + fwd.z * 0.44 - right.z * 0.14 - up.z * 0.08)
+                OPS.spawnGlowstick(self, sp, tonumber(f[18]) or 0, tonumber(f[19]) or 3, tonumber(f[20]) or 0, p2.yaw)
+            end
+        end
+    elseif tag == "S|" and self.netRole == "guest" then
+        local sec = string.split(raw, "|")
+        if #sec < 6 then return end
+        local h = string.split(sec[2], ";")
+        if #h < 33 then return end
+        if not self.coopMode then
+            self.coopMode = true
+            OPS.rebuildMaze(self, true)
+        end
+        local newPhase = math.floor(tonumber(h[1]) or PHASE.menu)
+        local prevPhase = self.phase
+        self.checkpointLevel = math.floor(tonumber(h[2]) or 1)
+        self.cpDoorOpen = (tonumber(h[3]) or 0) > 0.5
+        local startedPlay = newPhase == PHASE.play and (prevPhase == PHASE.menu or prevPhase == PHASE.dead or prevPhase == PHASE.won)
+        if startedPlay then
+            OPS.resetGame(self, prevPhase == PHASE.dead)
+        end
+        local brMask = math.floor(tonumber(h[4]) or 0)
+        local brCount = 0
+        for i, br in self.breakers do
+            br.on = bit32.btest(brMask, bit32.lshift(1, i - 1))
+            if br.on then brCount += 1 end
+        end
+        self.breakersOn = brCount
+        self.doorUnlocked = (tonumber(h[5]) or 0) > 0.5
+        self.signOn = self.doorUnlocked
+        self.doorOpen = (tonumber(h[6]) or 0) > 0.5
+        CoopMod.decodePuzMask(self.puz, math.floor(tonumber(h[7]) or 0))
+        local intMask = math.floor(tonumber(h[8]) or 0)
+        for i, dr in self.intDoors do
+            local op = bit32.btest(intMask, bit32.lshift(1, i - 1))
+            if dr.open ~= op then OPS.toggleIntDoor(self, dr, op, true) end
+        end
+        local kcMask = math.floor(tonumber(h[9]) or 0)
+        for i, kc in self.keycards do kc.taken = bit32.btest(kcMask, bit32.lshift(1, i - 1)) end
+        local gpMask = math.floor(tonumber(h[10]) or 0)
+        for i, gp in self.glowPickups do gp.taken = bit32.btest(gpMask, bit32.lshift(1, i - 1)) end
+        self.keycardsHeld = math.floor(tonumber(h[11]) or 0)
+        self.glowSticks = math.floor(tonumber(h[12]) or 0)
+        self.swStair[1] = if (tonumber(h[13]) or 0) > 0.5 then self.time else 0
+        self.swStair[2] = if (tonumber(h[14]) or 0) > 0.5 then self.time else 0
+        self.swEscape[1] = if (tonumber(h[15]) or 0) > 0.5 then self.time else 0
+        self.swEscape[2] = if (tonumber(h[16]) or 0) > 0.5 then self.time else 0
+        self.swExit[1] = if (tonumber(h[17]) or 0) > 0.5 then self.time else 0
+        self.swExit[2] = if (tonumber(h[18]) or 0) > 0.5 then self.time else 0
+        self.killerIdx = math.floor(tonumber(h[19]) or 1)
+        self.deathVictim = math.floor(tonumber(h[20]) or 0)
+
+        local p2 = self.partner
+        p2.connected = true
+        p2.pos.x = tonumber(h[21]) or p2.pos.x
+        p2.pos.y = tonumber(h[22]) or p2.pos.y
+        p2.pos.z = tonumber(h[23]) or p2.pos.z
+        p2.yaw = tonumber(h[24]) or p2.yaw
+        p2.pitch = tonumber(h[25]) or p2.pitch
+        p2.flashOn = (tonumber(h[26]) or 0) > 0.5
+        p2.glowHolding = (tonumber(h[27]) or 0) > 0.5
+        p2.hidden = (tonumber(h[28]) or 0) > 0.5
+        p2.hiddenSlot = math.floor(tonumber(h[29]) or -1)
+        p2.walkAmp = tonumber(h[30]) or 0
+        p2.walkT = tonumber(h[31]) or 0
+        self.heldItem = math.floor(tonumber(h[33]) or 0)
+        for i, cl in self.closets do
+            if p2.hidden and p2.hiddenSlot == i and cl.occupiedBy ~= 2 then
+                cl.occupiedBy = 1
+            elseif cl.occupiedBy == 1 then
+                cl.occupiedBy = 0
+            end
+        end
+
+        local itList = string.split(sec[3], ",")
+        p2.heldItem = 0
+        for i, itStr in itList do
+            local it = self.items[i]
+            if it ~= nil then
+                local ip = string.split(itStr, ":")
+                if #ip >= 4 then
+                    it.heldBy = math.floor(tonumber(ip[1]) or 0)
+                    it.pos.x = tonumber(ip[2]) or it.pos.x
+                    it.pos.y = tonumber(ip[3]) or it.pos.y
+                    it.pos.z = tonumber(ip[4]) or it.pos.z
+                    if it.heldBy == 1 then p2.heldItem = it.id end
+                end
+            end
+        end
+        if startedPlay then
+            p2.smoothPos.x, p2.smoothPos.y, p2.smoothPos.z = p2.pos.x, p2.pos.y, p2.pos.z
+            p2.smoothYaw = p2.yaw
+            p2.smoothPitch = p2.pitch
+            p2.flashRaise = if p2.flashOn or p2.glowHolding then 1 else 0
+            p2.itemRaise = if p2.heldItem > 0 then 1 else 0
+        end
+
+        local mList = string.split(sec[4], "~")
+        for i, mStr in mList do
+            local m = self.monsters[i]
+            if m ~= nil then
+                local mp = string.split(mStr, ",")
+                if #mp >= 8 then
+                    m.pos.x = tonumber(mp[1]) or m.pos.x
+                    m.pos.y = tonumber(mp[2]) or m.pos.y
+                    m.pos.z = tonumber(mp[3]) or m.pos.z
+                    m.headYaw = tonumber(mp[4]) or m.headYaw
+                    m.state = math.floor(tonumber(mp[5]) or m.state)
+                    m.animCrawl = tonumber(mp[6]) or m.animCrawl
+                    m.runTime = tonumber(mp[7]) or m.runTime
+                    m.crawlTime = tonumber(mp[8]) or m.crawlTime
+                end
+            end
+        end
+        local bIdx, bD = 1, math.huge
+        for i, m in self.monsters do
+            if m.pos.y > -5.0 then
+                local d = OPS.dist2(m.pos.x, m.pos.z, self.pos.x, self.pos.z) + math.abs(m.pos.y - self.pos.y) * 1.6
+                if d < bD then bD = d; bIdx = i end
+            end
+        end
+        if self.monsters[bIdx] ~= nil then
+            L3.syncActiveMonster(self, self.monsters[bIdx])
+        end
+
+        local newGlows: { any } = {}
+        if sec[5] ~= "" then
+            for _, gStr in string.split(sec[5], "~") do
+                local gp = string.split(gStr, ",")
+                if #gp >= 6 then
+                    newGlows[#newGlows + 1] = {
+                        pos = v3(tonumber(gp[1]) or 0, tonumber(gp[2]) or 0, tonumber(gp[3]) or 0),
+                        vel = v3(0, 0, 0),
+                        rot = v3(tonumber(gp[4]) or 0, tonumber(gp[5]) or 0, 0),
+                        spin = v3(0, 0, 0),
+                        life = tonumber(gp[6]) or 1, maxLife = 20.0, bounced = true,
+                    }
+                end
+            end
+        end
+        self.liveGlows = newGlows
+
+        local sp = string.split(sec[6], ",")
+        if #sp >= 7 then
+            local sSeq = math.floor(tonumber(sp[1]) or 0)
+            if sSeq ~= self.lastSfxSeq then
+                self.lastSfxSeq = sSeq
+                local sNm = sp[2]
+                if sNm ~= "" then
+                    OPS.sfxAt(self, sNm, tonumber(sp[3]) or 0, tonumber(sp[5]) or 0, tonumber(sp[6]) or 12, tonumber(sp[7]) or 0.5, tonumber(sp[4]) or 0)
+                end
+            end
+        end
+
+        CoopMod.syncVisualsFromFlags(self)
+        if startedPlay then
+            self.phase = PHASE.play
+        elseif newPhase == PHASE.dead and prevPhase ~= PHASE.dead then
+            self.phase = PHASE.dead
+            self.deadT = 0
+            if self.deathVictim == 2 then
+                local km = self.monsters[self.killerIdx] or self.monsters[1]
+                if km ~= nil then OPS.alignLocalDeathCam(self, km.pos) end
+            end
+            OPS.stopAll(self)
+        else
+            self.phase = newPhase
+        end
+    end
+end
+
+function CoopMod.tickNet(self: any, dt: number)
+    if self.vmNetStatus ~= nil then
+        local st = self.vmNetStatus.value
+        if st ~= self.netStatus then
+            self.netStatus = st
+            if st == "connected" and self.coopMode then
+                self.partner.connected = true
+            end
+        end
+    end
+    if self.vmNetSeqIn ~= nil and self.vmNetIn ~= nil then
+        local sq = self.vmNetSeqIn.value
+        if sq ~= self.netSeqIn then
+            self.netSeqIn = sq
+            CoopMod.applyIncoming(self, self.vmNetIn.value)
+        end
+    end
+    if self.netRole == "host" and self.netStatus == "connected" then
+        self.netSendAcc += dt
+        if self.netSendAcc >= 0.045 then
+            self.netSendAcc = 0
+            CoopMod.sendHostSnapshot(self)
+        end
+    elseif self.netRole == "guest" and self.netStatus == "connected" then
+        self.netSendAcc += dt
+        if self.netSendAcc >= 0.045 then
+            self.netSendAcc = 0
+            CoopMod.sendGuestState(self)
+        end
+    end
+end
+
+local SYNC_SW_WINDOW = 7.0
+
+function CoopMod.isSwitchActive(self: any, tVal: number): boolean
+    return tVal > 0 and (self.time - tVal) < SYNC_SW_WINDOW
+end
+
+function CoopMod.stepDualSwitches(self: any, _dt: number)
+    local function syncLeds(swArr: { number }, prefix: string, lockedDone: boolean)
+        for k = 1, 2 do
+            local active = lockedDone or CoopMod.isSwitchActive(self, swArr[k])
+            if not active and swArr[k] > 0 then
+                swArr[k] = 0
+            end
+            local tag = prefix .. tostring(k)
+            for _, b in self.boxes do
+                if b.tag == tag then
+                    b.flag = if active then 1 else 0
+                end
+            end
+        end
+    end
+    if self.cfg.coop then
+        syncLeds(self.swStair, "swStairLed", self.puz.swStairDone)
+        syncLeds(self.swEscape, "swEscLed", self.puz.swEscapeDone)
+        syncLeds(self.swExit, "swExitLed", self.puz.l3ExitOpen)
+    end
+end
+
+function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: number, pz: number, yaw: number, act: boolean): (string, string)
+    local PHASE = OPS.PHASE
+    local dist2, floorForY = OPS.dist2, OPS.floorForY
+    local flipBreaker, doHide, escapeLocksCleared = OPS.flipBreaker, OPS.doHide, OPS.escapeLocksCleared
+    local itemSelectable, loudSound, nearHideSpot = OPS.itemSelectable, OPS.loudSound, OPS.nearHideSpot
+    local sfxAt, shrinkTagged, toggleIntDoor = OPS.sfxAt, OPS.shrinkTagged, OPS.toggleIntDoor
+    if self.phase ~= PHASE.play then
+        return "", ""
+    end
+    local held = OPS.getHeld(self, actorId)
+    local pfl = floorForY(py)
+    local cfg = self.cfg
+
+    -- 1. Floor 1 Breakers
+    if pfl == 1 then
+        for _, br in self.breakers do
+            if not br.on and dist2(px, pz, br.pos.x, br.pos.z) < 1.65 then
+                if act then flipBreaker(self, br) end
+                return "[E] FLIP BREAKER", "green"
+            end
+        end
+    end
+
+    -- 1b. Co-op Dual Stairwell Override Switches
+    if cfg.coop and pfl == 1 and self.doorUnlocked and not self.puz.swStairDone then
+        for k = 1, 2 do
+            local sp = cfg.swStair[k]
+            if sp ~= nil and dist2(px, pz, sp.x, sp.z) < 1.85 then
+                if not CoopMod.isSwitchActive(self, self.swStair[k]) then
+                    if act then
+                        self.swStair[k] = self.time
+                        OPS.playWorldSfx(self, "breakerClunk", sp.x, sp.y, sp.z, 18, 0.8)
+                        loudSound(self, sp.x, sp.z, 24, 0)
+                        if CoopMod.isSwitchActive(self, self.swStair[1]) and CoopMod.isSwitchActive(self, self.swStair[2]) then
+                            self.puz.swStairDone = true
+                            OPS.playWorldSfx(self, "exitBuzzer", cfg.doorPos.x, 0, cfg.doorPos.z, 55, 0.65)
+                        end
+                    end
+                    return string.format("[E] PULL STAIR OVERRIDE %d/2", if CoopMod.isSwitchActive(self, self.swStair[3 - k]) then 2 else 1), "green"
+                else
+                    return "HOLDING SWITCH — PARTNER PULL OTHER!", "grey"
+                end
+            end
+        end
+    end
+
+    -- 2. Floor 1 Breaker Door -> Connecting Stairwell
+    local dp = cfg.doorPos
+    if pfl == 1 and not self.doorOpen and dist2(px, pz, dp.x, dp.z) < 2.1 then
+        if self.doorUnlocked then
+            if cfg.coop and not self.puz.swStairDone then
+                return "NEEDS 2-MAN STAIR OVERRIDE LEVERS", "red"
+            end
+            if act then
+                self.doorOpen = true
+                self.cpDoorOpen = true
+                OPS.playWorldSfx(self, "breakerClunk", dp.x, 0, dp.z, 14, 0.5)
+                shrinkTagged(self, "door", false)
+            end
+            return "[E] OPEN STAIRWELL DOOR", "green"
+        end
+        return string.format("LOCKED (NEED %d/%d BREAKERS)", cfg.breakerGoal, cfg.breakerGoal), "red"
+    end
+
+    -- 3. Floor 2 Fuse Box
+    local fb = cfg.fuseBoxPos
+    if pfl == 2 and not self.puz.fuseInserted and dist2(px, pz, fb.x, fb.z) < 1.75 then
+        if not self.puz.fuseCoverOpen then
+            if held == 1 then
+                if act then
+                    self.puz.fuseCoverOpen = true
+                    shrinkTagged(self, "fuseCover", false)
+                    OPS.playWorldSfx(self, "breakerClunk", fb.x, FLOOR_H, fb.z, 12, 0.4)
+                end
+                return "[E] UNSCREW FUSE COVER", "green"
+            end
+            return "FUSE BOX COVERED (NEEDS SCREWDRIVER)", "red"
+        else
+            if held == 3 then
+                if act then
+                    self.puz.fuseInserted = true
+                    for _, it in self.items do
+                        if it.id == 3 then it.heldBy = -1 end
+                    end
+                    OPS.setHeld(self, actorId, 0)
+                    for _, b in self.boxes do
+                        if b.tag == "fuseCore" then
+                            b.x, b.y, b.z = cfg.fuseCorePos.x, cfg.fuseCorePos.y, cfg.fuseCorePos.z
+                            b.sx, b.sy, b.sz = 0.14, 0.22, 0.10
+                        elseif b.tag == "escapeSign" then
+                            b.flag = 3
+                        end
+                    end
+                    OPS.playWorldSfx(self, "exitBuzzer", fb.x, FLOOR_H, fb.z, 20, 0.45)
+                end
+                return "[E] INSERT POWER FUSE", "green"
+            end
+            return "EMPTY FUSE SOCKET (NEEDS POWER FUSE)", "red"
+        end
+    end
+
+    -- 4. Floor 2 Chained Workshop Gate
+    local ws = cfg.wsDoorPos
+    if pfl == 2 and not self.puz.workshopUnlocked and dist2(px, pz, ws.x, ws.z) < 2.1 then
+        if held == 2 then
+            if act then
+                self.puz.workshopUnlocked = true
+                shrinkTagged(self, "wsChain", false)
+                shrinkTagged(self, "wsDoor", false)
+                OPS.playWorldSfx(self, "breakerClunk", ws.x, FLOOR_H, ws.z, 18, 0.65)
+                loudSound(self, ws.x, ws.z, 22, FLOOR_H)
+            end
+            return "[E] CUT CHAIN (BOLT CUTTERS)", "green"
+        end
+        return "CHAINED DOOR (NEEDS BOLT CUTTERS)", "red"
+    end
+
+    -- 5. Floor 2 Boarded Closet
+    local clp = cfg.closetPos
+    if pfl == 2 and not self.puz.closetOpen and dist2(px, pz, clp.x, clp.z) < 1.9 then
+        if held == 4 then
+            if act then
+                self.puz.closetOpen = true
+                shrinkTagged(self, "closetPlank", true)
+                OPS.playWorldSfx(self, "crunch", clp.x, FLOOR_H, clp.z, 18, 0.55)
+                loudSound(self, clp.x, clp.z, 20, FLOOR_H)
+            end
+            return "[E] PRY CLOSET BOARDS (CROWBAR)", "green"
+        end
+        return "BOARDED CLOSET (NEEDS CROWBAR)", "red"
+    end
+
+    -- 6. Floor 2 Iron Safe
+    local sfp = cfg.safePos
+    if pfl == 2 and not self.puz.safeOpen and dist2(px, pz, sfp.x, sfp.z) < 1.9 then
+        if held == 5 then
+            if act then
+                self.puz.safeOpen = true
+                for _, it in self.items do
+                    if it.id == 5 then it.heldBy = -1 end
+                end
+                OPS.setHeld(self, actorId, 0)
+                shrinkTagged(self, "safeDoor", true)
+                OPS.playWorldSfx(self, "breakerClunk", sfp.x, FLOOR_H, sfp.z, 16, 0.55)
+            end
+            return "[E] UNLOCK IRON SAFE (SAFE KEY)", "green"
+        end
+        return "IRON SAFE LOCKED (NEEDS SAFE KEY)", "red"
+    end
+
+    -- 6b. Co-op Dual Escape Door Relays
+    if cfg.coop and pfl == 2 and not self.puz.swEscapeDone and pz < cfg.f2SplitZ then
+        for k = 1, 2 do
+            local sp = cfg.swEscape[k]
+            if sp ~= nil and dist2(px, pz, sp.x, sp.z) < 1.85 then
+                if escapeLocksCleared(self) < 4 then
+                    return "CLEAR 4 ESCAPE LOCKS FIRST", "red"
+                end
+                if not CoopMod.isSwitchActive(self, self.swEscape[k]) then
+                    if act then
+                        self.swEscape[k] = self.time
+                        OPS.playWorldSfx(self, "breakerClunk", sp.x, sp.y, sp.z, 18, 0.8)
+                        loudSound(self, sp.x, sp.z, 24, FLOOR_H)
+                        if CoopMod.isSwitchActive(self, self.swEscape[1]) and CoopMod.isSwitchActive(self, self.swEscape[2]) then
+                            self.puz.swEscapeDone = true
+                            OPS.playWorldSfx(self, "exitBuzzer", cfg.escapePos.x, FLOOR_H, cfg.escapePos.z, 55, 0.65)
+                        end
+                    end
+                    return string.format("[E] PULL ESCAPE RELAY %d/2", if CoopMod.isSwitchActive(self, self.swEscape[3 - k]) then 2 else 1), "green"
+                else
+                    return "HOLDING RELAY — PARTNER PULL OTHER!", "grey"
+                end
+            end
+        end
+    end
+
+    -- 7. Floor 2 True Escape Door & remaining locks
+    local ep = cfg.escapePos
+    if pfl == 2 and not self.puz.escapeOpen and dist2(px, pz, ep.x, ep.z) < 2.2 then
+        if not self.puz.escapeChainCut and held == 2 then
+            if act then
+                self.puz.escapeChainCut = true
+                shrinkTagged(self, "escapeChain", false)
+                OPS.playWorldSfx(self, "breakerClunk", ep.x, FLOOR_H, ep.z, 18, 0.6)
+                loudSound(self, ep.x, ep.z, 20, FLOOR_H)
+            end
+            return "[E] CUT ESCAPE CHAIN", "green"
+        elseif not self.puz.escapePlanksRemoved and held == 4 then
+            if act then
+                self.puz.escapePlanksRemoved = true
+                shrinkTagged(self, "escapePlank", false)
+                OPS.playWorldSfx(self, "crunch", ep.x, FLOOR_H, ep.z, 18, 0.55)
+                loudSound(self, ep.x, ep.z, 20, FLOOR_H)
+            end
+            return "[E] PRY ESCAPE PLANKS", "green"
+        elseif not self.puz.deadboltUnlocked and held == 6 then
+            if act then
+                self.puz.deadboltUnlocked = true
+                for _, it in self.items do
+                    if it.id == 6 then it.heldBy = -1 end
+                end
+                OPS.setHeld(self, actorId, 0)
+                shrinkTagged(self, "escapeDeadbolt", false)
+                OPS.playWorldSfx(self, "breakerClunk", ep.x, FLOOR_H, ep.z, 14, 0.55)
+            end
+            return "[E] UNLOCK MASTER DEADBOLT", "green"
+        elseif escapeLocksCleared(self) == 4 then
+            if cfg.coop and not self.puz.swEscapeDone then
+                return "NEEDS 2-MAN ESCAPE RELAYS!", "red"
+            end
+            if act then
+                self.puz.escapeOpen = true
+                self.cpDoorOpen = true
+                if self.checkpointLevel < 3 then
+                    self.checkpointLevel = 3
+                    self.cpNoticeT = 3.2
+                end
+                shrinkTagged(self, "escapeDoor", false)
+                OPS.playWorldSfx(self, "exitBuzzer", ep.x, FLOOR_H, ep.z, 35, 0.7)
+            end
+            return "[E] OPEN ESCAPE DOOR", "green"
+        else
+            return string.format("ESCAPE SEALED (%d/4 LOCKS CLEARED)", escapeLocksCleared(self)), "red"
+        end
+    end
+
+    -- 7b. Level 3 Tool Locks & Final Keycard Exit
+    if pfl == 2 and OPS.isL3Z(self, pz) then
+        local up, cp, vp, hp, xp = cfg.l3UtilityPos, cfg.l3CagePos, cfg.l3VentPos, cfg.l3HatchPos, cfg.l3ExitPos
+        if not self.puz.l3UtilityOpen and dist2(px, pz, up.x, up.z) < 2.1 then
+            if held == 7 then
+                if act then
+                    self.puz.l3UtilityOpen = true
+                    for _, it in self.items do
+                        if it.id == 7 then it.heldBy = -1 end
+                    end
+                    OPS.setHeld(self, actorId, 0)
+                    shrinkTagged(self, "l3UtilityDoor", false)
+                    OPS.playWorldSfx(self, "breakerClunk", up.x, FLOOR_H, up.z, 16, 0.55)
+                end
+                return "[E] UNLOCK UTILITY CLOSET (UTILITY KEY)", "green"
+            end
+            return "UTILITY CLOSET LOCKED (NEEDS UTILITY KEY)", "red"
+        end
+        if not self.puz.l3CageOpen and dist2(px, pz, cp.x, cp.z) < 2.1 then
+            if held == 2 then
+                if act then
+                    self.puz.l3CageOpen = true
+                    shrinkTagged(self, "l3CageDoor", false)
+                    OPS.playWorldSfx(self, "breakerClunk", cp.x, FLOOR_H, cp.z, 18, 0.65)
+                    loudSound(self, cp.x, cp.z, 22, FLOOR_H)
+                end
+                return "[E] CUT CAGE CHAIN (BOLT CUTTERS)", "green"
+            end
+            return "CHAINED CAGE (NEEDS BOLT CUTTERS)", "red"
+        end
+        if not self.puz.l3VentOpen and dist2(px, pz, vp.x, vp.z) < 2.1 then
+            if held == 1 then
+                if act then
+                    self.puz.l3VentOpen = true
+                    shrinkTagged(self, "l3VentDoor", false)
+                    OPS.playWorldSfx(self, "breakerClunk", vp.x, FLOOR_H, vp.z, 16, 0.55)
+                    loudSound(self, vp.x, vp.z, 18, FLOOR_H)
+                end
+                return "[E] UNSCREW SERVICE VENT (SCREWDRIVER)", "green"
+            end
+            return "SCREWED PANEL (NEEDS SCREWDRIVER)", "red"
+        end
+        if not self.puz.l3HatchOpen and dist2(px, pz, hp.x, hp.z) < 2.1 then
+            if held == 8 then
+                if act then
+                    self.puz.l3HatchOpen = true
+                    for _, it in self.items do
+                        if it.id == 8 then it.heldBy = -1 end
+                    end
+                    OPS.setHeld(self, actorId, 0)
+                    shrinkTagged(self, "l3HatchDoor", false)
+                    OPS.playWorldSfx(self, "breakerClunk", hp.x, FLOOR_H, hp.z, 18, 0.65)
+                    loudSound(self, hp.x, hp.z, 22, FLOOR_H)
+                end
+                return "[E] UNBOLT PRESSURE HATCH (PIPE WRENCH)", "green"
+            end
+            return "BOLTED HATCH (NEEDS PIPE WRENCH)", "red"
+        end
+        if cfg.coop and not self.puz.l3ExitOpen then
+            for k = 1, 2 do
+                local sp = cfg.swExit[k]
+                if sp ~= nil and dist2(px, pz, sp.x, sp.z) < 1.9 then
+                    if self.keycardsHeld < cfg.keycardGoal then
+                        return string.format("NEED %d/%d KEYCARDS FIRST", self.keycardsHeld, cfg.keycardGoal), "red"
+                    end
+                    if not CoopMod.isSwitchActive(self, self.swExit[k]) then
+                        if act then
+                            self.swExit[k] = self.time
+                            OPS.playWorldSfx(self, "exitBuzzer", sp.x, FLOOR_H, sp.z, 40, 0.6)
+                            loudSound(self, xp.x, xp.z, 75, FLOOR_H)
+                            if CoopMod.isSwitchActive(self, self.swExit[1]) and CoopMod.isSwitchActive(self, self.swExit[2]) then
+                                self.puz.l3ExitOpen = true
+                                shrinkTagged(self, "l3ExitDoor", false)
+                                OPS.playWorldSfx(self, "exitBuzzer", xp.x, FLOOR_H, xp.z, 60, 0.9)
+                            end
+                        end
+                        return string.format("[E] SWIPE EXIT TERMINAL %d/2", if CoopMod.isSwitchActive(self, self.swExit[3 - k]) then 2 else 1), "green"
+                    else
+                        return "TERMINAL ACTIVE — PARTNER SWIPE OTHER!", "grey"
+                    end
+                end
+            end
+        end
+        if not self.puz.l3ExitOpen and dist2(px, pz, xp.x, xp.z) < 2.3 then
+            if self.keycardsHeld >= cfg.keycardGoal then
+                if cfg.coop then
+                    return "SWIPE BOTH SIDE TERMINALS TOGETHER!", "red"
+                end
+                if act then
+                    self.puz.l3ExitOpen = true
+                    shrinkTagged(self, "l3ExitDoor", false)
+                    sfxAt(self, "exitBuzzer", xp.x, xp.z, 35, 0.7, FLOOR_H)
+                end
+                return "[E] UNLOCK EXIT (8/8 KEYCARDS)", "green"
+            end
+            return string.format("SECURITY EXIT LOCKED (%d/%d KEYCARDS)", self.keycardsHeld, cfg.keycardGoal), "red"
+        end
+        local function gateUnlocked(tag: string): boolean
+            if tag == "" then return true
+            elseif tag == "l3UtilityDoor" then return self.puz.l3UtilityOpen
+            elseif tag == "l3CageDoor" then return self.puz.l3CageOpen
+            elseif tag == "l3VentDoor" then return self.puz.l3VentOpen
+            elseif tag == "l3HatchDoor" then return self.puz.l3HatchOpen
+            end
+            return false
+        end
+        for _, kc in self.keycards do
+            if not kc.taken and gateUnlocked(kc.gateTag) and dist2(px, pz, kc.pos.x, kc.pos.z) < 2.0 then
+                if act then
+                    kc.taken = true
+                    self.keycardsHeld += 1
+                    OPS.playWorldSfx(self, "flashClick", kc.pos.x, FLOOR_H, kc.pos.z, 8, 0.7)
+                    local ledTag = "l3ExitLed" .. tostring(self.keycardsHeld)
+                    for _, bx in self.boxes do
+                        if bx.tag == ledTag then
+                            bx.flag = 1
+                        elseif self.keycardsHeld >= cfg.keycardGoal and bx.tag == "l3ExitSign" then
+                            bx.flag = 3
+                        end
+                    end
+                end
+                return "[E] TAKE SECURITY KEYCARD", "green"
+            end
+        end
+        for _, gp in self.glowPickups do
+            if not gp.taken and gateUnlocked(gp.gateTag) and dist2(px, pz, gp.pos.x, gp.pos.z) < 2.0 then
+                if act then
+                    gp.taken = true
+                    self.glowSticks += gp.count
+                    OPS.playWorldSfx(self, "flashClick", gp.pos.x, FLOOR_H, gp.pos.z, 8, 0.65)
+                end
+                return if gp.count > 1 then "[E] TAKE GLOWSTICK PACK (x5)" else "[E] TAKE GLOWSTICK", "green"
+            end
+        end
+    end
+
+    -- 8. Puzzle Items on furniture/floor (unique 1-per-map!)
+    local bestIt: any = nil
+    local bestD = 2.0
+    for _, it in self.items do
+        if itemSelectable(self, it) and math.abs(it.pos.y - py) < 2.0 then
+            local d = dist2(px, pz, it.pos.x, it.pos.z)
+            if d < bestD then
+                bestD = d
+                bestIt = it
+            end
+        end
+    end
+    if bestIt ~= nil then
+        if act then OPS.pickUpItemFor(self, actorId, bestIt, px, py, pz, yaw) end
+        if held == 0 then
+            return "[E] TAKE " .. bestIt.name, "green"
+        else
+            return "[E] SWAP FOR " .. bestIt.name, "green"
+        end
+    end
+
+    -- 9. Closeable Floor 2 Interior Wooden Doors
+    if pfl == 2 then
+        for _, dr in self.intDoors do
+            if dist2(px, pz, dr.pos.x, dr.pos.z) < 1.9 then
+                if act then
+                    toggleIntDoor(self, dr, not dr.open, false)
+                    if self.coopMode and self.netRole == "host" then
+                        OPS.playWorldSfx(self, "breakerClunk", dr.pos.x, FLOOR_H, dr.pos.z, 14, 0.38)
+                    end
+                end
+                return if dr.open then "[E] CLOSE DOOR" else "[E] OPEN DOOR", "grey"
+            end
+        end
+    end
+
+    -- 10. Stealth Lockers / Crawl-under Benches & Bed (1 player max!)
+    for i, cl in self.closets do
+        if nearHideSpot(px, py, pz, cl) then
+            if self.coopMode and cl.occupiedBy ~= 0 and cl.occupiedBy ~= actorId then
+                if act and actorId == 1 then
+                    sfxAt(self, "breakerClunk", cl.pos.x, cl.pos.z, 8, 0.35, cl.pos.y)
+                    self.netWarnText = "OCCUPIED! SPOT TAKEN"
+                    self.netWarnT = 1.6
+                end
+                return "OCCUPIED! (SPOT TAKEN)", "red"
+            end
+            if act and actorId == 1 then doHide(self, i) end
+            return if cl.kind == "bench" then "[E] HIDE UNDER" else "[E] HIDE IN LOCKER", "grey"
+        end
+    end
+
+    return "", ""
+end
+
+return CoopMod

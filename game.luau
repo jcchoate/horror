@@ -36,10 +36,10 @@ local MSTATE = { patrol = 0, investigate = 1, hunt = 2, search = 3 }
 
 -- key codes exactly as `rive schema KeyboardInput` reports
 local KEY = {
-    a = 65, d = 68, s = 83, w = 87, e = 69, f = 70, g = 71, q = 81, r = 82, t = 84, space = 32,
-    enter = 257, esc = 256, shiftL = 340, shiftR = 344,
+    a = 65, c = 67, d = 68, e = 69, f = 70, g = 71, h = 72, j = 74, n = 78, q = 81, r = 82, s = 83, t = 84, w = 87,
+    space = 32, enter = 257, kpEnter = 335, esc = 256, bs = 259, shiftL = 340, shiftR = 344,
     up = 265, down = 264, left = 263, right = 262,
-    n = 78, k1 = 49, k2 = 50, k3 = 51,
+    k0 = 48, k1 = 49, k2 = 50, k3 = 51,
 }
 
 type Box = {
@@ -74,6 +74,7 @@ type Closet = {
     sz: number,
     exitPos: Vec3,
     floor: number,
+    occupiedBy: number, -- 0 = free, 1 = host, 2 = guest
 }
 type Item = {
     id: number,
@@ -84,6 +85,7 @@ type Item = {
     sx: number,
     sy: number,
     sz: number,
+    heldBy: number, -- 0 = world, 1 = host, 2 = guest
 }
 type IntDoor = {
     pos: Vec3,
@@ -107,6 +109,31 @@ type PuzState = {
     l3UtilityOpen: boolean,
     l3HatchOpen: boolean,
     l3ExitOpen: boolean,
+    swStairDone: boolean,
+    swEscapeDone: boolean,
+}
+type PartnerState = {
+    connected: boolean,
+    pos: Vec3,
+    smoothPos: Vec3,
+    yaw: number,
+    smoothYaw: number,
+    pitch: number,
+    smoothPitch: number,
+    flashOn: boolean,
+    glowHolding: boolean,
+    hidden: boolean,
+    hiddenSlot: number,
+    heldItem: number,
+    walkAmp: number,
+    walkT: number,
+    walkBobPhase: number,
+    flashRaise: number,
+    itemRaise: number,
+    sprinting: boolean,
+    noiseLevel: number,
+    wadeT: number,
+    stepT: number,
 }
 type RotBox = {
     x: number, y: number, z: number,
@@ -219,6 +246,7 @@ type Game = {
     boxes: { Box },
     grid: { [number]: { number } },
     navBlocked: { boolean },
+    navGate: { number },
     waypoints: { Vec3 },
     waypoints2: { Vec3 },
     waypoints3: { Vec3 },
@@ -230,6 +258,7 @@ type Game = {
     secLights: { SecLight },
     monsters: { Monster },
     killerIdx: number,
+    deathVictim: number,
     keycardsHeld: number,
     glowSticks: number,
     glowHolding: boolean,
@@ -249,6 +278,38 @@ type Game = {
     checkpointLevel: number,
     cpDoorOpen: boolean,
     cpNoticeT: number,
+    coopMode: boolean,
+    builtCoopMap: boolean,
+    cfg: any,
+    lobbySub: string,
+    joinInput: string,
+    netRole: string,
+    netRoom: string,
+    netStatus: string,
+    netSeqOut: number,
+    netSeqIn: number,
+    netSendAcc: number,
+    netWarnT: number,
+    netWarnText: string,
+    partner: PartnerState,
+    swStair: { number },
+    swEscape: { number },
+    swExit: { number },
+    guestActSeq: number,
+    guestDropSeq: number,
+    guestThrowSeq: number,
+    guestThrowVel: Vec3,
+    lastGuestActSeq: number,
+    lastGuestDropSeq: number,
+    lastGuestThrowSeq: number,
+    lastSfxSeq: number,
+    txSfxSeq: number,
+    txSfxName: string,
+    txSfxX: number,
+    txSfxY: number,
+    txSfxZ: number,
+    txSfxRad: number,
+    txSfxVol: number,
     keys: { [number]: boolean },
 
     -- GPU scene (scene.wgsl): the GPU resources are built in init and
@@ -302,6 +363,14 @@ type Game = {
     armsBG: GPUBindGroup?,
     armsWorld: { Mat4 },
     armsSkin: { Mat4 },
+    partnerVBuf: GPUBuffer?,
+    partnerIBuf: GPUBuffer?,
+    partnerIdxCount: number,
+    partnerUbo: GPUBuffer?,
+    partnerUboStag: buffer,
+    partnerBG: GPUBindGroup?,
+    partnerWorld: { Mat4 },
+    partnerSkin: { Mat4 },
     devMode: boolean,
     tDev: Text,
     flashRaise: number,
@@ -401,6 +470,17 @@ type Game = {
     vmPtrLock: Property<boolean>?,
     vmRightClick: Property<number>?,
     lastRightClick: number,
+    vmNetAvail: Property<boolean>?,
+    vmNetCmd: Property<string>?,
+    vmNetStatus: Property<string>?,
+    vmNetRoom: Property<string>?,
+    vmNetOut: Property<string>?,
+    vmNetIn: Property<string>?,
+    vmNetSeqOut: Property<number>?,
+    vmNetSeqIn: Property<number>?,
+    tWarn: Text,
+    tWarnKey: string,
+    tLobby: { Text },
 
     -- protocol hooks
     init: ((self: Game, context: Context) -> boolean)?,
@@ -614,7 +694,28 @@ end
 -- the walls between rooms so the maze is connected but not one open slab.
 -- ---------------------------------------------------------------------------
 
-local MAPW, MAPH = 16, 10
+local CoopMod: any = require("coop_mod")
+local COOP: any = {
+    makeCfg = CoopMod.makeCfg,
+    emptyPartner = CoopMod.emptyPartner,
+    genRoomCode = CoopMod.genRoomCode,
+    encodePuzMask = CoopMod.encodePuzMask,
+    decodePuzMask = CoopMod.decodePuzMask,
+    syncVisualsFromFlags = CoopMod.syncVisualsFromFlags,
+    sendHostSnapshot = CoopMod.sendHostSnapshot,
+    sendGuestState = CoopMod.sendGuestState,
+    applyIncoming = CoopMod.applyIncoming,
+    tickNet = CoopMod.tickNet,
+    isSwitchActive = CoopMod.isSwitchActive,
+    stepDualSwitches = CoopMod.stepDualSwitches,
+    interactPlayer = CoopMod.interactPlayer,
+    buildL3 = CoopMod.buildL3,
+    addFloor2LockKit = CoopMod.addFloor2LockKit,
+    buildF12 = CoopMod.buildF12,
+    bakeGridAndNav = CoopMod.bakeGridAndNav,
+}
+
+local MAPH = 10
 local CELL = 3
 local WALLH = 3.0
 local FLOOR_H = 3.6
@@ -623,10 +724,15 @@ local function floorForY(y: number): number
     return if y >= 1.8 then 2 else 1
 end
 
-local function groundY(x: number, z: number, curY: number): number
-    -- Connecting East Stairwell (c = 15: x = 45..48): climbs z = 21.0 (0.0m) -> z = 16.2 (3.6m)
-    if x >= 44.8 and z >= 15.0 and z <= 24.0 then
-        local t = clampN((21.0 - z) / 4.8, 0, 1)
+function COOP.inStairZone(self: Game, x: number, z: number): boolean
+    local c = self.cfg
+    return x >= c.stairZoneXMin and z >= c.stairZoneZMin and z <= c.stairZoneZMax
+end
+
+local function groundY(self: Game, x: number, z: number, curY: number): number
+    local c = self.cfg
+    if COOP.inStairZone(self, x, z) then
+        local t = if c.stairDir < 0 then clampN((c.stairZLo - z) / 4.8, 0, 1) else clampN((z - c.stairZLo) / 4.8, 0, 1)
         return t * FLOOR_H
     end
     return if curY >= 1.8 then FLOOR_H else 0
@@ -646,8 +752,8 @@ local PLAYER_R = 0.42
 local CAM_R = 0.36
 local MON_R = 0.45
 local NAV_STEP = 0.5
-local NAV_W, NAV_H = 116, 218
-local NAV_CELLS = NAV_W * NAV_H -- 25288 nodes per floor plane (sample points at ix*0.5, iz*0.5)
+local NAV_W, NAV_H = 132, 250
+local NAV_CELLS = NAV_W * NAV_H -- 33000 nodes per floor plane (sample points at ix*0.5, iz*0.5)
 
 local function boxSolidForY(self: Game, b: Box, y: number, isLos: boolean): boolean
     if not b.collide or not boxActiveForY(b, y) then
@@ -705,86 +811,19 @@ local function collide(self: Game, x: number, z: number, r: number, yOpt: number
             end
         end
     end
-    x = clampN(x, 0.5, 56.5)
-    z = clampN(z, 0.5, 107.5)
+    x = clampN(x, 0.5, self.cfg.maxX)
+    z = clampN(z, 0.5, self.cfg.maxZ)
     return x, z
 end
 
--- Floor 1 rooms as { colStart, rowStart, colEnd, rowEnd } (0-based, inclusive)
-local ROOMS = {
-    { 1, 1, 4, 4 },   -- C1  (spawn)
-    { 6, 1, 8, 3 },   -- R1
-    { 10, 1, 13, 3 }, -- R2  (the thing starts here)
-    { 1, 5, 4, 7 },   -- C2
-    { 6, 5, 8, 8 },   -- E
-    { 10, 5, 13, 8 }, -- R3  (breaker door to stairwell on the east wall)
-}
-
--- Floor 1 doorway cells carved through the walls (col, row)
-local DOORS = {
-    { 5, 2 },   -- C1 -> R1
-    { 9, 2 },   -- R1 -> R2
-    { 11, 4 },  -- R2 -> R3
-    { 9, 6 },   -- E  -> R3
-    { 5, 6 },   -- C2 -> E
-    { 14, 7 },  -- R3 -> Stairwell lower landing (col 15, row 7)
-}
-
--- Floor 2 rooms (y = FLOOR_H = 3.6): Main Foyer, Workshop, Guest Bedroom, Study, Boiler Loop
-local FLOOR2_ROOMS = {
-    { 10, 5, 13, 8 }, -- Main Foyer (Escape Door on south wall at 12,9)
-    { 10, 1, 13, 3 }, -- Maintenance Workshop (behind Chained Gate at 11,4)
-    { 6, 5, 8, 6 },   -- Guest Bedroom (Boarded Closet on west wall)
-    { 6, 1, 8, 3 },   -- Study / Director's Office (Iron Safe)
-    { 6, 8, 8, 8 },   -- Boiler Corridor loop (Bedroom <-> Foyer)
-}
-
-local FLOOR2_DOORS = {
-    { 14, 5 }, -- Stairwell upper landing (15,5) -> Main Foyer
-    { 11, 4 }, -- Main Foyer <-> Chained Workshop Gate
-    { 9, 5 },  -- Main Foyer <-> Guest Bedroom (interior wooden door)
-    { 7, 4 },  -- Guest Bedroom <-> Study (interior wooden door)
-    { 7, 7 },  -- Guest Bedroom <-> Boiler Corridor
-    { 9, 8 },  -- Boiler Corridor <-> Main Foyer (interior wooden door)
-    { 12, 9 }, -- True Escape Door (south boundary of Main Foyer)
-}
-
 local function cellCenter(c: number, r: number): (number, number)
-    return c * CELL + CELL / 2, r * CELL + CELL / 2
+    return CoopMod.cellCenter(c, r)
 end
-
-local function inRectList(c: number, r: number, rects: { { number } }): boolean
-    for _, rm in rects do
-        if c >= rm[1] and c <= rm[3] and r >= rm[2] and r <= rm[4] then
-            return true
-        end
-    end
-    return false
+local function isOpenCell(self: Game, c: number, r: number): boolean
+    return CoopMod.isOpenCell1(self, c, r)
 end
-
-local function inPairList(c: number, r: number, pairs: { { number } }): boolean
-    for _, d in pairs do
-        if d[1] == c and d[2] == r then
-            return true
-        end
-    end
-    return false
-end
-
-local function inRoom(c: number, r: number): boolean
-    return inRectList(c, r, ROOMS)
-end
-
-local function isDoor(c: number, r: number): boolean
-    return inPairList(c, r, DOORS)
-end
-
-local function isOpenCell(c: number, r: number): boolean
-    return inRoom(c, r) or isDoor(c, r)
-end
-
-local function isOpenCell2(c: number, r: number): boolean
-    return inRectList(c, r, FLOOR2_ROOMS) or inPairList(c, r, FLOOR2_DOORS)
+local function isOpenCell2(self: Game, c: number, r: number): boolean
+    return CoopMod.isOpenCell2(self, c, r)
 end
 
 L3.wadeVoice = newVoice(0.88)
@@ -794,39 +833,8 @@ L3.playerWalk = nil :: AnimClip?
 L3.playerWalkT = 0.0
 L3.playerRootY = 0.0
 
-L3.RECTS = {
-    { 12, 9, 12, 35 },  -- Long flooded spine corridor + Exit Airlock (row 35 behind l3ExitDoor)
-    { 11, 13, 12, 15 }, -- Spine Hub A
-    { 11, 24, 12, 26 }, -- Spine Hub B
-    { 3, 10, 4, 11 },   -- Utility Closet (behind l3UtilityDoor at 5,11)
-    { 6, 10, 9, 15 },   -- Room 1: West Archive (north-east)
-    { 3, 13, 5, 15 },   -- Room 1: West Archive (south-west wing)
-    { 5, 16, 5, 17 },   -- West Bypass (Room 1 -> Room 3)
-    { 14, 11, 17, 15 }, -- Room 2: East Generator Bay
-    { 16, 17, 17, 18 }, -- Chained Cage (behind l3CageDoor at 16,16)
-    { 14, 16, 14, 21 }, -- East Catwalk Bypass (Room 2 -> Room 4)
-    { 4, 18, 9, 25 },   -- Room 3: West Submerged Cafeteria
-    { 2, 21, 2, 24 },   -- Screwed Service Vent (behind l3VentDoor at 3,23)
-    { 14, 22, 17, 31 }, -- Room 4: East Pump Gallery
-    { 6, 26, 6, 27 },   -- SW Bypass (Room 3 -> Room 5)
-    { 6, 28, 10, 33 },  -- Room 5: South Security Vault
-    { 3, 30, 4, 33 },   -- Bolted Pressure Hatch Vault (behind l3HatchDoor at 5,31)
-}
-
-L3.DOORS = {
-    { 5, 11 },  -- l3UtilityDoor
-    { 10, 11 }, { 11, 11 }, { 10, 14 },
-    { 13, 12 }, { 13, 15 },
-    { 16, 16 }, -- l3CageDoor
-    { 10, 20 }, { 11, 20 }, { 10, 24 },
-    { 3, 23 },  -- l3VentDoor
-    { 13, 23 }, { 13, 30 },
-    { 11, 29 }, { 11, 32 },
-    { 5, 31 },  -- l3HatchDoor
-}
-
-function L3.isOpenCell(c: number, r: number): boolean
-    return r >= 9 and (inRectList(c, r, L3.RECTS) or inPairList(c, r, L3.DOORS))
+function L3.isOpenCell(self: Game, c: number, r: number): boolean
+    return CoopMod.isOpenL3(self, c, r)
 end
 
 function L3.isDoorTag(tag: string): boolean
@@ -834,21 +842,27 @@ function L3.isDoorTag(tag: string): boolean
         or tag == "l3HatchDoor" or tag == "l3ExitDoor"
 end
 
+function COOP.isL3Z(self: Game, z: number): boolean
+    return z >= self.cfg.f2SplitZ
+end
+
 function L3.showFloor(self: Game, fl: number, bz: number): boolean
+    local splitZ = self.cfg.f2SplitZ
+    local stairX = self.cfg.stairZoneXMin - 4.3
     if self.phase ~= PHASE.play then
-        return fl <= 2 or (fl == 3 and bz < 44.0)
+        return fl <= 2 or (fl == 3 and bz < splitZ + 17.0)
     end
-    if self.pos.x >= 40.5 and self.pos.z < 27.0 then
-        return fl <= 2 or (fl == 3 and bz < 42.0)
+    if self.pos.x >= stairX and self.pos.z < splitZ then
+        return fl <= 2 or (fl == 3 and bz < splitZ + 15.0)
     end
     local pFloor = floorForY(self.pos.y)
     if pFloor == 1 then
         return fl == 0 or fl == 1
     end
-    if self.pos.z < 27.0 then
-        return fl == 0 or fl == 2 or (fl == 3 and bz < 46.0)
+    if self.pos.z < splitZ then
+        return fl == 0 or fl == 2 or (fl == 3 and bz < splitZ + 19.0)
     end
-    return fl == 0 or fl == 3 or (fl == 2 and bz >= 15.0)
+    return fl == 0 or fl == 3 or (fl == 2 and bz >= splitZ - 12.0)
 end
 
 function L3.isOnDrySpot(self: Game, px: number, pz: number): boolean
@@ -998,6 +1012,7 @@ local function addLocker(self: Game, px: number, pz: number, dir: number, fyOpt:
         sz = if horiz then 0.90 else 1.16,
         exitPos = front,
         floor = fl,
+        occupiedBy = 0,
     }
 end
 
@@ -1035,6 +1050,7 @@ local function addBench(self: Game, cx: number, cz: number, horiz: boolean, fyOp
         sz = sz,
         exitPos = v3(cx, fy, cz + (if horiz then sz * 0.5 + 0.52 else 0)),
         floor = fl,
+        occupiedBy = 0,
     }
 end
 
@@ -1094,6 +1110,7 @@ local function addItem(self: Game, id: number, name: string, pos: Vec3, sx: numb
         initPos = v3(pos.x, pos.y, pos.z),
         boxIdx = bIdx,
         sx = sx, sy = sy, sz = sz,
+        heldBy = 0,
     }
 end
 
@@ -1193,13 +1210,49 @@ function L3.addSecLight(self: Game, x: number, y: number, z: number, seed: numbe
     addBox(self, x, y - 0.05, z, 0.14, 0.08, 0.14, MAT.led, 0, false, "secBulb", 3)
 end
 
+-- Shared Level 3 Lock Doors, Exit Door & Keycard LEDs
+local function addL3Doors(self: Game, fy: number, nCards: number)
+    local cfg = self.cfg
+    local u, c, v, h, ex = cfg.l3UtilityPos, cfg.l3CagePos, cfg.l3VentPos, cfg.l3HatchPos, cfg.l3ExitPos
+    -- 1) Utility Closet (Utility Key #7)
+    addBox(self, u.x, u.y, u.z, 0.18, 2.6, 3.0, MAT.door, 0, true, "l3UtilityDoor", 3)
+    addBox(self, u.x, u.y, u.z - 1.45, 0.34, 2.6, 0.20, MAT.frame, 0, false, "", 3)
+    addBox(self, u.x, u.y, u.z + 1.45, 0.34, 2.6, 0.20, MAT.frame, 0, false, "", 3)
+    -- 2) Chained Wire Cage (Bolt Cutters #2)
+    addBox(self, c.x, c.y, c.z, 3.0, 2.6, 0.18, MAT.closet, 0, true, "l3CageDoor", 3)
+    addBox(self, c.x - 1.45, c.y, c.z, 0.20, 2.6, 0.34, MAT.frame, 0, false, "", 3)
+    addBox(self, c.x + 1.45, c.y, c.z, 0.20, 2.6, 0.34, MAT.frame, 0, false, "", 3)
+    -- 3) Screwed Service Vent (Screwdriver #1)
+    addBox(self, v.x, v.y, v.z, 0.18, 2.6, 3.0, MAT.closet, 0, true, "l3VentDoor", 3)
+    addBox(self, v.x, v.y, v.z - 1.45, 0.34, 2.6, 0.20, MAT.frame, 0, false, "", 3)
+    addBox(self, v.x, v.y, v.z + 1.45, 0.34, 2.6, 0.20, MAT.frame, 0, false, "", 3)
+    -- 4) Bolted Valve Hatch (Pipe Wrench #8)
+    addBox(self, h.x, h.y, h.z, 0.18, 2.6, 3.0, MAT.closet, 0, true, "l3HatchDoor", 3)
+    addBox(self, h.x, h.y, h.z - 1.45, 0.34, 2.6, 0.20, MAT.frame, 0, false, "", 3)
+    addBox(self, h.x, h.y, h.z + 1.45, 0.34, 2.6, 0.20, MAT.frame, 0, false, "", 3)
+    -- 5) Final Keycard Security Exit Door
+    addBox(self, ex.x, ex.y, ex.z, 3.0, 2.6, 0.18, MAT.closet, 0, true, "l3ExitDoor", 3)
+    addBox(self, ex.x - 1.45, ex.y, ex.z, 0.24, 2.6, 0.42, MAT.frame, 0, false, "", 3)
+    addBox(self, ex.x + 1.45, ex.y, ex.z, 0.24, 2.6, 0.42, MAT.frame, 0, false, "", 3)
+    addBox(self, ex.x, fy + 2.85, ex.z - 0.05, 2.6, 0.36, 0.30, MAT.sign, 2, false, "l3ExitSign", 3)
+    local span = 2.16 / math.max(1, nCards - 1)
+    for k = 1, nCards do
+        local lx = (ex.x - 1.08) + (k - 1) * span
+        addBox(self, lx, fy + 2.50, ex.z - 0.12, 0.08, 0.08, 0.08, MAT.led + ((k - 1) % 4), 0, false, "l3ExitLed" .. tostring(k), 3)
+    end
+end
+
 function L3.build(self: Game)
+    if self.cfg.coop then
+        COOP.buildL3(self)
+        return
+    end
     local fy = FLOOR_H
     local ceilY = FLOOR_H + WALLH + 0.04
     for r = 9, 35 do
         for c = 0, 18 do
             local x, z = cellCenter(c, r)
-            if L3.isOpenCell(c, r) then
+            if L3.isOpenCell(self, c, r) then
                 if not (c == 12 and r == 9) then
                     addBox(self, x, fy - 0.04, z, CELL, 0.16, CELL, MAT.floor, 2, false, "", 3)
                     addBox(self, x, ceilY, z, CELL, 0.08, CELL, MAT.ceiling, 0, false, "", 3)
@@ -1211,7 +1264,7 @@ function L3.build(self: Game)
                     local adj = false
                     for dr = -1, 1 do
                         for dc = -1, 1 do
-                            if L3.isOpenCell(c + dc, r + dr) then
+                            if L3.isOpenCell(self, c + dc, r + dr) then
                                 adj = true
                                 break
                             end
@@ -1226,32 +1279,7 @@ function L3.build(self: Game)
         end
     end
 
-    -- Level 3 Locked Doors & Exit Door
-    -- 1) NW Utility Closet (c=5, r=11 -> x=16.5, z=34.5) - Floor 2 Utility Key (#7)
-    addBox(self, 16.5, fy + 1.3, 34.5, 0.18, 2.6, 3.0, MAT.door, 0, true, "l3UtilityDoor", 3)
-    addBox(self, 16.5, fy + 1.3, 33.05, 0.34, 2.6, 0.20, MAT.frame, 0, false, "", 3)
-    addBox(self, 16.5, fy + 1.3, 35.95, 0.34, 2.6, 0.20, MAT.frame, 0, false, "", 3)
-    -- 2) East Chained Wire Cage (c=16, r=16 -> x=49.5, z=49.5) - Floor 1 Bolt Cutters (#2)
-    addBox(self, 49.5, fy + 1.3, 49.5, 3.0, 2.6, 0.18, MAT.closet, 0, true, "l3CageDoor", 3)
-    addBox(self, 48.05, fy + 1.3, 49.5, 0.20, 2.6, 0.34, MAT.frame, 0, false, "", 3)
-    addBox(self, 50.95, fy + 1.3, 49.5, 0.20, 2.6, 0.34, MAT.frame, 0, false, "", 3)
-    -- 3) Mid-West Screwed Vent Room (c=3, r=23 -> x=10.5, z=70.5) - Floor 1 Screwdriver (#1)
-    addBox(self, 10.5, fy + 1.3, 70.5, 0.18, 2.6, 3.0, MAT.closet, 0, true, "l3VentDoor", 3)
-    addBox(self, 10.5, fy + 1.3, 69.05, 0.34, 2.6, 0.20, MAT.frame, 0, false, "", 3)
-    addBox(self, 10.5, fy + 1.3, 71.95, 0.34, 2.6, 0.20, MAT.frame, 0, false, "", 3)
-    -- 4) SW Bolted Valve Hatch (c=5, r=31 -> x=16.5, z=94.5) - Floor 2 Pipe Wrench (#8)
-    addBox(self, 16.5, fy + 1.3, 94.5, 0.18, 2.6, 3.0, MAT.closet, 0, true, "l3HatchDoor", 3)
-    addBox(self, 16.5, fy + 1.3, 93.05, 0.34, 2.6, 0.20, MAT.frame, 0, false, "", 3)
-    addBox(self, 16.5, fy + 1.3, 95.95, 0.34, 2.6, 0.20, MAT.frame, 0, false, "", 3)
-    -- 5) Final 8-Keycard Security Exit Door (c=12, r=35 seam -> x=37.5, z=105.0)
-    addBox(self, 37.5, fy + 1.3, 105.0, 3.0, 2.6, 0.18, MAT.closet, 0, true, "l3ExitDoor", 3)
-    addBox(self, 36.05, fy + 1.3, 105.0, 0.24, 2.6, 0.42, MAT.frame, 0, false, "", 3)
-    addBox(self, 38.95, fy + 1.3, 105.0, 0.24, 2.6, 0.42, MAT.frame, 0, false, "", 3)
-    addBox(self, 37.5, fy + 2.85, 104.95, 2.6, 0.36, 0.30, MAT.sign, 2, false, "l3ExitSign", 3)
-    for k = 1, 8 do
-        local lx = 36.55 + (k - 1) * 0.27
-        addBox(self, lx, fy + 2.50, 104.88, 0.08, 0.08, 0.08, MAT.led + ((k - 1) % 4), 0, false, "l3ExitLed" .. tostring(k), 3)
-    end
+    addL3Doors(self, fy, 8)
 
     -- Floor 2 Boiler shelf for Utility Key (#7) & Room 1 West Archive desk for Glowstick 5-Pack
     addShelf(self, 22.8, 26.25, true, fy, 2)
@@ -1344,23 +1372,26 @@ local EXIT_C, EXIT_R = 14, 7      -- Floor 1 Breaker Door (opens to Stairwell)
 local ESCAPE_C, ESCAPE_R = 12, 9  -- Floor 2 True Escape Door (south boundary of Foyer)
 
 local function buildMaze(self: Game)
+    if self.cfg.coop then
+        COOP.buildF12(self)
+        COOP.bakeGridAndNav(self)
+        return
+    end
     -- 1. Floor 1 structure (cols 0..14)
     for r = 0, MAPH - 1 do
         for c = 0, 14 do
             local x, z = cellCenter(c, r)
             local doorway = (c == EXIT_C and r == EXIT_R)
-            if isOpenCell(c, r) or doorway then
+            if isOpenCell(self, c, r) or doorway then
                 addBox(self, x, 0.04, z, CELL, 0.08, CELL, MAT.floor, 0, false, "", 1)
                 addBox(self, x, WALLH + 0.04, z, CELL, 0.08, CELL, MAT.ceiling, 0, false, "", 1)
             else
-                local seesRoom = isOpenCell(c - 1, r) or isOpenCell(c + 1, r)
-                    or isOpenCell(c, r - 1) or isOpenCell(c, r + 1)
+                local seesRoom = isOpenCell(self, c - 1, r) or isOpenCell(self, c + 1, r)
+                    or isOpenCell(self, c, r - 1) or isOpenCell(self, c, r + 1)
                 if seesRoom then
                     if c == 14 and r == 5 then
-                        -- Solid on Floor 1 up to flush underside of Floor 2 slab (y=3.52)
                         addBox(self, x, 1.76, z, CELL, 3.52, CELL, MAT.pillar, 0, true, "", 1)
                     elseif c == 14 and r == 6 then
-                        -- Split Floor 1+2 partition into standard per-floor heights so lighting stays solid
                         addBox(self, x, WALLH / 2, z, CELL, WALLH, CELL, MAT.pillar, 0, true, "", 0)
                         addBox(self, x, WALLH + 0.30, z, CELL, 0.60, CELL, MAT.pillar, 0, false, "", 0)
                         addBox(self, x, FLOOR_H + WALLH / 2, z, CELL, WALLH, CELL, MAT.pillar, 0, true, "", 0)
@@ -1373,24 +1404,21 @@ local function buildMaze(self: Game)
     end
 
     -- 2. Connecting East Concrete Stairwell (col 15, rows 5..7 -> y = 0.0m to 3.6m)
-    -- All outer stairwell walls split cleanly into 3m vertical tiers (no giant cullable quads)
     local function addStairWallCol(wx: number, wz: number, sx: number, sz: number)
         addBox(self, wx, WALLH / 2, wz, sx, WALLH, sz, MAT.pillar, 0, true, "", 0)
         addBox(self, wx, WALLH + 0.30, wz, sx, 0.60, sz, MAT.pillar, 0, false, "", 0)
         addBox(self, wx, FLOOR_H + WALLH / 2, wz, sx, WALLH, sz, MAT.pillar, 0, true, "", 0)
     end
-    addStairWallCol(46.5, 13.5, 3.0, 3.0) -- (15, 4) North stairwell wall
-    addStairWallCol(46.5, 25.5, 3.0, 3.0) -- (15, 8) South stairwell wall
+    addStairWallCol(46.5, 13.5, 3.0, 3.0)
+    addStairWallCol(46.5, 25.5, 3.0, 3.0)
     for r = 4, 8 do
-        addStairWallCol(48.5, r * CELL + CELL / 2, 1.0, 3.0) -- East stairwell wall split per row
+        addStairWallCol(48.5, r * CELL + CELL / 2, 1.0, 3.0)
     end
-    -- Ceiling split per stairwell cell at Floor 2 ceiling height (y = 6.64)
     for r = 5, 7 do
         addBox(self, 46.5, FLOOR_H + WALLH + 0.04, r * CELL + CELL / 2, 3.0, 0.08, 3.0, MAT.ceiling, 0, false, "", 0)
     end
-    addBox(self, 46.5, 0.04, 22.5, 3.0, 0.08, 3.0, MAT.pillar, 0, false, "", 0) -- Lower landing floor (15, 7)
-    addBox(self, 46.5, FLOOR_H + 0.04, 15.6, 3.0, 0.08, 1.2, MAT.pillar, 0, false, "", 0) -- Upper landing (15, 5)
-    -- 12 concrete steps climbing North (z = 21.0 -> z = 16.2, y = 0.0 -> 3.6) + continuous stepped side rails
+    addBox(self, 46.5, 0.04, 22.5, 3.0, 0.08, 3.0, MAT.pillar, 0, false, "", 0)
+    addBox(self, 46.5, FLOOR_H + 0.04, 15.6, 3.0, 0.08, 1.2, MAT.pillar, 0, false, "", 0)
     local stepN = 12
     local run = 4.8 / stepN
     local rise = FLOOR_H / stepN
@@ -1408,12 +1436,10 @@ local function buildMaze(self: Game)
         addBox(self, 45.10, ry, sz, 0.06, railRise + 0.06, railRun + 0.03, MAT.frame, 0, false, "", 0)
         addBox(self, 47.90, ry, sz, 0.06, railRise + 0.06, railRun + 0.03, MAT.frame, 0, false, "", 0)
     end
-    -- Newel posts anchoring the bottom & top of the handrails
     addBox(self, 45.10, 0.48, 21.0, 0.08, 0.96, 0.08, MAT.frame, 0, false, "", 0)
     addBox(self, 47.90, 0.48, 21.0, 0.08, 0.96, 0.08, MAT.frame, 0, false, "", 0)
     addBox(self, 45.10, FLOOR_H + 0.44, 16.2, 0.08, 0.88, 0.08, MAT.frame, 0, false, "", 0)
     addBox(self, 47.90, FLOOR_H + 0.44, 16.2, 0.08, 0.88, 0.08, MAT.frame, 0, false, "", 0)
-    -- Invisible low collider along the west stair rail so player/Wraith exit onto the upper landing (z <= 16.2)
     addBox(self, 45.05, FLOOR_H + 0.44, 18.6, 0.14, 0.88, 4.80, MAT.frame, 0, true, "rail", 0)
 
     -- 3. Floor 2 structure (y = FLOOR_H = 3.6m, cols 0..14)
@@ -1422,16 +1448,15 @@ local function buildMaze(self: Game)
         for c = 0, 14 do
             local x, z = cellCenter(c, r)
             local escDoor = (c == ESCAPE_C and r == ESCAPE_R)
-            if isOpenCell2(c, r) or escDoor then
+            if isOpenCell2(self, c, r) or escDoor then
                 addBox(self, x, FLOOR_H - 0.04, z, CELL, 0.16, CELL, MAT.floor, if escDoor then 2 else 0, false, "", if escDoor then 3 else 2)
                 addBox(self, x, f2CeilY, z, CELL, 0.08, CELL, MAT.ceiling, 0, false, "", if escDoor then 3 else 2)
             elseif not (c == 14 and r == 6) then
-                local sees2 = isOpenCell2(c - 1, r) or isOpenCell2(c + 1, r)
-                    or isOpenCell2(c, r - 1) or isOpenCell2(c, r + 1)
+                local sees2 = isOpenCell2(self, c - 1, r) or isOpenCell2(self, c + 1, r)
+                    or isOpenCell2(self, c, r - 1) or isOpenCell2(self, c, r + 1)
                 if sees2 then
                     addBox(self, x, FLOOR_H + WALLH / 2, z, CELL, WALLH + 0.12, CELL, MAT.wall, 0, true, "", 2)
                     if c == 14 and r == 7 then
-                        -- Solid soffit filling the 3.00..3.60m structural band above Floor 1's doorway
                         addBox(self, x, 3.28, z, CELL, 0.56, CELL, MAT.pillar, 0, false, "", 0)
                     end
                 end
@@ -1441,89 +1466,42 @@ local function buildMaze(self: Game)
 
     -- Concrete pillars: Floor 1 + Floor 2
     local pillars = {
-        { 2, 2 }, { 3, 3 },
-        { 7, 2 }, { 8, 1 },
-        { 11, 2 }, { 13, 2 },
-        { 1, 6 }, { 4, 6 },
-        { 8, 6 }, { 7, 8 },
-        { 12, 6 }, { 13, 7 },
+        { 2, 2 }, { 3, 3 }, { 7, 2 }, { 8, 1 }, { 11, 2 }, { 13, 2 },
+        { 1, 6 }, { 4, 6 }, { 8, 6 }, { 7, 8 }, { 12, 6 }, { 13, 7 },
     }
     for _, p in pillars do
         local x, z = cellCenter(p[1], p[2])
         addBox(self, x, WALLH / 2, z, 1, WALLH, 1, MAT.pillar, 0, true, "", 1)
     end
-    local pillars2 = {
-        { 11, 6 }, { 12, 7 }, -- Main Foyer
-        { 11, 2 },            -- Workshop
-        { 7, 2 },             -- Study
-    }
+    local pillars2 = { { 11, 6 }, { 12, 7 }, { 11, 2 }, { 7, 2 } }
     for _, p in pillars2 do
         local x, z = cellCenter(p[1], p[2])
         addBox(self, x, FLOOR_H + WALLH / 2, z, 1, WALLH, 1, MAT.pillar, 0, true, "", 2)
     end
 
-    -- Floor 1 breakers: detailed 3D electrical box with animated throw lever + status LED
+    -- Floor 1 breakers
     local brSpecs = {
-        { pos = v3(18.04, 1.2, 4.5),  yaw = math.pi * 0.5 },   -- R1 West wall -> East
-        { pos = v3(30.5,  1.2, 3.04), yaw = 0 },               -- R2 North wall -> South
-        { pos = v3(26.96, 1.2, 24.0), yaw = -math.pi * 0.5 },  -- E East wall -> West
-        { pos = v3(33.3,  1.2, 26.96), yaw = math.pi },        -- R3 South wall -> North
+        { pos = v3(18.04, 1.2, 4.5),  yaw = math.pi * 0.5 },
+        { pos = v3(30.5,  1.2, 3.04), yaw = 0 },
+        { pos = v3(26.96, 1.2, 24.0), yaw = -math.pi * 0.5 },
+        { pos = v3(33.3,  1.2, 26.96), yaw = math.pi },
     }
     for i, spec in brSpecs do
         local p, yaw = spec.pos, spec.yaw
         self.breakers[i] = { pos = p, on = false, ledIdx = i - 1, faceYaw = yaw, leverAnim = 0 }
         local ca, sa = math.cos(yaw), math.sin(yaw)
-        -- Align LED cleanly in the upper-right bezel window (local +0.125, +0.17, +0.152)
         local lx = p.x + ca * 0.125 + sa * 0.152
         local lz = p.z - sa * 0.125 + ca * 0.152
-        addBox(self, lx, p.y + 0.17, lz, 0.055, 0.055, 0.055, MAT.led + (i - 1), 0, false, "", 1)
+        addBox(self, lx, p.y + 0.17, lz, 0.055, 0.055, 0.055, MAT.led + (i - 1), 0, false, "brLed" .. tostring(i), 1)
     end
 
-    -- Floor 1 Breaker Door (east wall to Stairwell) + illuminated EXIT sign above it
+    -- Floor 1 Breaker Door
     addBox(self, 43.5, 1.3, 22.5, 0.15, 2.6, 3.0, MAT.door, 0, true, "door", 1)
     addBox(self, 43.5, 2.85, 22.5, 0.4, 0.4, 3.0, MAT.sign, 0, false, "sign", 1)
     addBox(self, 43.5, 1.3, 21.0, 0.4, 2.6, 0.35, MAT.frame, 0, false, "", 1)
     addBox(self, 43.5, 1.3, 24.0, 0.4, 2.6, 0.35, MAT.frame, 0, false, "", 1)
 
-    -- Floor 2 True Escape Door (Foyer South wall x=37.5, z=27.0) + 4 visible locks
-    addBox(self, 37.5, FLOOR_H + 1.3, 27.0, 3.0, 2.6, 0.16, MAT.door, 0, true, "escapeDoor", 2)
-    addBox(self, 37.5, FLOOR_H + 2.85, 27.0, 3.0, 0.4, 0.4, MAT.sign, 2, false, "escapeSign", 2)
-    addBox(self, 36.0, FLOOR_H + 1.3, 27.0, 0.35, 2.6, 0.4, MAT.frame, 0, false, "", 2)
-    addBox(self, 39.0, FLOOR_H + 1.3, 27.0, 0.35, 2.6, 0.4, MAT.frame, 0, false, "", 2)
-    -- Escape Lock #1: Wall Fuse Box beside Escape Door (34.8, z=26.92, rendered as 3D model)
-    addBox(self, 34.8, FLOOR_H + 1.25, 26.70, 0.52, 0.68, 0.06, MAT.closet, 1, false, "fuseCover", 2)
-    addBox(self, 34.8, -10.0, 26.72, 0.14, 0.22, 0.10, MAT.item, 3, false, "fuseCore", 2)
-    -- Escape Lock #2: Steel Chain & Padlock across Escape Door
-    addBox(self, 37.5, FLOOR_H + 1.15, 26.86, 2.75, 0.10, 0.10, MAT.frame, 0, false, "escapeChain", 2)
-    addBox(self, 37.5, FLOOR_H + 1.02, 26.82, 0.20, 0.26, 0.12, MAT.item, 2, false, "escapeChain", 2)
-    -- Escape Lock #3: Nailed Wooden Planks across Escape Door
-    addBox(self, 37.5, FLOOR_H + 1.68, 26.84, 2.84, 0.20, 0.08, MAT.door, 0, false, "escapePlank", 2)
-    addBox(self, 37.5, FLOOR_H + 0.68, 26.84, 2.84, 0.20, 0.08, MAT.door, 0, false, "escapePlank", 2)
-    -- Escape Lock #4: Heavy Brass Master Deadbolt
-    addBox(self, 38.62, FLOOR_H + 1.24, 26.85, 0.28, 0.28, 0.12, MAT.item, 6, false, "escapeDeadbolt", 2)
-
-    -- Floor 2 Chained Workshop Door (Foyer <-> Workshop at x=34.5, z=13.5)
-    addBox(self, 34.5, FLOOR_H + 1.3, 13.5, 3.0, 2.6, 0.16, MAT.door, 0, true, "wsDoor", 2)
-    addBox(self, 33.0, FLOOR_H + 1.3, 13.5, 0.32, 2.6, 0.36, MAT.frame, 0, false, "", 2)
-    addBox(self, 36.0, FLOOR_H + 1.3, 13.5, 0.32, 2.6, 0.36, MAT.frame, 0, false, "", 2)
-    addBox(self, 34.5, FLOOR_H + 1.20, 13.5, 2.75, 0.10, 0.28, MAT.frame, 0, false, "wsChain", 2)
-    addBox(self, 34.5, FLOOR_H + 1.06, 13.66, 0.20, 0.26, 0.10, MAT.item, 2, false, "wsChain", 2)
-
-    -- Floor 2 Guest Bedroom Boarded Supply Closet (west wall x=18.5, z=18.0)
-    addBox(self, 18.45, FLOOR_H + 1.10, 17.34, 0.85, 2.20, 0.08, MAT.closet, 0, true, "", 2)
-    addBox(self, 18.45, FLOOR_H + 1.10, 18.66, 0.85, 2.20, 0.08, MAT.closet, 0, true, "", 2)
-    addBox(self, 18.45, FLOOR_H + 2.16, 18.00, 0.85, 0.08, 1.40, MAT.closet, 0, false, "", 2)
-    addBox(self, 18.45, FLOOR_H + 0.90, 18.00, 0.78, 0.06, 1.26, MAT.door, 0, false, "", 2)
-    addBox(self, 18.84, FLOOR_H + 1.42, 18.00, 0.08, 0.20, 1.36, MAT.door, 0, true, "closetPlank", 2)
-    addBox(self, 18.84, FLOOR_H + 0.82, 18.00, 0.08, 0.20, 1.36, MAT.door, 0, true, "closetPlank", 2)
-
-    -- Floor 2 Study Iron Safe (north wall x=20.0, z=3.60)
-    addBox(self, 20.0, FLOOR_H + 0.55, 3.16, 1.02, 1.10, 0.08, MAT.frame, 0, true, "", 2)
-    addBox(self, 19.53, FLOOR_H + 0.55, 3.60, 0.08, 1.10, 0.86, MAT.frame, 0, true, "", 2)
-    addBox(self, 20.47, FLOOR_H + 0.55, 3.60, 0.08, 1.10, 0.86, MAT.frame, 0, true, "", 2)
-    addBox(self, 20.0, FLOOR_H + 1.06, 3.60, 1.02, 0.08, 0.86, MAT.frame, 0, false, "", 2)
-    addBox(self, 20.0, FLOOR_H + 0.44, 3.60, 0.86, 0.06, 0.76, MAT.closet, 0, false, "", 2)
-    addBox(self, 20.0, FLOOR_H + 0.55, 4.02, 0.96, 1.04, 0.08, MAT.closet, 0, true, "safeDoor", 2)
+    COOP.addFloor2LockKit(self, false)
 
     -- Floor 2 Closeable Interior Wooden Doors
     addIntDoor(self, 28.5, 16.5, false) -- Main Foyer <-> Guest Bedroom
@@ -1616,104 +1594,80 @@ local function buildMaze(self: Game)
         addBox(self, p[1], FLOOR_H + WALLH - 0.02, p[2], 1.2, 0.05, 1.2, MAT.ceiling, 1, false, "", 2)
     end
 
-    -- collision grid: 4 m buckets of collidable box indices
-    for i, b in self.boxes do
-        if b.collide then
-            for gx = math.floor((b.x - b.sx / 2) / 4), math.floor((b.x + b.sx / 2) / 4) do
-                for gz = math.floor((b.z - b.sz / 2) / 4), math.floor((b.z + b.sz / 2) / 4) do
-                    local key = gx * 1000 + gz
-                    local list: { number }? = self.grid[key]
-                    if list == nil then
-                        local fresh: { number } = { i }
-                        self.grid[key] = fresh
-                    else
-                        list[#list + 1] = i
-                    end
-                end
-            end
-        end
-    end
+    COOP.bakeGridAndNav(self)
+end
 
-    -- waypoints: standing spots on Floor 1, Floor 2 & Level 3
-    for r = 0, 35 do
-        for c = 0, 18 do
-            if r < MAPH and c < MAPW and isOpenCell(c, r) then
-                local x, z = cellCenter(c, r)
-                local blocked = false
-                for _, b in self.boxes do
-                    if b.collide and b.floor == 1 and pointInBox(x, z, b, 0.5) then
-                        blocked = true
-                        break
-                    end
-                end
-                if not blocked then
-                    self.waypoints[#self.waypoints + 1] = v3(x, 0, z)
-                end
-            end
-            if r < MAPH and c < MAPW and isOpenCell2(c, r) then
-                local x, z = cellCenter(c, r)
-                local blocked = false
-                for _, b in self.boxes do
-                    if b.collide and b.floor == 2 and pointInBox(x, z, b, 0.5) then
-                        blocked = true
-                        break
-                    end
-                end
-                if not blocked then
-                    self.waypoints2[#self.waypoints2 + 1] = v3(x, FLOOR_H, z)
-                end
-            end
-            if r >= 9 and r <= 34 and L3.isOpenCell(c, r) then
-                local x, z = cellCenter(c, r)
-                local blocked = false
-                for _, b in self.boxes do
-                    if b.collide and b.floor >= 2 and pointInBox(x, z, b, 0.5) then
-                        blocked = true
-                        break
-                    end
-                end
-                if not blocked then
-                    self.waypoints3[#self.waypoints3 + 1] = v3(x, FLOOR_H, z)
-                end
-            end
-        end
-    end
+local WRAITH_BONE_COUNT = 69
+local WRAITH_UBO_SIZE = 32 + WRAITH_BONE_COUNT * 64
 
-    -- Fine 0.5m x 0.5m static navigation grid (2 planes: y=0 and y=FLOOR_H across 58m x 109m)
-    -- bakes walls, pillars, lockers, benches, beds, desks, shelves & Level 3 chaos junk with MON_R clearance
-    local function bakeStaticNavBlocked(fl: number, cx: number, cz: number): boolean
-        for _, b in self.boxes do
-            local matchFloor = (b.floor == 0) or (fl == 1 and b.floor == 1) or (fl >= 2 and b.floor >= 2)
-            if b.collide and matchFloor
-                and b.tag ~= "door" and b.tag ~= "wsDoor" and b.tag ~= "escapeDoor" and b.tag ~= "intDoor"
-                and not L3.isDoorTag(b.tag) then
-                if pointInBox(cx, cz, b, MON_R + 0.01) then
-                    return true
-                end
-            end
-        end
-        return false
+function COOP.rebuildMaze(self: Game, coop: boolean)
+    if self.builtCoopMap == coop and #self.boxes > 0 then
+        return
     end
-    for f = 0, 1 do
-        for iz = 0, NAV_H - 1 do
-            for ix = 0, NAV_W - 1 do
-                local idx = f * NAV_CELLS + iz * NAV_W + ix + 1
-                local cx, cz = ix * NAV_STEP, iz * NAV_STEP
-                local mc, mr = math.floor(cx / CELL), math.floor(cz / CELL)
-                local open: boolean = false
-                if f == 0 then
-                    open = mc < MAPW and mr < MAPH and (isOpenCell(mc, mr) or (mc == 15 and mr == 7))
-                else
-                    if mr >= 9 then
-                        open = (L3.isOpenCell(mc, mr) :: boolean)
-                    else
-                        open = mc < MAPW and (isOpenCell2(mc, mr) or (mc == 15 and (mr == 5 or mr == 6)))
-                    end
-                end
-                self.navBlocked[idx] = (not open) or bakeStaticNavBlocked(f + 1, cx, cz)
-            end
+    self.cfg = COOP.makeCfg(coop)
+    self.builtCoopMap = coop
+    self.boxes = {}
+    self.grid = {}
+    self.navBlocked = {}
+    self.navGate = {}
+    self.waypoints = {}
+    self.waypoints2 = {}
+    self.waypoints3 = {}
+    self.rotBoxes = {}
+    self.drySpots = {}
+    self.keycards = {}
+    self.glowPickups = {}
+    self.liveGlows = {}
+    self.secLights = {}
+    self.breakers = {}
+    self.hazards = {}
+    self.closets = {}
+    self.items = {}
+    self.intDoors = {}
+    -- Clear existing monster patrol voices cleanly before rebuilding roster
+    for _, m in self.monsters do
+        if m.patrolSnd ~= nil then
+            m.patrolSnd:stop(0.05)
+            m.patrolSnd = nil
         end
     end
+    if coop then
+        self.monsters = {
+            L3.makeMonster(1, 0.0,  46.5, 0, 22.5, 40.5, 22.5),
+            L3.makeMonster(2, 1.0,  40.5, -24.0, 7.5, 37.5, 7.5), -- wakes at 3/6 F1 breakers
+            L3.makeMonster(3, 0.35, 40.5, FLOOR_H, 85.5, 28.5, 76.5), -- Level 3 third threat
+        }
+    else
+        self.monsters = {
+            L3.makeMonster(1, 0.0, 37.5, 0, 7.5, 31.5, 7.5),
+            L3.makeMonster(2, 1.0, 37.5, FLOOR_H, 43.5, 37.5, 36.0),
+        }
+    end
+    -- Transfer GPU uniform & bind groups onto rebuilt monsters if GPU is ready
+    if self.wraithBones ~= nil and self.wraithImg ~= nil and self.wraithLayout ~= nil and self.wraithSampler ~= nil then
+        local bones = self.wraithBones :: { WraithBone }
+        for idx, m in self.monsters do
+            m.world, m.skin = {}, {}
+            for bi = 1, #bones do
+                m.world[bi] = Mat4.identity()
+                m.skin[bi] = Mat4.identity()
+            end
+            m.ubo = GPUBuffer.new({size = WRAITH_UBO_SIZE, usage = 'uniform', data = m.uboStag})
+            if self.wraithImg.width > 0 and m.ubo ~= nil then
+                m.bg = GPUBindGroup.new({
+                    layout = self.wraithLayout,
+                    ubos = {{slot = 0, buffer = m.ubo}},
+                    textures = {{slot = 1, view = self.wraithImg:view()}},
+                    samplers = {{slot = 2, sampler = self.wraithSampler}},
+                })
+            end
+            if idx == 1 then
+                self.wraithUbo = m.ubo
+                self.wraithBG = m.bg
+            end
+        end
+    end
+    buildMaze(self)
 end
 
 
@@ -1743,7 +1697,7 @@ local MARGIN = 16                 -- off-screen cull margin (px)
 local VSTRIDE = 64                -- bytes/vertex: pos (vec4) + normal (vec4) + mat/flag (vec4)
 local VERT_MAX_O = 65536          -- opaque budget (Floors 1-3 + flooded clutter + viewmodels)
 local VERT_MAX_E = 2048           -- emissive budget
-local UBO_SIZE = 304              -- the per-frame uniform (layout matches scene.wgsl)
+local UBO_SIZE = 384              -- the per-frame uniform (layout matches scene.wgsl)
 
 -- look controls: direct 1:1 mouse / pointer-lock delta + crisp keyboard turning
 local TURN_RATE = 2.4             -- rad/s at full key hold (arrows / Q E)
@@ -2120,8 +2074,6 @@ local function addMonsterFaces(self: Game, eye: Vec3, fwd: Vec3, right: Vec3, up
     end
 end
 
-local WRAITH_BONE_COUNT = 69
-local WRAITH_UBO_SIZE = 32 + WRAITH_BONE_COUNT * 64
 
 -- 1-based sorted joint indices from wraith_skel.bin
 local JB = {
@@ -2476,452 +2428,9 @@ local function evalWraithPose(self: Game, uboStagOpt: buffer?, worldOpt: { Mat4 
     end
 end
 
+local MeshMod: any = require("mesh_mod")
 local function buildViewMeshes(): { [string]: LocalMesh }
-    local function newMesh(): LocalMesh
-        return { v = {}, mf = {}, count = 0 }
-    end
-
-    local function pushMeshTri(m: LocalMesh,
-        x1: number, y1: number, z1: number, nx1: number, ny1: number, nz1: number, u1: number, v1: number,
-        x2: number, y2: number, z2: number, nx2: number, ny2: number, nz2: number, u2: number, v2: number,
-        x3: number, y3: number, z3: number, nx3: number, ny3: number, nz3: number, u3: number, v3: number,
-        mat: number, flag: number)
-        local mv = m.v
-        local base = #mv
-        mv[base + 1], mv[base + 2], mv[base + 3] = x1, y1, z1
-        mv[base + 4], mv[base + 5], mv[base + 6] = nx1, ny1, nz1
-        mv[base + 7], mv[base + 8] = u1, v1
-        mv[base + 9], mv[base + 10], mv[base + 11] = x2, y2, z2
-        mv[base + 12], mv[base + 13], mv[base + 14] = nx2, ny2, nz2
-        mv[base + 15], mv[base + 16] = u2, v2
-        mv[base + 17], mv[base + 18], mv[base + 19] = x3, y3, z3
-        mv[base + 20], mv[base + 21], mv[base + 22] = nx3, ny3, nz3
-        mv[base + 23], mv[base + 24] = u3, v3
-        local mf = m.mf
-        local mb = #mf
-        mf[mb + 1], mf[mb + 2] = mat, flag
-        m.count += 1
-    end
-
-    local function pushMeshQuad(m: LocalMesh,
-        ax: number, ay: number, az: number, anx: number, any: number, anz: number, au: number, av: number,
-        bx: number, by: number, bz: number, bnx: number, bny: number, bnz: number, bu: number, bv: number,
-        cx: number, cy: number, cz: number, cnx: number, cny: number, cnz: number, cu: number, cv: number,
-        dx: number, dy: number, dz: number, dnx: number, dny: number, dnz: number, du: number, dv: number,
-        mat: number, flag: number)
-        pushMeshTri(m, ax, ay, az, anx, any, anz, au, av, bx, by, bz, bnx, bny, bnz, bu, bv, cx, cy, cz, cnx, cny, cnz, cu, cv, mat, flag)
-        pushMeshTri(m, ax, ay, az, anx, any, anz, au, av, cx, cy, cz, cnx, cny, cnz, cu, cv, dx, dy, dz, dnx, dny, dnz, du, dv, mat, flag)
-    end
-
-    local function addTubeMesh(m: LocalMesh, pts: { { number } }, rxs: { number }, rys: { number },
-        segs: number, mat: number, flag: number, capStart: boolean, capEnd: boolean, vOffsetOpt: number?, vScaleOpt: number?)
-        local nPts = #pts
-        if nPts < 2 then return end
-        local vOff = vOffsetOpt or 0
-        local vSc = vScaleOpt or 1
-
-        local function norm3(x: number, y: number, z: number): (number, number, number)
-            local l = math.sqrt(x * x + y * y + z * z)
-            if l < 1e-6 then return 0, 1, 0 end
-            return x / l, y / l, z / l
-        end
-
-        local tangs: { { number } } = {}
-        for i = 1, nPts do
-            local p0 = pts[math.max(1, i - 1)]
-            local p1 = pts[math.min(nPts, i + 1)]
-            local tx, ty, tz = norm3(p1[1] - p0[1], p1[2] - p0[2], p1[3] - p0[3])
-            tangs[i] = { tx, ty, tz }
-        end
-
-        local rings: { { { number } } } = {}
-        local nx, ny, nz = 0, 1, 0
-        for i = 1, nPts do
-            local t = tangs[i]
-            local tx, ty, tz = t[1], t[2], t[3]
-            if i == 1 then
-                local rx, ry, rz = if math.abs(ty) > 0.90 then 1 else 0, if math.abs(ty) > 0.90 then 0 else 1, 0
-                nx, ny, nz = norm3(ry * tz - rz * ty, rz * tx - rx * tz, rx * ty - ry * tx)
-            else
-                local dotNT = nx * tx + ny * ty + nz * tz
-                nx, ny, nz = norm3(nx - tx * dotNT, ny - ty * dotNT, nz - tz * dotNT)
-            end
-            local bx, by, bz = ty * nz - tz * ny, tz * nx - tx * nz, tx * ny - ty * nx
-            local rx, ry = rxs[i], rys[i]
-            local px, py, pz = pts[i][1], pts[i][2], pts[i][3]
-            local vCoord = vOff + ((i - 1) / (nPts - 1)) * vSc
-            local ring: { { number } } = {}
-            for s = 0, segs do
-                local ang = (s / segs) * math.pi * 2
-                local ca, sa = math.cos(ang), math.sin(ang)
-                local vx = px + ca * rx * nx + sa * ry * bx
-                local vy = py + ca * rx * ny + sa * ry * by
-                local vz = pz + ca * rx * nz + sa * ry * bz
-                local snx, sny, snz = norm3(
-                    (ca / math.max(rx, 1e-4)) * nx + (sa / math.max(ry, 1e-4)) * bx,
-                    (ca / math.max(rx, 1e-4)) * ny + (sa / math.max(ry, 1e-4)) * by,
-                    (ca / math.max(rx, 1e-4)) * nz + (sa / math.max(ry, 1e-4)) * bz
-                )
-                ring[s + 1] = { vx, vy, vz, snx, sny, snz, s / segs, vCoord }
-            end
-            rings[i] = ring
-        end
-
-        for i = 1, nPts - 1 do
-            local r0, r1 = rings[i], rings[i + 1]
-            for s = 1, segs do
-                local a, b, c, d = r0[s], r0[s + 1], r1[s + 1], r1[s]
-                pushMeshQuad(m,
-                    a[1],a[2],a[3], a[4],a[5],a[6], a[7],a[8],
-                    b[1],b[2],b[3], b[4],b[5],b[6], b[7],b[8],
-                    c[1],c[2],c[3], c[4],c[5],c[6], c[7],c[8],
-                    d[1],d[2],d[3], d[4],d[5],d[6], d[7],d[8],
-                    mat, flag)
-            end
-        end
-
-        local function buildDome(endIdx: number, dirSign: number)
-            local rBase = rings[endIdx]
-            local p = pts[endIdx]
-            local t = tangs[endIdx]
-            local tx, ty, tz = t[1] * dirSign, t[2] * dirSign, t[3] * dirSign
-            local avgR = (rxs[endIdx] + rys[endIdx]) * 0.5
-            local midRing: { { number } } = {}
-            local vMid = if dirSign < 0 then vOff else vOff + vSc
-            for s = 0, segs do
-                local b = rBase[s + 1]
-                local mx = p[1] + (b[1] - p[1]) * 0.68 + tx * avgR * 0.56
-                local my = p[2] + (b[2] - p[2]) * 0.68 + ty * avgR * 0.56
-                local mz = p[3] + (b[3] - p[3]) * 0.68 + tz * avgR * 0.56
-                local snx, sny, snz = norm3(b[4] * 0.65 + tx * 0.76, b[5] * 0.65 + ty * 0.76, b[6] * 0.65 + tz * 0.76)
-                midRing[s + 1] = { mx, my, mz, snx, sny, snz, s / segs, vMid }
-            end
-            local ax = p[1] + tx * avgR * 0.92
-            local ay = p[2] + ty * avgR * 0.92
-            local az = p[3] + tz * avgR * 0.92
-            for s = 1, segs do
-                local a, b, c, d = rBase[s], rBase[s + 1], midRing[s + 1], midRing[s]
-                if dirSign < 0 then
-                    pushMeshQuad(m, c[1],c[2],c[3], c[4],c[5],c[6], c[7],c[8], b[1],b[2],b[3], b[4],b[5],b[6], b[7],b[8],
-                        a[1],a[2],a[3], a[4],a[5],a[6], a[7],a[8], d[1],d[2],d[3], d[4],d[5],d[6], d[7],d[8], mat, flag)
-                    pushMeshTri(m, d[1],d[2],d[3], d[4],d[5],d[6], d[7],d[8], c[1],c[2],c[3], c[4],c[5],c[6], c[7],c[8],
-                        ax,ay,az, tx,ty,tz, 0.5, vMid, mat, flag)
-                else
-                    pushMeshQuad(m, a[1],a[2],a[3], a[4],a[5],a[6], a[7],a[8], b[1],b[2],b[3], b[4],b[5],b[6], b[7],b[8],
-                        c[1],c[2],c[3], c[4],c[5],c[6], c[7],c[8], d[1],d[2],d[3], d[4],d[5],d[6], d[7],d[8], mat, flag)
-                    pushMeshTri(m, d[1],d[2],d[3], d[4],d[5],d[6], d[7],d[8], c[1],c[2],c[3], c[4],c[5],c[6], c[7],c[8],
-                        ax,ay,az, tx,ty,tz, 0.5, vMid, mat, flag)
-                end
-            end
-        end
-        if capStart then buildDome(1, -1) end
-        if capEnd then buildDome(nPts, 1) end
-    end
-
-    local function addTorusMesh(m: LocalMesh, cx: number, cy: number, cz: number,
-        ax: number, ay: number, az: number, bx: number, by: number, bz: number,
-        r1: number, r2: number, rTube: number, segMaj: number, segMin: number, mat: number, flag: number)
-        local nx = ay * bz - az * by
-        local ny = az * bx - ax * bz
-        local nz = ax * by - ay * bx
-        local rings: { { { number } } } = {}
-        for i = 0, segMaj do
-            local th = (i / segMaj) * math.pi * 2
-            local ct, st = math.cos(th), math.sin(th)
-            local rx, ry, rz = ax * ct * r1 + bx * st * r2, ay * ct * r1 + by * st * r2, az * ct * r1 + bz * st * r2
-            local ox, oy, oz = ax * ct + bx * st, ay * ct + by * st, az * ct + bz * st
-            local ol = math.sqrt(ox * ox + oy * oy + oz * oz)
-            ox, oy, oz = ox / ol, oy / ol, oz / ol
-            local ring: { { number } } = {}
-            for j = 0, segMin do
-                local ph = (j / segMin) * math.pi * 2
-                local cp, sp = math.cos(ph), math.sin(ph)
-                local snx = ox * cp + nx * sp
-                local sny = oy * cp + ny * sp
-                local snz = oz * cp + nz * sp
-                ring[j + 1] = {
-                    cx + rx + snx * rTube, cy + ry + sny * rTube, cz + rz + snz * rTube,
-                    snx, sny, snz, i / segMaj, j / segMin
-                }
-            end
-            rings[i + 1] = ring
-        end
-        for i = 1, segMaj do
-            local r0, r1g = rings[i], rings[i + 1]
-            for j = 1, segMin do
-                local a, b, c, d = r0[j], r0[j + 1], r1g[j + 1], r1g[j]
-                pushMeshQuad(m,
-                    a[1],a[2],a[3], a[4],a[5],a[6], a[7],a[8],
-                    b[1],b[2],b[3], b[4],b[5],b[6], b[7],b[8],
-                    c[1],c[2],c[3], c[4],c[5],c[6], c[7],c[8],
-                    d[1],d[2],d[3], d[4],d[5],d[6], d[7],d[8],
-                    mat, flag)
-            end
-        end
-    end
-
-    local function addBoxMesh(m: LocalMesh, cx: number, cy: number, cz: number,
-        hx: number, hy: number, hz: number, mat: number, flag: number)
-        for fi = 1, 6 do
-            local f = FACES[fi]
-            local nx, ny, nz = f[5], f[6], f[7]
-            local verts = {}
-            for k = 1, 4 do
-                local c = CORNERS[f[k] + 1]
-                local u = if k == 2 or k == 3 then 1 else 0
-                local v = if k == 3 or k == 4 then 1 else 0
-                verts[k] = { cx + c.x * hx, cy + c.y * hy, cz + c.z * hz, nx, ny, nz, u, v }
-            end
-            local a, b, c, d = verts[1], verts[2], verts[3], verts[4]
-            pushMeshQuad(m,
-                a[1],a[2],a[3], a[4],a[5],a[6], a[7],a[8],
-                b[1],b[2],b[3], b[4],b[5],b[6], b[7],b[8],
-                c[1],c[2],c[3], c[4],c[5],c[6], c[7],c[8],
-                d[1],d[2],d[3], d[4],d[5],d[6], d[7],d[8],
-                mat, flag)
-        end
-    end
-
-    local meshes: { [string]: LocalMesh } = {}
-
-    -- Smooth knurled flashlight + parabolic bezel + red switch (held by Remy's real left hand)
-    local lf = newMesh()
-    -- Flashlight barrel lathe (tail cap -> knurled grip -> cooling fins -> head)
-    addTubeMesh(lf, {
-        { 0.0, 0.007, -0.032 },
-        { 0.0, 0.007, -0.028 },
-        { 0.0, 0.007,  0.044 },
-        { 0.0, 0.007,  0.052 },
-        { 0.0, 0.007,  0.068 },
-    }, { 0.010, 0.0125, 0.0125, 0.0165, 0.0170 }, { 0.010, 0.0125, 0.0125, 0.0165, 0.0170 }, 12, MAT.hand, 3, true, false)
-    -- Chrome front bezel ring & red thumb switch + parabolic reflector lens
-    addTorusMesh(lf, 0.0, 0.007, 0.069, 1,0,0, 0,1,0, 0.0156, 0.0156, 0.0020, 14, 6, MAT.hand, 2)
-    addTubeMesh(lf, { { 0.0, 0.007, 0.066 }, { 0.0, 0.007, 0.070 } }, { 0.0145, 0.0135 }, { 0.0145, 0.0135 }, 12, MAT.hand, 5, false, true)
-    addTubeMesh(lf, { { 0.0, 0.019, 0.024 }, { 0.0, 0.0225, 0.024 } }, { 0.0038, 0.0034 }, { 0.0055, 0.0048 }, 8, MAT.hand, 4, false, true)
-    meshes["leftFlash"] = lf
-
-    -- Item 1: Screwdriver (fluted amber acetate handle -> steel ferrule -> shank -> flathead blade)
-    local it1 = newMesh()
-    addTubeMesh(it1, {
-        { 0.0, 0.007, -0.022 },
-        { 0.0, 0.007, -0.014 },
-        { 0.0, 0.007,  0.014 },
-        { 0.0, 0.007,  0.032 },
-        { 0.0, 0.007,  0.040 },
-    }, { 0.009, 0.0145, 0.0138, 0.0110, 0.0128 }, { 0.009, 0.0145, 0.0138, 0.0110, 0.0128 }, 10, MAT.item, 1, true, true)
-    addTubeMesh(it1, { { 0.0, 0.007, 0.040 }, { 0.0, 0.007, 0.048 } }, { 0.009, 0.006 }, { 0.009, 0.006 }, 8, MAT.hand, 2, false, false)
-    addTubeMesh(it1, { { 0.0, 0.007, 0.048 }, { 0.0, 0.007, 0.112 } }, { 0.0034, 0.0032 }, { 0.0034, 0.0032 }, 8, MAT.hand, 2, false, false)
-    addTubeMesh(it1, { { 0.0, 0.007, 0.112 }, { 0.0, 0.007, 0.126 } }, { 0.0058, 0.0062 }, { 0.0014, 0.0007 }, 6, MAT.hand, 2, false, true)
-    meshes["item1"] = it1
-
-    -- Item 2: Bolt Cutters (curved V-grips -> forged toggle plates -> pivot bolts -> angled cutting jaws)
-    local it2 = newMesh()
-    for _, sg in { -1, 1 } do
-        addTubeMesh(it2, {
-            { sg * 0.016, 0.007, -0.028 },
-            { sg * 0.011, 0.007,  0.012 },
-            { sg * 0.008, 0.007,  0.052 },
-        }, { 0.0068, 0.0074, 0.0066 }, { 0.0068, 0.0074, 0.0066 }, 8, MAT.item, 2, true, false)
-        addTubeMesh(it2, {
-            { sg * 0.008, 0.007, 0.052 },
-            { sg * 0.006, 0.007, 0.072 },
-            { sg * 0.005, 0.007, 0.088 },
-            { sg * 0.0018, 0.007, 0.104 },
-        }, { 0.0064, 0.0078, 0.0068, 0.0022 }, { 0.0052, 0.0065, 0.0055, 0.0038 }, 6, MAT.hand, 2, false, true)
-    end
-    addTubeMesh(it2, { { 0.0, 0.001, 0.068 }, { 0.0, 0.013, 0.068 } }, { 0.004, 0.004 }, { 0.004, 0.004 }, 8, MAT.hand, 2, true, true)
-    addTubeMesh(it2, { { 0.0, 0.001, 0.084 }, { 0.0, 0.013, 0.084 } }, { 0.0036, 0.0036 }, { 0.0036, 0.0036 }, 8, MAT.hand, 2, true, true)
-    meshes["item2"] = it2
-
-    -- Item 3: Power Fuse (chamfered industrial steel end-caps + glowing cyan coil core)
-    local it3 = newMesh()
-    addTubeMesh(it3, {
-        { 0.0, 0.002, 0.024 }, { 0.0, 0.004, 0.024 }, { 0.0, 0.018, 0.024 }, { 0.0, 0.020, 0.024 },
-    }, { 0.004, 0.0128, 0.0128, 0.0105 }, { 0.004, 0.0128, 0.0128, 0.0105 }, 12, MAT.hand, 2, false, false)
-    addTubeMesh(it3, { { 0.0, 0.020, 0.024 }, { 0.0, 0.056, 0.024 } }, { 0.0108, 0.0108 }, { 0.0108, 0.0108 }, 12, MAT.item, 3, false, false)
-    addTubeMesh(it3, {
-        { 0.0, 0.056, 0.024 }, { 0.0, 0.058, 0.024 }, { 0.0, 0.072, 0.024 }, { 0.0, 0.074, 0.024 },
-    }, { 0.0105, 0.0128, 0.0128, 0.004 }, { 0.0105, 0.0128, 0.0128, 0.004 }, 12, MAT.hand, 2, false, false)
-    meshes["item3"] = it3
-
-    -- Item 4: Crowbar (forged octagonal bar + sweeping curved J-hook gooseneck + flat pry tip)
-    local it4 = newMesh()
-    addTubeMesh(it4, {
-        { 0.0, 0.005, -0.022 },
-        { 0.0, 0.007,  0.030 },
-        { 0.0, 0.007,  0.084 },
-        { 0.0, 0.013,  0.106 },
-        { 0.0, 0.026,  0.118 },
-        { 0.0, 0.039,  0.112 },
-        { 0.0, 0.044,  0.098 },
-    }, { 0.0068, 0.0074, 0.0074, 0.0072, 0.0080, 0.0092, 0.0098 },
-       { 0.0058, 0.0074, 0.0074, 0.0068, 0.0052, 0.0030, 0.0014 }, 8, MAT.item, 4, true, true)
-    meshes["item4"] = it4
-
-    -- Item 5: Safe Key (open circular antique brass torus bow + collar + shaft + machined bit teeth)
-    local it5 = newMesh()
-    addTorusMesh(it5, 0.0, 0.013, 0.006, 0,0,1, 0,1,0, 0.011, 0.011, 0.0028, 12, 6, MAT.item, 5)
-    addTorusMesh(it5, 0.0, 0.013, 0.020, 1,0,0, 0,1,0, 0.0038, 0.0038, 0.0016, 10, 5, MAT.item, 5)
-    addTubeMesh(it5, { { 0.0, 0.013, 0.018 }, { 0.0, 0.013, 0.072 } }, { 0.0030, 0.0028 }, { 0.0030, 0.0028 }, 8, MAT.item, 5, false, true)
-    addBoxMesh(it5, 0.0, 0.0065, 0.056, 0.0014, 0.0045, 0.0035, MAT.item, 5)
-    addBoxMesh(it5, 0.0, 0.0055, 0.064, 0.0014, 0.0055, 0.0032, MAT.item, 5)
-    addBoxMesh(it5, 0.0, 0.0070, 0.070, 0.0014, 0.0040, 0.0028, MAT.item, 5)
-    meshes["item5"] = it5
-
-    -- Item 6: Master Key (ornate oval burnished gold bow + dual collars + long shaft + warded bit)
-    local it6 = newMesh()
-    addTorusMesh(it6, 0.0, 0.014, 0.004, 0,0,1, 0,1,0, 0.014, 0.016, 0.0032, 14, 6, MAT.item, 6)
-    addTorusMesh(it6, 0.0, 0.014, 0.021, 1,0,0, 0,1,0, 0.0044, 0.0044, 0.0018, 10, 5, MAT.item, 6)
-    addTorusMesh(it6, 0.0, 0.014, 0.027, 1,0,0, 0,1,0, 0.0038, 0.0038, 0.0014, 10, 5, MAT.item, 6)
-    addTubeMesh(it6, { { 0.0, 0.014, 0.019 }, { 0.0, 0.014, 0.088 } }, { 0.0034, 0.0031 }, { 0.0034, 0.0031 }, 8, MAT.item, 6, false, true)
-    addBoxMesh(it6, 0.0, 0.0065, 0.068, 0.0016, 0.0055, 0.0035, MAT.item, 6)
-    addBoxMesh(it6, 0.0, 0.0045, 0.075, 0.0016, 0.0075, 0.0035, MAT.item, 6)
-    addBoxMesh(it6, 0.0, 0.0060, 0.083, 0.0016, 0.0060, 0.0042, MAT.item, 6)
-    meshes["item6"] = it6
-
-    -- Item 7: Utility Key (heavy brushed steel utility key with slotted head & double bit)
-    local it7 = newMesh()
-    addTorusMesh(it7, 0.0, 0.013, 0.005, 0,0,1, 0,1,0, 0.012, 0.012, 0.0032, 12, 6, MAT.item, 7)
-    addTubeMesh(it7, { { 0.0, 0.013, 0.017 }, { 0.0, 0.013, 0.078 } }, { 0.0034, 0.0030 }, { 0.0034, 0.0030 }, 8, MAT.item, 7, false, true)
-    addBoxMesh(it7, 0.0, 0.0065, 0.060, 0.0016, 0.0050, 0.0045, MAT.item, 7)
-    addBoxMesh(it7, 0.0, 0.0050, 0.072, 0.0016, 0.0065, 0.0038, MAT.item, 7)
-    meshes["item7"] = it7
-
-    -- Item 8: Heavy Red Pipe Wrench (I-beam handle + knurled adjusting nut + toothed hook & heel jaws)
-    local it8 = newMesh()
-    addBoxMesh(it8, 0.0, 0.007, 0.036, 0.007, 0.006, 0.056, MAT.item, 8)
-    addTubeMesh(it8, { { 0.0, 0.007, 0.088 }, { 0.0, 0.007, 0.106 } }, { 0.011, 0.011 }, { 0.011, 0.011 }, 10, MAT.hand, 3, true, true)
-    addBoxMesh(it8, 0.005, 0.007, 0.112, 0.013, 0.008, 0.016, MAT.hand, 2)
-    addBoxMesh(it8, -0.004, 0.007, 0.130, 0.016, 0.008, 0.010, MAT.item, 8)
-    addBoxMesh(it8, 0.012, 0.007, 0.124, 0.006, 0.007, 0.014, MAT.hand, 2)
-    meshes["item8"] = it8
-
-    -- Item 9: Security Keycard (laminated pass card + dark magnetic stripe + gold chip)
-    local it9 = newMesh()
-    addBoxMesh(it9, 0.0, 0.006, 0.018, 0.044, 0.0035, 0.028, MAT.item, 9)
-    addBoxMesh(it9, 0.0, 0.010, 0.033, 0.042, 0.0012, 0.006, MAT.hand, 3)
-    addBoxMesh(it9, -0.022, 0.010, 0.010, 0.008, 0.0012, 0.007, MAT.item, 5)
-    meshes["item9"] = it9
-
-    -- Item 10 / Held Left-Hand Glowstick (neon green glowing cylinder + dark crimp end-caps)
-    local it10 = newMesh()
-    addTubeMesh(it10, {
-        { 0.0, 0.007, -0.042 },
-        { 0.0, 0.007,  0.072 },
-    }, { 0.0105, 0.0105 }, { 0.0105, 0.0105 }, 10, MAT.item, 10, true, true)
-    addTubeMesh(it10, { { 0.0, 0.007, -0.052 }, { 0.0, 0.007, -0.042 } }, { 0.0115, 0.0115 }, { 0.0115, 0.0115 }, 10, MAT.hand, 3, true, false)
-    addTubeMesh(it10, { { 0.0, 0.007,  0.072 }, { 0.0, 0.007,  0.084 } }, { 0.0110, 0.0090 }, { 0.0110, 0.0090 }, 10, MAT.hand, 3, false, true)
-    meshes["item10"] = it10
-    meshes["leftGlow"] = it10
-
-    -- Glowstick 5-Pack Box (tray holding 5 green glowsticks side by side)
-    local gp = newMesh()
-    addBoxMesh(gp, 0.0, 0.004, 0.0, 0.068, 0.014, 0.064, MAT.hand, 6)
-    for k = -2, 2 do
-        addTubeMesh(gp, {
-            { k * 0.022, 0.020, -0.052 },
-            { k * 0.022, 0.020,  0.052 },
-        }, { 0.009, 0.009 }, { 0.009, 0.009 }, 8, MAT.item, 10, true, true)
-    end
-    meshes["glowPack"] = gp
-
-    -- Breaker Panel (wall contact at z=0, +Z faces room; vertical conduit + hazard header + switch slot + hinges)
-    local bp = newMesh()
-    addBoxMesh(bp, 0.0, 0.0, 0.070, 0.21, 0.29, 0.070, MAT.hand, 6) -- steel cabinet
-    addBoxMesh(bp, 0.0, 0.0, 0.144, 0.19, 0.27, 0.006, MAT.hand, 6) -- front door plate
-    -- Top conduit pipe running to ceiling + mounting clamps
-    addTubeMesh(bp, { { 0.0, 0.28, 0.045 }, { 0.0, 1.82, 0.045 } }, { 0.022, 0.022 }, { 0.022, 0.022 }, 8, MAT.hand, 2, false, false)
-    addTorusMesh(bp, 0.0, 0.56, 0.045, 1,0,0, 0,0,1, 0.024, 0.024, 0.007, 10, 5, MAT.hand, 3)
-    addTorusMesh(bp, 0.0, 1.24, 0.045, 1,0,0, 0,0,1, 0.024, 0.024, 0.007, 10, 5, MAT.hand, 3)
-    -- Dark recessed lever throw channel & LED window bezel
-    addBoxMesh(bp, 0.0, -0.02, 0.148, 0.052, 0.145, 0.012, MAT.hand, 3)
-    addBoxMesh(bp, 0.0, -0.02, 0.156, 0.018, 0.125, 0.006, MAT.hand, 3)
-    addBoxMesh(bp, 0.125, 0.17, 0.146, 0.038, 0.038, 0.012, MAT.hand, 3)
-    -- Left hinge barrels + right latch hasp
-    addTubeMesh(bp, { { -0.212, 0.12, 0.132 }, { -0.212, 0.20, 0.132 } }, { 0.012, 0.012 }, { 0.012, 0.012 }, 6, MAT.hand, 2, true, true)
-    addTubeMesh(bp, { { -0.212, -0.20, 0.132 }, { -0.212, -0.12, 0.132 } }, { 0.012, 0.012 }, { 0.012, 0.012 }, 6, MAT.hand, 2, true, true)
-    addBoxMesh(bp, 0.214, 0.0, 0.130, 0.012, 0.040, 0.022, MAT.hand, 2)
-    meshes["breakerPanel"] = bp
-
-    -- Breaker Throw Lever (pivots cleanly at local (0,0,0): +Z rod + red T-handle grip)
-    local bl = newMesh()
-    addTubeMesh(bl, { { -0.032, 0.0, 0.0 }, { 0.032, 0.0, 0.0 } }, { 0.014, 0.014 }, { 0.014, 0.014 }, 8, MAT.hand, 2, true, true)
-    addTubeMesh(bl, { { 0.0, 0.0, 0.0 }, { 0.0, 0.0, 0.155 } }, { 0.011, 0.011 }, { 0.011, 0.011 }, 8, MAT.hand, 2, false, true)
-    addTubeMesh(bl, { { -0.068, 0.0, 0.155 }, { 0.068, 0.0, 0.155 } }, { 0.019, 0.019 }, { 0.019, 0.019 }, 10, MAT.hand, 4, true, true)
-    meshes["breakerLever"] = bl
-
-    -- Wall Fuse Box housing + top conduit + twin brass contact clips inside cavity
-    local fb = newMesh()
-    addBoxMesh(fb, 0.0, 0.0, 0.065, 0.27, 0.36, 0.065, MAT.hand, 6)
-    addBoxMesh(fb, 0.0, 0.0, 0.132, 0.24, 0.33, 0.012, MAT.hand, 3) -- dark recessed socket plate
-    addTubeMesh(fb, { { 0.0, 0.35, 0.045 }, { 0.0, 1.80, 0.045 } }, { 0.024, 0.024 }, { 0.024, 0.024 }, 8, MAT.hand, 2, false, false)
-    -- Twin brass clip contacts (top + bottom cradles waiting for fuse)
-    addBoxMesh(fb, 0.0,  0.105, 0.160, 0.045, 0.024, 0.026, MAT.item, 5)
-    addBoxMesh(fb, 0.0, -0.105, 0.160, 0.045, 0.024, 0.026, MAT.item, 5)
-    meshes["fuseBox"] = fb
-
-    -- Screwed steel access panel covering the Fuse Box (with 4 visible steel screws!)
-    local fc = newMesh()
-    addBoxMesh(fc, 0.0, 0.0, 0.192, 0.255, 0.345, 0.014, MAT.hand, 2)
-    for _, sx in { -0.20, 0.20 } do
-        for _, sy in { -0.28, 0.28 } do
-            addTubeMesh(fc, { { sx, sy, 0.202 }, { sx, sy, 0.222 } }, { 0.016, 0.016 }, { 0.016, 0.016 }, 8, MAT.hand, 3, false, true)
-        end
-    end
-    meshes["fuseCoverPanel"] = fc
-
-    -- Chained Door Lock: interlocking steel torus chain links + center brass & steel padlock
-    local cl = newMesh()
-    for i = 0, 14 do
-        local f = (i / 14) * 2 - 1
-        local lx = f * 1.32
-        local ly = -0.11 * (1 - f * f)
-        if i % 2 == 0 then
-            addTorusMesh(cl, lx, ly, 0.03, 1,0,0, 0,1,0, 0.062, 0.032, 0.014, 8, 4, MAT.hand, 2)
-        else
-            addTorusMesh(cl, lx, ly, 0.03, 1,0,0, 0,0,1, 0.062, 0.032, 0.014, 8, 4, MAT.hand, 2)
-        end
-    end
-    -- Center Heavy Padlock (U-shaped steel shackle + wide flat brass padlock body + dark keyhole)
-    addTorusMesh(cl, 0.0, -0.09, 0.05, 1,0,0, 0,1,0, 0.055, 0.068, 0.014, 12, 6, MAT.hand, 2)
-    addTubeMesh(cl, { { 0.0, -0.23, 0.05 }, { 0.0, -0.10, 0.05 } }, { 0.032, 0.032 }, { 0.082, 0.082 }, 10, MAT.item, 5, true, true)
-    addBoxMesh(cl, 0.0, -0.165, 0.085, 0.012, 0.036, 0.008, MAT.hand, 3)
-    meshes["chainLock"] = cl
-
-    -- Heavy Brass Master Deadbolt Assembly (Escape Lock #4)
-    local dl = newMesh()
-    addBoxMesh(dl, 0.0, 0.0, 0.020, 0.115, 0.155, 0.020, MAT.item, 6) -- brass backplate
-    addTubeMesh(dl, { { 0.0, 0.025, 0.038 }, { 0.0, 0.025, 0.082 } }, { 0.064, 0.058 }, { 0.064, 0.058 }, 12, MAT.item, 6, false, true) -- lock cylinder
-    addBoxMesh(dl, 0.0, 0.025, 0.088, 0.010, 0.036, 0.008, MAT.hand, 3) -- master keyhole
-    addTubeMesh(dl, { { -0.02, -0.055, 0.052 }, { 0.20, -0.055, 0.052 } }, { 0.022, 0.022 }, { 0.022, 0.022 }, 8, MAT.item, 6, true, true) -- sliding bolt bar
-    meshes["deadboltLock"] = dl
-
-    -- Hammered Iron Nail Heads anchoring barricade planks (x = +-1.22 in local plank frame)
-    local pn = newMesh()
-    for _, nx in { -1.22, 1.22 } do
-        for _, ny in { -0.045, 0.045 } do
-            addTubeMesh(pn, { { nx, ny, 0.0 }, { nx, ny, 0.032 } }, { 0.014, 0.024 }, { 0.014, 0.024 }, 8, MAT.hand, 2, false, true)
-        end
-    end
-    meshes["plankNails"] = pn
-
-    -- Study Iron Safe Front Face: 3-spoke vault spin wheel + combination dial + brass keyhole + hinges
-    local sf = newMesh()
-    -- 3-spoke vault wheel
-    addTorusMesh(sf, 0.08, 0.02, 0.052, 1,0,0, 0,1,0, 0.16, 0.16, 0.018, 16, 6, MAT.hand, 2)
-    addTubeMesh(sf, { { 0.08, 0.02, 0.00 }, { 0.08, 0.02, 0.068 } }, { 0.038, 0.032 }, { 0.038, 0.032 }, 10, MAT.hand, 2, false, true)
-    for k = 0, 2 do
-        local a = (k / 3) * math.pi * 2
-        addTubeMesh(sf, { { 0.08, 0.02, 0.052 }, { 0.08 + math.cos(a) * 0.155, 0.02 + math.sin(a) * 0.155, 0.052 } }, { 0.014, 0.014 }, { 0.014, 0.014 }, 6, MAT.hand, 2, false, false)
-    end
-    -- Combination dial + brass keyhole escutcheon + side hinges
-    addTubeMesh(sf, { { -0.18, 0.18, 0.00 }, { -0.18, 0.18, 0.046 } }, { 0.065, 0.056 }, { 0.065, 0.056 }, 12, MAT.hand, 3, false, true)
-    addTorusMesh(sf, -0.18, -0.06, 0.018, 1,0,0, 0,1,0, 0.034, 0.042, 0.010, 10, 5, MAT.item, 5)
-    addTubeMesh(sf, { { -0.45, 0.24, 0.02 }, { -0.45, 0.38, 0.02 } }, { 0.022, 0.022 }, { 0.022, 0.022 }, 8, MAT.hand, 2, true, true)
-    addTubeMesh(sf, { { -0.45, -0.38, 0.02 }, { -0.45, -0.24, 0.02 } }, { 0.022, 0.022 }, { 0.022, 0.022 }, 8, MAT.hand, 2, true, true)
-    meshes["safeFace"] = sf
-
-    return meshes
+    return MeshMod.build(MAT)
 end
 
 -- Transform & upload a cached LocalMesh via basis vectors (wx, wy, wz) at world center (wcx, wcy, wcz)
@@ -3014,75 +2523,77 @@ local function addWorldItems(self: Game, eye: Vec3, fwd: Vec3, right: Vec3, up: 
     end
 
     -- 3. Floor 2 Locks, Fuse Box, Barricade Nails, Chains + Padlocks, Deadbolt & Iron Safe Face
-    if L3.showFloor(self, 2, 26.8) then
-        -- Wall Fuse Box at (34.8, FLOOR_H + 1.25, 26.96) facing North (-Z -> yaw = pi)
-        if inView(34.8, FLOOR_H + 1.25, 26.86, 18.0) then
+    local cfg = self.cfg
+    if L3.showFloor(self, 2, cfg.f2SplitZ - 0.2) then
+        local fbPos = cfg.fuseBoxPos
+        if inView(fbPos.x, fbPos.y, cfg.fuseWallZ, 18.0) then
             local fb = meshes["fuseBox"]
             if fb ~= nil then
-                emitWorldMesh(self, fb, 34.8, FLOOR_H + 1.25, 26.94, -1,0,0, 0,1,0, 0,0,-1, 1.0)
+                emitWorldMesh(self, fb, fbPos.x, fbPos.y, cfg.fuseWallZ, -1,0,0, 0,1,0, 0,0,-1, 1.0)
             end
             if not self.puz.fuseCoverOpen then
                 local fc = meshes["fuseCoverPanel"]
                 if fc ~= nil then
-                    emitWorldMesh(self, fc, 34.8, FLOOR_H + 1.25, 26.94, -1,0,0, 0,1,0, 0,0,-1, 1.0)
+                    emitWorldMesh(self, fc, fbPos.x, fbPos.y, cfg.fuseWallZ, -1,0,0, 0,1,0, 0,0,-1, 1.0)
                 end
             elseif self.puz.fuseInserted then
                 local f3 = meshes["item3"]
                 if f3 ~= nil then
-                    emitWorldMesh(self, f3, 34.8, FLOOR_H + 1.15, 26.80, -1,0,0, 0,1,0, 0,0,-1, 2.5)
+                    emitWorldMesh(self, f3, fbPos.x, fbPos.y - 0.10, cfg.fuseWallZ - 0.14, -1,0,0, 0,1,0, 0,0,-1, 2.5)
                 end
             end
         end
 
-        -- Workshop Gate Chain & Padlock (34.5, FLOOR_H + 1.15, 13.5)
-        if not self.puz.workshopUnlocked and inView(34.5, FLOOR_H + 1.15, 13.5, 18.0) then
+        local ws = cfg.wsDoorPos
+        if not self.puz.workshopUnlocked and inView(ws.x, FLOOR_H + 1.15, ws.z, 18.0) then
             local ch = meshes["chainLock"]
             if ch ~= nil then
-                emitWorldMesh(self, ch, 34.5, FLOOR_H + 1.15, 13.60,  1,0,0, 0,1,0,  0,0,1, 1.0)
-                emitWorldMesh(self, ch, 34.5, FLOOR_H + 1.15, 13.40, -1,0,0, 0,1,0,  0,0,-1, 1.0)
+                emitWorldMesh(self, ch, ws.x, FLOOR_H + 1.15, ws.z + 0.10,  1,0,0, 0,1,0,  0,0,1, 1.0)
+                emitWorldMesh(self, ch, ws.x, FLOOR_H + 1.15, ws.z - 0.10, -1,0,0, 0,1,0,  0,0,-1, 1.0)
             end
         end
 
-        -- Escape Door Chain & Padlock (37.5, FLOOR_H + 1.15, 26.78 — sits cleanly in front of door & planks)
-        if not self.puz.escapeChainCut and inView(37.5, FLOOR_H + 1.15, 26.78, 18.0) then
+        local ec = cfg.escapeChainPos
+        if not self.puz.escapeChainCut and inView(ec.x, ec.y, ec.z, 18.0) then
             local ch = meshes["chainLock"]
             if ch ~= nil then
-                emitWorldMesh(self, ch, 37.5, FLOOR_H + 1.15, 26.78, -1,0,0, 0,1,0, 0,0,-1, 1.0)
+                emitWorldMesh(self, ch, ec.x, ec.y, ec.z, -1,0,0, 0,1,0, 0,0,-1, 1.0)
             end
         end
 
-        -- Escape Door Master Brass Deadbolt (38.62, FLOOR_H + 1.24, 26.86)
-        if not self.puz.deadboltUnlocked and inView(38.62, FLOOR_H + 1.24, 26.86, 18.0) then
+        local ed = cfg.escapeDeadboltPos
+        if not self.puz.deadboltUnlocked and inView(ed.x, ed.y, ed.z, 18.0) then
             local dl = meshes["deadboltLock"]
             if dl ~= nil then
-                emitWorldMesh(self, dl, 38.62, FLOOR_H + 1.24, 26.86, -1,0,0, 0,1,0, 0,0,-1, 1.0)
+                emitWorldMesh(self, dl, ed.x, ed.y, ed.z, -1,0,0, 0,1,0, 0,0,-1, 1.0)
             end
         end
 
-        -- Hammered Nails on Escape Planks & Closet Planks
         local pn = meshes["plankNails"]
         if pn ~= nil then
-            if not self.puz.escapePlanksRemoved and inView(37.5, FLOOR_H + 1.18, 26.80, 18.0) then
-                emitWorldMesh(self, pn, 37.5, FLOOR_H + 1.68, 26.80, -1,0,0, 0,1,0, 0,0,-1, 1.0)
-                emitWorldMesh(self, pn, 37.5, FLOOR_H + 0.68, 26.80, -1,0,0, 0,1,0, 0,0,-1, 1.0)
+            local ep = cfg.escapePlankPos
+            if not self.puz.escapePlanksRemoved and inView(ep.x, ep.y, ep.z, 18.0) then
+                emitWorldMesh(self, pn, ep.x, FLOOR_H + 1.68, ep.z, -1,0,0, 0,1,0, 0,0,-1, 1.0)
+                emitWorldMesh(self, pn, ep.x, FLOOR_H + 0.68, ep.z, -1,0,0, 0,1,0, 0,0,-1, 1.0)
             end
-            if not self.puz.closetOpen and inView(18.88, FLOOR_H + 1.12, 18.0, 18.0) then
-                emitWorldMesh(self, pn, 18.88, FLOOR_H + 1.42, 18.0, 0,0,-1, 0,1,0, 1,0,0, 0.48)
-                emitWorldMesh(self, pn, 18.88, FLOOR_H + 0.82, 18.0, 0,0,-1, 0,1,0, 1,0,0, 0.48)
+            local cl = cfg.closetPos
+            if not self.puz.closetOpen and inView(cl.x + 0.03, FLOOR_H + 1.12, cl.z, 18.0) then
+                emitWorldMesh(self, pn, cl.x + 0.03, FLOOR_H + 1.42, cl.z, 0,0,-1, 0,1,0, 1,0,0, 0.48)
+                emitWorldMesh(self, pn, cl.x + 0.03, FLOOR_H + 0.82, cl.z, 0,0,-1, 0,1,0, 1,0,0, 0.48)
             end
         end
 
-        -- Study Iron Safe Face (3-spoke wheel + dial + keyhole) when closed
-        if not self.puz.safeOpen and inView(20.0, FLOOR_H + 0.55, 4.06, 18.0) then
+        local sfPos = cfg.safePos
+        if not self.puz.safeOpen and inView(sfPos.x, FLOOR_H + 0.55, sfPos.z + 0.04, 18.0) then
             local sf = meshes["safeFace"]
             if sf ~= nil then
-                emitWorldMesh(self, sf, 20.0, FLOOR_H + 0.55, 4.06, 1,0,0, 0,1,0, 0,0,1, 1.0)
+                emitWorldMesh(self, sf, sfPos.x, FLOOR_H + 0.55, sfPos.z + 0.04, 1,0,0, 0,1,0, 0,0,1, 1.0)
             end
         end
     end
 
     -- 4. Level 3 Security Keycards, Glowstick Pickups, Thrown Live Glowsticks & Level 3 Lock Hardware
-    if L3.showFloor(self, 3, 30.0) then
+    if L3.showFloor(self, 3, cfg.f2SplitZ + 3.0) then
         local km = meshes["item9"]
         if km ~= nil then
             for _, kc in self.keycards do
@@ -3097,7 +2608,8 @@ local function addWorldItems(self: Game, eye: Vec3, fwd: Vec3, right: Vec3, up: 
         local gpM, gsM = meshes["glowPack"], meshes["item10"]
         for i, gp in self.glowPickups do
             if not gp.taken and inView(gp.pos.x, gp.pos.y, gp.pos.z, 18.0) then
-                local m = if gp.count > 1 then gpM else gsM
+                local m: LocalMesh? = nil
+                if gp.count > 1 then m = gpM else m = gsM end
                 if m ~= nil then
                     local ang = i * 1.15 + 0.4
                     local ca, sa = math.cos(ang), math.sin(ang)
@@ -3124,25 +2636,64 @@ local function addWorldItems(self: Game, eye: Vec3, fwd: Vec3, right: Vec3, up: 
             end
         end
         -- Level 3 Door Lock Hardware
-        if not self.puz.l3CageOpen and inView(49.5, FLOOR_H + 1.15, 49.5, 18.0) then
+        local cp = cfg.l3CagePos
+        if not self.puz.l3CageOpen and inView(cp.x, FLOOR_H + 1.15, cp.z, 18.0) then
             local ch = meshes["chainLock"]
             if ch ~= nil then
-                emitWorldMesh(self, ch, 49.5, FLOOR_H + 1.15, 49.36, -1,0,0, 0,1,0, 0,0,-1, 1.0)
+                emitWorldMesh(self, ch, cp.x, FLOOR_H + 1.15, cp.z - 0.14, -1,0,0, 0,1,0, 0,0,-1, 1.0)
             end
         end
-        if not self.puz.l3VentOpen and inView(10.5, FLOOR_H + 1.25, 70.5, 18.0) then
+        local vp = cfg.l3VentPos
+        if not self.puz.l3VentOpen and inView(vp.x, FLOOR_H + 1.25, vp.z, 18.0) then
             local fc = meshes["fuseCoverPanel"]
             if fc ~= nil then
-                emitWorldMesh(self, fc, 10.64, FLOOR_H + 1.25, 70.5, 0,0,1, 0,1,0, 1,0,0, 1.6)
+                emitWorldMesh(self, fc, vp.x + 0.14, FLOOR_H + 1.25, vp.z, 0,0,1, 0,1,0, 1,0,0, 1.6)
             end
         end
-        if not self.puz.l3HatchOpen and inView(16.5, FLOOR_H + 1.25, 94.5, 18.0) then
+        local hp = cfg.l3HatchPos
+        if not self.puz.l3HatchOpen and inView(hp.x, FLOOR_H + 1.25, hp.z, 18.0) then
             local sf = meshes["safeFace"]
             if sf ~= nil then
-                emitWorldMesh(self, sf, 16.64, FLOOR_H + 1.25, 94.5, 0,0,1, 0,1,0, 1,0,0, 0.9)
+                emitWorldMesh(self, sf, hp.x + 0.14, FLOOR_H + 1.25, hp.z, 0,0,1, 0,1,0, 1,0,0, 0.9)
             end
         end
     end
+end
+
+-- Shared rigged-hand grip transform helper (used by both local FPS arms and remote 3P partner hands)
+local function emitGripTransformed(self: Game, m: LocalMesh, pw: { Mat4 },
+    bx: number, by: number, bz: number, cy: number, sy: number,
+    idxB: number, pnkB: number, mid1B: number, mid2B: number, mid3B: number, thmB: number,
+    fwdPush: number, upShift: number)
+    local function boneW(idx: number): (number, number, number)
+        local bm = pw[idx]
+        local lx, ly, lz = bm.m14, bm.m24, bm.m34
+        return bx + lx * cy + lz * sy, by + ly, bz - lx * sy + lz * cy
+    end
+    local ix, iy, iz = boneW(idxB)
+    local kx, ky, kz = boneW(pnkB)
+    local m1x, m1y, m1z = boneW(mid1B)
+    local m2x, m2y, m2z = boneW(mid2B)
+    local m3x, m3y, m3z = boneW(mid3B)
+    local tx, ty, tz = boneW(thmB)
+    local cx = 0.25 * (m1x + m2x + m3x + tx)
+    local cyc = 0.25 * (m1y + m2y + m3y + ty)
+    local cz = 0.25 * (m1z + m2z + m3z + tz)
+    local fzx, fzy, fzz = ix - kx, iy - ky, iz - kz
+    local fl = math.sqrt(fzx * fzx + fzy * fzy + fzz * fzz)
+    if fl < 1e-4 then fl = 1 end
+    fzx, fzy, fzz = fzx / fl, fzy / fl, fzz / fl
+    local uhx, uhy, uhz = tx - cx, ty - cyc + 0.35, tz - cz
+    local rxx, rxy, rxz = uhy * fzz - uhz * fzy, uhz * fzx - uhx * fzz, uhx * fzy - uhy * fzx
+    local rl = math.sqrt(rxx * rxx + rxy * rxy + rxz * rxz)
+    if rl < 1e-4 then rl = 1 end
+    rxx, rxy, rxz = rxx / rl, rxy / rl, rxz / rl
+    local uxx, uxy, uxz = fzy * rxz - fzz * rxy, fzz * rxx - fzx * rxz, fzx * rxy - fzy * rxx
+    emitWorldMesh(self, m,
+        cx + fzx * fwdPush + uxx * upShift,
+        cyc + fzy * fwdPush + uxy * upShift,
+        cz + fzz * fwdPush + uxz * upShift,
+        rxx, rxy, rxz, uxx, uxy, uxz, fzx, fzy, fzz, 1.0)
 end
 
 -- First-person sculpted hands & procedural 3D held items
@@ -3156,35 +2707,8 @@ local function addViewModel(self: Game, eye: Vec3, fwd: Vec3, right: Vec3, up: V
     end
     local pw = self.armsWorld
     local hasRig = self.playerBones ~= nil and #pw >= 56
-    local function boneWorld(idx: number): (number, number, number)
-        local m = pw[idx]
-        return eye.x + m.m14, eye.y + m.m24, eye.z + m.m34
-    end
     local function emitGripMesh(m: LocalMesh, idxB: number, pnkB: number, mid1B: number, mid2B: number, mid3B: number, thmB: number, fwdPush: number, upShift: number)
-        local ix, iy, iz = boneWorld(idxB)
-        local kx, ky, kz = boneWorld(pnkB)
-        local m1x, m1y, m1z = boneWorld(mid1B)
-        local m2x, m2y, m2z = boneWorld(mid2B)
-        local m3x, m3y, m3z = boneWorld(mid3B)
-        local tx, ty, tz = boneWorld(thmB)
-        local cx = 0.25 * (m1x + m2x + m3x + tx)
-        local cy = 0.25 * (m1y + m2y + m3y + ty)
-        local cz = 0.25 * (m1z + m2z + m3z + tz)
-        local fzx, fzy, fzz = ix - kx, iy - ky, iz - kz
-        local fl = math.sqrt(fzx * fzx + fzy * fzy + fzz * fzz)
-        if fl < 1e-4 then fl = 1 end
-        fzx, fzy, fzz = fzx / fl, fzy / fl, fzz / fl
-        local uhx, uhy, uhz = tx - cx, ty - cy + 0.35, tz - cz
-        local rxx, rxy, rxz = uhy * fzz - uhz * fzy, uhz * fzx - uhx * fzz, uhx * fzy - uhy * fzx
-        local rl = math.sqrt(rxx * rxx + rxy * rxy + rxz * rxz)
-        if rl < 1e-4 then rl = 1 end
-        rxx, rxy, rxz = rxx / rl, rxy / rl, rxz / rl
-        local uxx, uxy, uxz = fzy * rxz - fzz * rxy, fzz * rxx - fzx * rxz, fzx * rxy - fzy * rxx
-        emitWorldMesh(self, m,
-            cx + fzx * fwdPush + uxx * upShift,
-            cy + fzy * fwdPush + uxy * upShift,
-            cz + fzz * fwdPush + uxz * upShift,
-            rxx, rxy, rxz, uxx, uxy, uxz, fzx, fzy, fzz, 1.0)
+        emitGripTransformed(self, m, pw, eye.x, eye.y, eye.z, 1, 0, idxB, pnkB, mid1B, mid2B, mid3B, thmB, fwdPush, upShift)
     end
     local function emitCamMesh(m: LocalMesh, ox: number, oy: number, oz: number, yawOff: number, pitchOff: number)
         local ca, sa = math.cos(yawOff), math.sin(yawOff)
@@ -3278,8 +2802,8 @@ local function drawScene(self: Game, renderer: Renderer)
     if (self.phase == PHASE.play or self.phase == PHASE.paused) and not self.hidden then
         -- Collide camera position directly against walls/props/furniture + clamp vertically within room/stair bounds
         eye.x, eye.z = collide(self, eye.x, eye.z, CAM_R, eye.y)
-        local floorBase = groundY(eye.x, eye.z, self.pos.y)
-        local ceilTop = if eye.x >= 44.8 or floorForY(eye.y) == 2 then FLOOR_H + WALLH else WALLH
+        local floorBase = groundY(self, eye.x, eye.z, self.pos.y)
+        local ceilTop = if COOP.inStairZone(self, eye.x, eye.z) or floorForY(eye.y) == 2 then FLOOR_H + WALLH else WALLH
         eye.y = clampN(eye.y, floorBase + 0.25, ceilTop - 0.25)
     end
     local mx, mz, mYaw = self.mpos.x, self.mpos.z, self.mheadYaw
@@ -3326,7 +2850,7 @@ local function drawScene(self: Game, renderer: Renderer)
     Vector.xyz(up.x, up.y, up.z):writeVec4(uboStag, 48, 0)
     Vector.xyz(focal, w, h):writeVec4(uboStag, 64, self.time)
     Vector.xyz(if flash then 1 else 0, flicker, if self.signOn then 1 else 0):writeVec4(uboStag, 80, eyeGlow)
-    for i = 1, 4 do
+    for i = 1, 6 do
         local br = self.breakers[i]
         if br ~= nil then
             Vector.xyz(br.pos.x, br.pos.y + 0.35, br.pos.z):writeVec4(uboStag, 96 + (i - 1) * 16, if br.on then 1 else 0)
@@ -3334,9 +2858,10 @@ local function drawScene(self: Game, renderer: Renderer)
             Vector.xyz(0, 0, 0):writeVec4(uboStag, 96 + (i - 1) * 16, 0)
         end
     end
-    -- Slots 0..4 (160..224): thrown active glowsticks + held left-hand glowstick in slot 4
-    for i = 1, 5 do
-        local off = 160 + (i - 1) * 16
+    -- Slots 0..5 (192..272): 4 thrown active glowsticks + local held glowstick + partner held glowstick
+    local p2 = self.partner
+    for i = 1, 6 do
+        local off = 192 + (i - 1) * 16
         if i <= 4 then
             local lg = self.liveGlows[i]
             if lg ~= nil and lg.life > 0 then
@@ -3345,23 +2870,43 @@ local function drawScene(self: Game, renderer: Renderer)
             else
                 Vector.xyz(0, 0, 0):writeVec4(uboStag, off, 0)
             end
-        elseif self.glowHolding and self.phase == PHASE.play and not self.hidden then
-            Vector.xyz(eye.x + fwd.x * 0.36 - right.x * 0.16 - up.x * 0.12,
-                eye.y + fwd.y * 0.36 - right.y * 0.16 - up.y * 0.12,
-                eye.z + fwd.z * 0.36 - right.z * 0.16 - up.z * 0.12):writeVec4(uboStag, off, 0.72)
+        elseif i == 5 then
+            if self.glowHolding and self.phase == PHASE.play and not self.hidden then
+                Vector.xyz(eye.x + fwd.x * 0.36 - right.x * 0.16 - up.x * 0.12,
+                    eye.y + fwd.y * 0.36 - right.y * 0.16 - up.y * 0.12,
+                    eye.z + fwd.z * 0.36 - right.z * 0.16 - up.z * 0.12):writeVec4(uboStag, off, 0.72)
+            else
+                Vector.xyz(0, 0, 0):writeVec4(uboStag, off, 0)
+            end
         else
-            Vector.xyz(0, 0, 0):writeVec4(uboStag, off, 0)
+            if self.coopMode and p2.connected and p2.glowHolding and not p2.hidden and self.phase == PHASE.play then
+                local p2f = camBasis(p2.smoothYaw, p2.smoothPitch)
+                Vector.xyz(p2.smoothPos.x + p2f.x * 0.32, p2.smoothPos.y + 1.32, p2.smoothPos.z + p2f.z * 0.32):writeVec4(uboStag, off, 0.72)
+            else
+                Vector.xyz(0, 0, 0):writeVec4(uboStag, off, 0)
+            end
         end
     end
-    -- Flickering Level 3 wall security lights (240..288)
+    -- Flickering Level 3 wall security lights (288..336)
     for i = 1, 4 do
         local sl = self.secLights[i]
-        local off = 240 + (i - 1) * 16
+        local off = 288 + (i - 1) * 16
         if sl ~= nil then
             Vector.xyz(sl.pos.x, sl.pos.y, sl.pos.z):writeVec4(uboStag, off, sl.seed)
         else
             Vector.xyz(0, 0, 0):writeVec4(uboStag, off, 0)
         end
+    end
+    -- Partner flashlight cone uniforms (352..368)
+    local p2ShowFlash = self.coopMode and p2.connected and p2.flashOn and not p2.hidden and self.phase == PHASE.play
+    if p2ShowFlash then
+        local p2f = camBasis(p2.smoothYaw, p2.smoothPitch)
+        local p2Flick = 0.90 + 0.10 * math.sin(self.time * 27 + 1.1)
+        Vector.xyz(p2.smoothPos.x, p2.smoothPos.y + 1.48, p2.smoothPos.z):writeVec4(uboStag, 352, 1)
+        Vector.xyz(p2f.x, p2f.y, p2f.z):writeVec4(uboStag, 368, p2Flick)
+    else
+        Vector.xyz(0, 0, 0):writeVec4(uboStag, 352, 0)
+        Vector.xyz(0, 0, 1):writeVec4(uboStag, 368, 0)
     end
     uboBuf:write(uboStag, 0, 0, UBO_SIZE)
 
@@ -3418,6 +2963,55 @@ local function drawScene(self: Game, renderer: Renderer)
         self.armsUbo:write(self.armsUboStag, 0, 0, WRAITH_UBO_SIZE)
     end
     addViewModel(self, eye, fwd, right, up, yaw)
+    -- Remote full-body third-person Partner Remy + held flashlight/glowstick/item props (no HUD marker)
+    local usePartnerMesh = self.coopMode and p2.connected and not p2.hidden
+        and (self.phase == PHASE.play or self.phase == PHASE.paused or self.phase == PHASE.dead)
+        and self.pipeP ~= nil and self.partnerVBuf ~= nil and self.partnerIBuf ~= nil and self.partnerIdxCount > 0
+        and L3.showFloor(self, floorForY(p2.smoothPos.y), p2.smoothPos.z)
+    if usePartnerMesh and self.partnerUbo ~= nil and self.playerBones ~= nil then
+        local rSy, rCy = math.sin(p2.smoothYaw), math.cos(p2.smoothYaw)
+        local rRootY = 0
+        if L3.playerWalk ~= nil and p2.walkAmp > 0.01 then
+            local _, ry = Anim.sampleRoot(L3.playerWalk, p2.walkT)
+            rRootY = ry * clampN(p2.walkAmp, 0, 1)
+        end
+        local rbx, rby, rbz = p2.smoothPos.x, p2.smoothPos.y + rRootY, p2.smoothPos.z
+        Vector.xyz(rbx, rby, rbz):writeVec4(self.partnerUboStag, 0, 1.0)
+        Vector.xyz(rSy, rCy, self.time):writeVec4(self.partnerUboStag, 16, 0)
+        Anim.evalRemotePlayer(self.playerBones, self.partnerWorld, self.partnerSkin, self.partnerUboStag,
+            L3.playerWalk :: AnimClip?, p2.walkT, p2.smoothPitch, p2.walkAmp, p2.walkBobPhase,
+            p2.flashRaise, p2.itemRaise)
+        self.partnerUbo:write(self.partnerUboStag, 0, 0, WRAITH_UBO_SIZE)
+        local meshes = self.viewMeshes
+        if meshes ~= nil and #self.partnerWorld >= 56 then
+            if p2.glowHolding then
+                local gm = meshes["leftGlow"]
+                if gm ~= nil then
+                    emitGripTransformed(self, gm, self.partnerWorld, rbx, rby, rbz, rCy, rSy, 26, 21, 19, 20, 24, 13, 0.004, -0.007)
+                end
+            elseif p2.flashOn then
+                local lm = meshes["leftFlash"]
+                if lm ~= nil then
+                    emitGripTransformed(self, lm, self.partnerWorld, rbx, rby, rbz, rCy, rSy, 26, 21, 19, 20, 24, 13, 0.004, -0.007)
+                end
+            end
+            if p2.heldItem > 0 then
+                local im = meshes["item" .. tostring(p2.heldItem)]
+                if im ~= nil then
+                    emitGripTransformed(self, im, self.partnerWorld, rbx, rby, rbz, rCy, rSy, 48, 56, 40, 41, 42, 45, 0.004, -0.007)
+                end
+            end
+        end
+    end
+    if usePartnerMesh and self.partnerBG == nil and self.partnerUbo ~= nil and self.playerImg ~= nil and self.playerImg.width > 0
+        and self.wraithLayout ~= nil and self.wraithSampler ~= nil then
+        self.partnerBG = GPUBindGroup.new({
+            layout = self.wraithLayout,
+            ubos = {{slot = 0, buffer = self.partnerUbo}},
+            textures = {{slot = 1, view = self.playerImg:view()}},
+            samplers = {{slot = 2, sampler = self.wraithSampler}},
+        })
+    end
     local useWraithMesh = self.pipeM ~= nil and self.wraithVBuf ~= nil and self.wraithIBuf ~= nil and self.wraithIdxCount > 0
     if useWraithMesh and self.wraithImg ~= nil and self.wraithImg.width > 0
         and self.wraithLayout ~= nil and self.wraithSampler ~= nil then
@@ -3577,6 +3171,13 @@ local function drawScene(self: Game, renderer: Renderer)
         pass:setVertexBuffer(0, self.armsVBuf)
         pass:setIndexBuffer(self.armsIBuf, 'uint16')
         pass:drawIndexed(self.armsIdxCount)
+    end
+    if usePartnerMesh and self.pipeP ~= nil and self.partnerBG ~= nil and self.partnerVBuf ~= nil and self.partnerIBuf ~= nil then
+        pass:setPipeline(self.pipeP)
+        pass:setBindGroup(1, self.partnerBG)
+        pass:setVertexBuffer(0, self.partnerVBuf)
+        pass:setIndexBuffer(self.partnerIBuf, 'uint16')
+        pass:drawIndexed(self.partnerIdxCount)
     end
     if drawShroud and self.pipeS ~= nil and self.shroudVBuf ~= nil then
         pass:setPipeline(self.pipeS)
@@ -3837,6 +3438,35 @@ local function buildGpu(self: Game, context: Context): boolean
                     })
                 end
             end
+            local pfVerts = context:blob("playerFullVerts")
+            local pfIdx = context:blob("playerFullIdx")
+            if pfVerts ~= nil and pfIdx ~= nil then
+                self.partnerVBuf = GPUBuffer.new({size = pfVerts.size, usage = 'vertex', data = pfVerts.data, immutable = true})
+                self.partnerIBuf = GPUBuffer.new({size = pfIdx.size, usage = 'index', data = pfIdx.data, immutable = true})
+                local fc = math.floor(pfIdx.size / 2)
+                if (fc % 3) ~= 0 then
+                    fc -= (fc % 3)
+                end
+                self.partnerIdxCount = fc
+                self.partnerWorld = {}
+                self.partnerSkin = {}
+                for bi = 1, #pBones do
+                    self.partnerWorld[bi] = Mat4.identity()
+                    self.partnerSkin[bi] = Mat4.identity()
+                end
+                Anim.evalRemotePlayer(pBones, self.partnerWorld, self.partnerSkin, self.partnerUboStag,
+                    L3.playerWalk :: AnimClip?, 0, 0, 0, 0, 0, 0)
+                local ptUbo = GPUBuffer.new({size = WRAITH_UBO_SIZE, usage = 'uniform', data = self.partnerUboStag})
+                self.partnerUbo = ptUbo
+                if pImg.width > 0 then
+                    self.partnerBG = GPUBindGroup.new({
+                        layout = wLayout,
+                        ubos = {{slot = 0, buffer = ptUbo}},
+                        textures = {{slot = 1, view = pImg:view()}},
+                        samplers = {{slot = 2, sampler = wSamp}},
+                    })
+                end
+            end
         end
     end
 
@@ -3844,6 +3474,7 @@ local function buildGpu(self: Game, context: Context): boolean
     print(("GPU scene ready: %dx%d canvas, near 0.05m far %.0fm"):format(w, h, FARP))
     return true
 end
+
 local function newGame(): Game
     return {
         context = nil, font = nil,
@@ -3856,13 +3487,13 @@ local function newGame(): Game
         mpos = v3(37.5, 0, 7.5), mstate = MSTATE.patrol, mtarget = v3(31.5, 0, 7.5),
         mheadYaw = 0, mstateT = 0, mlistenT = 0, mSwirlT = 0, mangle = 0, mStuckT = 0,
         mProgPos = v3(37.5, 0, 7.5), mNoProgT = 0, mStepPhase = 0,
-        boxes = {}, grid = {}, navBlocked = {}, waypoints = {}, waypoints2 = {}, waypoints3 = {},
+        boxes = {}, grid = {}, navBlocked = {}, navGate = {}, waypoints = {}, waypoints2 = {}, waypoints3 = {},
         rotBoxes = {}, drySpots = {}, keycards = {}, glowPickups = {}, liveGlows = {}, secLights = {},
         monsters = {
             L3.makeMonster(1, 0.0, 37.5, 0, 7.5, 31.5, 7.5),
             L3.makeMonster(2, 1.0, 37.5, FLOOR_H, 43.5, 37.5, 36.0),
         },
-        killerIdx = 1, keycardsHeld = 0, glowSticks = 0, glowHolding = false,
+        killerIdx = 1, deathVictim = 0, keycardsHeld = 0, glowSticks = 0, glowHolding = false,
         walkSplashT = 0.25, suppressLeftClick = false,
         breakers = {}, hazards = {}, closets = {},
         items = {}, intDoors = {}, heldItem = 0,
@@ -3871,9 +3502,19 @@ local function newGame(): Game
             closetOpen = false, safeOpen = false,
             escapeChainCut = false, escapePlanksRemoved = false, deadboltUnlocked = false, escapeOpen = false,
             l3VentOpen = false, l3CageOpen = false, l3UtilityOpen = false, l3HatchOpen = false, l3ExitOpen = false,
+            swStairDone = false, swEscapeDone = false,
         },
         doorOpen = false, doorUnlocked = false, breakersOn = 0, signOn = false,
-        checkpointLevel = 1, cpDoorOpen = false, cpNoticeT = 0, keys = {},
+        checkpointLevel = 1, cpDoorOpen = false, cpNoticeT = 0,
+        coopMode = false, builtCoopMap = false, cfg = COOP.makeCfg(false),
+        lobbySub = "root", joinInput = "", netRole = "", netRoom = "", netStatus = "offline",
+        netSeqOut = 0, netSeqIn = 0, netSendAcc = 0, netWarnT = 0, netWarnText = "",
+        partner = COOP.emptyPartner(),
+        swStair = { 0, 0 }, swEscape = { 0, 0 }, swExit = { 0, 0 },
+        guestActSeq = 0, guestDropSeq = 0, guestThrowSeq = 0, guestThrowVel = v3(0, 0, 0),
+        lastGuestActSeq = 0, lastGuestDropSeq = 0, lastGuestThrowSeq = 0,
+        lastSfxSeq = 0, txSfxSeq = 0, txSfxName = "", txSfxX = 0, txSfxY = 0, txSfxZ = 0, txSfxRad = 12, txSfxVol = 0,
+        keys = {},
         canvas = nil, depthTex = nil, depthView = nil,
         vbufO = nil, vbufE = nil, uboBuf = nil, bindGroup = nil,
         pipeO = nil, pipeE = nil, pipeM = nil, pipeS = nil,
@@ -3890,6 +3531,9 @@ local function newGame(): Game
         armsVBuf = nil, armsIBuf = nil, armsIdxCount = 0,
         armsUbo = nil, armsUboStag = buffer.create(WRAITH_UBO_SIZE),
         armsBG = nil, armsWorld = {}, armsSkin = {},
+        partnerVBuf = nil, partnerIBuf = nil, partnerIdxCount = 0,
+        partnerUbo = nil, partnerUboStag = buffer.create(WRAITH_UBO_SIZE),
+        partnerBG = nil, partnerWorld = {}, partnerSkin = {},
         devMode = false, tDev = Text.new(),
         flashRaise = 0, itemRaise = 0,
         viewMeshes = buildViewMeshes(),
@@ -3926,12 +3570,18 @@ local function newGame(): Game
         vmPhase = nil, vmMonster = nil, vmBreakers = nil, vmStamina = nil, vmFlash = nil,
         vmHidden = nil, vmMdist = nil, vmPx = nil, vmPz = nil, vmMx = nil, vmMz = nil, vmCursor = nil,
         vmLookDX = nil, vmLookDY = nil, vmPtrLock = nil, vmRightClick = nil, lastRightClick = 0,
+        vmNetAvail = nil, vmNetCmd = nil, vmNetStatus = nil, vmNetRoom = nil,
+        vmNetOut = nil, vmNetIn = nil, vmNetSeqOut = nil, vmNetSeqIn = nil,
+        tWarn = Text.new(), tWarnKey = "", tLobby = {},
     }
 end
 
 -- begin (or restart) a run; keepCheckpoint restores unlocked level progression while resetting items to spawn
 local function resetGame(self: Game, keepCheckpoint: boolean?)
-    self.pos = v3(4.5, 0, 13.5)
+    COOP.rebuildMaze(self, self.coopMode)
+    local cfg = self.cfg
+    local sp = if self.netRole == "guest" then cfg.spawn2 else cfg.spawn1
+    self.pos = v3(sp.x, sp.y, sp.z)
     self.yaw = 0
     self.pitch = 0
     self.vel = v3(0, 0, 0)
@@ -3943,7 +3593,7 @@ local function resetGame(self: Game, keepCheckpoint: boolean?)
     self.seenEntering = false
     self.noiseLevel = 0
     self.lightExposure = 0
-    self.lightPos = v3(4.5, 0, 13.5)
+    self.lightPos = v3(sp.x, sp.y, sp.z)
     self.walkBobPhase = 0
     self.walkBobAmp = 0
     L3.playerWalkT = 0
@@ -3957,29 +3607,47 @@ local function resetGame(self: Game, keepCheckpoint: boolean?)
     self.wonT = 0
     self.winTime = 0
     self.killerIdx = 1
+    self.deathVictim = 0
     self.keycardsHeld = 0
     self.glowSticks = 0
     self.glowHolding = false
     self.walkSplashT = 0.25
     self.suppressLeftClick = false
     self.liveGlows = {}
-    if self.monsters[1] ~= nil then
-        local m1 = self.monsters[1]
-        m1.pos = v3(37.5, 0, 7.5); m1.state = MSTATE.patrol; m1.target = v3(31.5, 0, 7.5)
-        m1.headYaw = 0; m1.stateT = 0; m1.listenT = 0; m1.listenMax = 3.2; m1.swirlT = 0; m1.angle = 0
-        m1.stuckT = 0; m1.progPos = v3(37.5, 0, 7.5); m1.noProgT = 0; m1.stepPhase = 0
-        m1.lightExposure = 0; m1.lightPos = v3(37.5, 0, 7.5)
-        m1.animPhase = 0; m1.animHunch = 0.52; m1.animStride = 0.58; m1.animReach = 1.48
-        m1.animTilt = 0.16; m1.animFreq = 5.4; m1.animCrawl = 1.0; m1.crawlTime = 0; m1.runTime = 0
+    self.netWarnT = 0
+    self.netWarnText = ""
+    local p2Sp = if self.netRole == "guest" then cfg.spawn1 else cfg.spawn2
+    self.partner.pos = v3(p2Sp.x, p2Sp.y, p2Sp.z)
+    self.partner.smoothPos = v3(p2Sp.x, p2Sp.y, p2Sp.z)
+    self.partner.yaw = 0
+    self.partner.smoothYaw = 0
+    self.partner.pitch = 0
+    self.partner.smoothPitch = 0
+    self.partner.flashOn = false
+    self.partner.glowHolding = false
+    self.partner.hidden = false
+    self.partner.hiddenSlot = -1
+    self.partner.heldItem = 0
+    self.partner.walkAmp = 0
+    self.partner.flashRaise = 0
+    self.partner.itemRaise = 0
+
+    local function resetMon(m: Monster?, mx: number, my: number, mz: number, tx: number, ty: number, tz: number)
+        if m == nil then return end
+        m.pos = v3(mx, my, mz); m.state = MSTATE.patrol; m.target = v3(tx, ty, tz)
+        m.headYaw = 0; m.stateT = 0; m.listenT = 0; m.listenMax = 3.2; m.swirlT = 0; m.angle = 0
+        m.stuckT = 0; m.progPos = v3(mx, my, mz); m.noProgT = 0; m.stepPhase = 0
+        m.lightExposure = 0; m.lightPos = v3(mx, my, mz)
+        m.animPhase = 0; m.animHunch = 0.52; m.animStride = 0.58; m.animReach = 1.48
+        m.animTilt = 0.16; m.animFreq = 5.4; m.animCrawl = 1.0; m.crawlTime = 0; m.runTime = 0
     end
-    if self.monsters[2] ~= nil then
-        local m2 = self.monsters[2]
-        m2.pos = v3(37.5, FLOOR_H, 43.5); m2.state = MSTATE.patrol; m2.target = v3(37.5, FLOOR_H, 36.0)
-        m2.headYaw = 0; m2.stateT = 0; m2.listenT = 0; m2.listenMax = 3.2; m2.swirlT = 0; m2.angle = 0
-        m2.stuckT = 0; m2.progPos = v3(37.5, FLOOR_H, 43.5); m2.noProgT = 0; m2.stepPhase = 0
-        m2.lightExposure = 0; m2.lightPos = v3(37.5, FLOOR_H, 43.5)
-        m2.animPhase = 0; m2.animHunch = 0.52; m2.animStride = 0.58; m2.animReach = 1.48
-        m2.animTilt = 0.16; m2.animFreq = 5.4; m2.animCrawl = 1.0; m2.crawlTime = 0; m2.runTime = 0
+    if cfg.coop then
+        resetMon(self.monsters[1], 46.5, 0, 22.5, 40.5, 0, 22.5)
+        resetMon(self.monsters[2], 40.5, -24.0, 7.5, 37.5, 0, 7.5)
+        resetMon(self.monsters[3], 40.5, FLOOR_H, 85.5, 28.5, FLOOR_H, 76.5)
+    else
+        resetMon(self.monsters[1], 37.5, 0, 7.5, 31.5, 0, 7.5)
+        resetMon(self.monsters[2], 37.5, FLOOR_H, 43.5, 37.5, FLOOR_H, 36.0)
     end
     if self.monsters[1] ~= nil then
         L3.syncActiveMonster(self, self.monsters[1])
@@ -3993,12 +3661,19 @@ local function resetGame(self: Game, keepCheckpoint: boolean?)
     self.doorUnlocked = false
     self.signOn = false
     self.heldItem = 0
+    self.swStair = { 0, 0 }
+    self.swEscape = { 0, 0 }
+    self.swExit = { 0, 0 }
     self.puz = {
         fuseCoverOpen = false, fuseInserted = false, workshopUnlocked = false,
         closetOpen = false, safeOpen = false,
         escapeChainCut = false, escapePlanksRemoved = false, deadboltUnlocked = false, escapeOpen = false,
         l3VentOpen = false, l3CageOpen = false, l3UtilityOpen = false, l3HatchOpen = false, l3ExitOpen = false,
+        swStairDone = false, swEscapeDone = false,
     }
+    for _, cl in self.closets do
+        cl.occupiedBy = 0
+    end
     for _, br in self.breakers do
         br.on = false
         br.leverAnim = 0
@@ -4007,6 +3682,7 @@ local function resetGame(self: Game, keepCheckpoint: boolean?)
         hz.armed = true
     end
     for _, it in self.items do
+        it.heldBy = 0
         it.pos = v3(it.initPos.x, it.initPos.y, it.initPos.z)
         local bx = self.boxes[it.boxIdx]
         if bx ~= nil then
@@ -4032,22 +3708,22 @@ local function resetGame(self: Game, keepCheckpoint: boolean?)
             bx.collide = true
         end
     end
-    -- restore Floor 1 + Floor 2 doors, locks, safe, closet, and LED states
+    -- restore Floor 1 + Floor 2 doors, locks, safe, closet, and LED states via cfg
     for _, b in self.boxes do
         if b.tag == "door" then
-            b.x, b.y, b.z = 43.5, 1.3, 22.5
+            b.x, b.y, b.z = cfg.doorPos.x, cfg.doorPos.y, cfg.doorPos.z
             b.sx, b.sy, b.sz = 0.15, 2.6, 3.0
         elseif b.tag == "escapeDoor" then
-            b.x, b.y, b.z = 37.5, FLOOR_H + 1.3, 27.0
+            b.x, b.y, b.z = cfg.escapePos.x, cfg.escapePos.y, cfg.escapePos.z
             b.sx, b.sy, b.sz = 3.0, 2.6, 0.16
             b.collide = true
         elseif b.tag == "escapeSign" then
             b.flag = 2
         elseif b.tag == "fuseCover" then
-            b.x, b.y, b.z = 34.8, FLOOR_H + 1.25, 26.70
+            b.x, b.y, b.z = cfg.fuseBoxPos.x, cfg.fuseBoxPos.y, cfg.fuseWallZ - 0.24
             b.sx, b.sy, b.sz = 0.52, 0.68, 0.06
         elseif b.tag == "fuseCore" then
-            b.x, b.y, b.z = 34.8, -10.0, 26.72
+            b.x, b.y, b.z = cfg.fuseCorePos.x, -10.0, cfg.fuseCorePos.z
             b.sx, b.sy, b.sz = 0.14, 0.22, 0.10
         elseif b.tag == "escapeChain" then
             b.sx = if b.mat == MAT.frame then 2.75 else 0.20
@@ -4068,32 +3744,33 @@ local function resetGame(self: Game, keepCheckpoint: boolean?)
             b.sx, b.sy, b.sz = 0.08, 0.20, 1.36
             b.collide = true
         elseif b.tag == "safeDoor" then
-            b.x, b.y, b.z = 20.0, FLOOR_H + 0.55, 4.02
+            b.x, b.y, b.z = cfg.safePos.x, cfg.safePos.y, cfg.safePos.z
             b.sx, b.sy, b.sz = 0.96, 1.04, 0.08
             b.collide = true
         elseif b.tag == "l3UtilityDoor" then
-            b.x, b.y, b.z = 16.5, FLOOR_H + 1.3, 34.5
+            b.x, b.y, b.z = cfg.l3UtilityPos.x, cfg.l3UtilityPos.y, cfg.l3UtilityPos.z
             b.sx, b.sy, b.sz = 0.18, 2.6, 3.0
             b.collide = true
         elseif b.tag == "l3CageDoor" then
-            b.x, b.y, b.z = 49.5, FLOOR_H + 1.3, 49.5
+            b.x, b.y, b.z = cfg.l3CagePos.x, cfg.l3CagePos.y, cfg.l3CagePos.z
             b.sx, b.sy, b.sz = 3.0, 2.6, 0.18
             b.collide = true
         elseif b.tag == "l3VentDoor" then
-            b.x, b.y, b.z = 10.5, FLOOR_H + 1.3, 70.5
+            b.x, b.y, b.z = cfg.l3VentPos.x, cfg.l3VentPos.y, cfg.l3VentPos.z
             b.sx, b.sy, b.sz = 0.18, 2.6, 3.0
             b.collide = true
         elseif b.tag == "l3HatchDoor" then
-            b.x, b.y, b.z = 16.5, FLOOR_H + 1.3, 94.5
+            b.x, b.y, b.z = cfg.l3HatchPos.x, cfg.l3HatchPos.y, cfg.l3HatchPos.z
             b.sx, b.sy, b.sz = 0.18, 2.6, 3.0
             b.collide = true
         elseif b.tag == "l3ExitDoor" then
-            b.x, b.y, b.z = 37.5, FLOOR_H + 1.3, 105.0
+            b.x, b.y, b.z = cfg.l3ExitPos.x, cfg.l3ExitPos.y, cfg.l3ExitPos.z
             b.sx, b.sy, b.sz = 3.0, 2.6, 0.18
             b.collide = true
         elseif b.tag == "l3ExitSign" then
             b.flag = 2
-        elseif string.sub(b.tag, 1, 9) == "l3ExitLed" then
+        elseif string.sub(b.tag, 1, 9) == "l3ExitLed" or string.sub(b.tag, 1, 5) == "brLed"
+            or string.sub(b.tag, 1, 8) == "swStairL" or string.sub(b.tag, 1, 6) == "swEscL" or string.sub(b.tag, 1, 7) == "swExitL" then
             b.flag = 0
         elseif b.mat >= 8 and b.mat < 12 then
             b.flag = 0
@@ -4103,7 +3780,6 @@ local function resetGame(self: Game, keepCheckpoint: boolean?)
     self.keys = {}
     self.turnVel = 0
     self.pitchVel = 0
-    -- re-baseline the mouse so a stale pointer position can't twitch the camera
     self.lastPointerX = nil
     self.lastPointerY = nil
     self.cpNoticeT = 0
@@ -4130,6 +3806,8 @@ local function buildHud(self: Game)
         makeText(self, "BREAKERS 2/4", 26, grey),
         makeText(self, "BREAKERS 3/4", 26, grey),
         makeText(self, "BREAKERS 4/4", 26, green),
+        makeText(self, "BREAKERS 5/6", 26, grey),
+        makeText(self, "BREAKERS 6/6", 26, green),
     }
     self.tEscapeLocks = {
         makeText(self, "ESCAPE LOCKS 0/4", 26, grey),
@@ -4155,11 +3833,17 @@ local function buildHud(self: Game)
     }
     self.tMenu = {
         makeText(self, "K I L L   T H E   L I G H T", 64, Color.rgb(215, 205, 180)),
-        makeText(self, "THREE ZONES. TWO THREATS. ONE WAY OUT.", 24, dim),
+        makeText(self, "THREE ZONES. BLIND THREATS. ONE WAY OUT.", 24, dim),
         makeText(self, "WASD  MOVE      ARROWS / MOUSE  LOOK      SHIFT  SPRINT", 24, dim),
         makeText(self, "CLICK / F  FLASHLIGHT    RMB / R  GLOWSTICK    E  USE    G  DROP", 24, dim),
         makeText(self, "THEY ARE BLIND. STAND STILL OR STAY DRY IN THE FLOOD.", 24, dim),
-        makeText(self, "PRESS SPACE TO ENTER", 30, Color.rgb(220, 210, 180)),
+        makeText(self, "[SPACE / 1]  SOLO      [H]  HOST 2P CO-OP      [J]  JOIN 2P CO-OP", 28, Color.rgb(220, 210, 180)),
+    }
+    self.tLobby = {
+        makeText(self, "2 - P L A Y E R   C O - O P   L O B B Y", 40, Color.rgb(215, 205, 180)),
+        makeText(self, "REARRANGED LARGER MAP  |  6 BREAKERS  |  12 KEYCARDS  |  3 MONSTERS", 20, dim),
+        makeText(self, "ONE OF EACH TOOL PER MAP  |  1 PER LOCKER  |  IF ONE DIES, BOTH RESET", 20, dim),
+        makeText(self, "PRESS [ESC] TO GO BACK", 22, dim),
     }
     self.tFlick = makeText(self, "S O M E T H I N G   I S   I N   H E R E", 22, red)
     self.tDeath = {
@@ -4405,6 +4089,19 @@ local function navNodeForWorld(x: number, y: number, z: number): (number, number
     return f, ix, iz
 end
 
+local function gateOpenById(self: Game, gid: number): boolean
+    if gid == 1 then return self.doorOpen
+    elseif gid == 2 then return self.puz.workshopUnlocked
+    elseif gid == 3 then return self.puz.escapeOpen
+    elseif gid == 4 then return self.puz.l3UtilityOpen
+    elseif gid == 5 then return self.puz.l3CageOpen
+    elseif gid == 6 then return self.puz.l3VentOpen
+    elseif gid == 7 then return self.puz.l3HatchOpen
+    elseif gid == 8 then return self.puz.l3ExitOpen
+    end
+    return true
+end
+
 local function isNavWalkable(self: Game, f: number, ix: number, iz: number): boolean
     if ix < 0 or ix >= NAV_W or iz < 0 or iz >= NAV_H then
         return false
@@ -4413,35 +4110,9 @@ local function isNavWalkable(self: Game, f: number, ix: number, iz: number): boo
     if self.navBlocked[idx] then
         return false
     end
-    if f == 0 then
-        if ix >= 84 and iz >= 42 and iz <= 48 then
-            return self.doorOpen
-        end
-    else
-        if ix >= 84 and iz >= 30 and iz <= 41 then
-            return self.doorOpen
-        end
-        if ix >= 66 and ix <= 72 and iz >= 25 and iz <= 29 then
-            return self.puz.workshopUnlocked
-        end
-        if iz == 54 then
-            return self.puz.escapeOpen
-        end
-        if ix >= 30 and ix <= 35 and iz >= 66 and iz <= 71 then
-            return self.puz.l3UtilityOpen
-        end
-        if ix >= 96 and ix <= 101 and iz >= 96 and iz <= 101 then
-            return self.puz.l3CageOpen
-        end
-        if ix >= 18 and ix <= 23 and iz >= 138 and iz <= 143 then
-            return self.puz.l3VentOpen
-        end
-        if ix >= 30 and ix <= 35 and iz >= 186 and iz <= 191 then
-            return self.puz.l3HatchOpen
-        end
-        if iz >= 210 then
-            return self.puz.l3ExitOpen
-        end
+    local gid = self.navGate[idx] or 0
+    if gid > 0 and not gateOpenById(self, gid) then
+        return false
     end
     return true
 end
@@ -4560,17 +4231,19 @@ local function nextMazeStep(self: Game, sx: number, sy: number, sz: number, tx: 
                 end
             end
         end
-        -- Stairwell bridge: connect Floor 1 lower landing seam (iz=42) <-> Stair ramp (iz=41) across walkable width
+        -- Stairwell bridge: connect Floor 1 lower landing seam <-> Stair ramp across walkable width
         if self.doorOpen then
-            if cf == 0 and cz == 42 and cx >= 91 and cx <= 95 and isNavWalkable(self, 1, cx, 41) then
-                local nIdx = NAV_CELLS + 41 * NAV_W + cx + 1
+            local c = self.cfg
+            local loZ, hiZ, xMin, xMax = c.stairBridgeLowZ, c.stairBridgeHiZ, c.stairBridgeXMin, c.stairBridgeXMax
+            if cf == 0 and cz == loZ and cx >= xMin and cx <= xMax and isNavWalkable(self, 1, cx, hiZ) then
+                local nIdx = NAV_CELLS + hiZ * NAV_W + cx + 1
                 if parent[nIdx] == 0 then
                     parent[nIdx] = cur
                     tail += 1
                     queue[tail] = nIdx
                 end
-            elseif cf == 1 and cz == 41 and cx >= 91 and cx <= 95 and isNavWalkable(self, 0, cx, 42) then
-                local nIdx = 42 * NAV_W + cx + 1
+            elseif cf == 1 and cz == hiZ and cx >= xMin and cx <= xMax and isNavWalkable(self, 0, cx, loZ) then
+                local nIdx = loZ * NAV_W + cx + 1
                 if parent[nIdx] == 0 then
                     parent[nIdx] = cur
                     tail += 1
@@ -4617,15 +4290,16 @@ local function loudSound(self: Game, wx: number, wz: number, radius: number, wyO
         return
     end
     local wy = wyOpt or 0
-    local srcZone3 = floorForY(wy) == 2 and wz >= 27.0
+    local srcZone3 = floorForY(wy) == 2 and COOP.isL3Z(self, wz)
     local srcFl = floorForY(wy)
     for _, m in self.monsters do
+        if m.pos.y < -5.0 then continue end
         local mFl = floorForY(m.pos.y)
-        local mZone3 = mFl == 2 and m.pos.z >= 27.0
+        local mZone3 = mFl == 2 and COOP.isL3Z(self, m.pos.z)
         if mFl ~= srcFl and not self.doorOpen then continue end
         if mZone3 ~= srcZone3 and not self.puz.escapeOpen then continue end
-        local offX = if m.id == 2 then 0.85 else 0
-        local offZ = if m.id == 2 then -0.85 else 0
+        local offX = if m.id == 2 then 0.85 elseif m.id == 3 then -0.85 else 0
+        local offZ = if m.id == 2 then -0.85 elseif m.id == 3 then 0.85 else 0
         local tx, tz = collide(self, wx + offX, wz + offZ, MON_R, wy)
         local dy = math.abs(wy - m.pos.y) * 1.2
         local d = dist2(m.pos.x, m.pos.z, wx, wz) + dy
@@ -4648,16 +4322,20 @@ end
 function L3.attractGlowstick(self: Game, gx: number, gy: number, gz: number)
     if self.phase ~= PHASE.play then return end
     for _, m in self.monsters do
+        if m.pos.y < -5.0 then continue end
         local mFl = floorForY(m.pos.y)
         local gFl = floorForY(gy)
         if mFl ~= gFl and not self.doorOpen then continue end
-        if (m.pos.z >= 27.0) ~= (gz >= 27.0) and not self.puz.escapeOpen then continue end
+        if COOP.isL3Z(self, m.pos.z) ~= COOP.isL3Z(self, gz) and not self.puz.escapeOpen then continue end
         local dy = math.abs(gy - m.pos.y) * 1.4
         local d = dist2(m.pos.x, m.pos.z, gx, gz) + dy
         -- Only attract a monster that is fairly nearby (<= 19m); investigate & linger ~5 seconds
         if d <= 19.0 then
-            if m.state ~= MSTATE.hunt or dist2(self.pos.x, self.pos.z, m.pos.x, m.pos.z) > 6.5 then
-                local off = if m.id == 2 then 0.9 else 0
+            local pNear = dist2(self.pos.x, self.pos.z, m.pos.x, m.pos.z) <= 6.5
+            local p2Near = self.coopMode and self.partner.connected and not self.partner.hidden
+                and dist2(self.partner.pos.x, self.partner.pos.z, m.pos.x, m.pos.z) <= 6.5
+            if m.state ~= MSTATE.hunt or (not pNear and not p2Near) then
+                local off = if m.id == 2 then 0.9 elseif m.id == 3 then -0.9 else 0
                 local tx, tz = collide(self, gx + off, gz - off, MON_R, gy)
                 m.state = MSTATE.investigate
                 m.target = v3(tx, gy, tz)
@@ -4680,7 +4358,7 @@ function L3.updateGlowsticks(self: Game, dt: number)
             continue
         end
         local spd = math.sqrt(lg.vel.x * lg.vel.x + lg.vel.y * lg.vel.y + lg.vel.z * lg.vel.z)
-        if spd > 0.04 or lg.pos.y > groundY(lg.pos.x, lg.pos.z, lg.pos.y) + 0.055 then
+        if spd > 0.04 or lg.pos.y > groundY(self, lg.pos.x, lg.pos.z, lg.pos.y) + 0.055 then
             lg.vel.y -= 14.5 * dt
             local ox, oz = lg.pos.x, lg.pos.z
             local nx = ox + lg.vel.x * dt
@@ -4694,19 +4372,21 @@ function L3.updateGlowsticks(self: Game, dt: number)
                 lg.vel.z = -lg.vel.z * 0.45
             end
             nx, nz = cx, cz
-            local ceilY = groundY(nx, nz, lg.pos.y) + WALLH - 0.08
+            local ceilY = groundY(self, nx, nz, lg.pos.y) + WALLH - 0.08
             if ny > ceilY then
                 ny = ceilY
                 lg.vel.y = -math.abs(lg.vel.y) * 0.35
             end
-            local flY = groundY(nx, nz, lg.pos.y) + 0.045
+            local flY = groundY(self, nx, nz, lg.pos.y) + 0.045
             if ny <= flY then
                 ny = flY
                 if not lg.bounced then
                     lg.bounced = true
-                    local isWater = floorForY(flY) == 2 and nz >= 27.0 and not L3.isOnDrySpot(self, nx, nz)
+                    local isWater = floorForY(flY) == 2 and COOP.isL3Z(self, nz) and not L3.isOnDrySpot(self, nx, nz)
                     sfxAt(self, if isWater then "splash" else "crunch", nx, nz, 12, 0.40, flY)
-                    L3.attractGlowstick(self, nx, flY, nz)
+                    if self.netRole ~= "guest" then
+                        L3.attractGlowstick(self, nx, flY, nz)
+                    end
                 end
                 if math.abs(lg.vel.y) > 0.8 then
                     lg.vel.y = -lg.vel.y * 0.34
@@ -4800,7 +4480,7 @@ local function updatePlayer(self: Game, dt: number)
     self.pos.x += self.vel.x * dt
     self.pos.z += self.vel.z * dt
     self.pos.x, self.pos.z = collide(self, self.pos.x, self.pos.z, PLAYER_R, self.pos.y)
-    self.pos.y = groundY(self.pos.x, self.pos.z, self.pos.y)
+    self.pos.y = groundY(self, self.pos.x, self.pos.z, self.pos.y)
 
     -- crisp keyboard look: stops immediately when keys are released (no sliding)
     local turn = 0
@@ -4846,7 +4526,7 @@ local NOISE_DECAY = 1.0           -- seconds to quiet back down when walking/sti
     end
 
     -- Water-only audio: slow water steps play single_step_water; fast/sprint wading plays waterWade loop; dry floors stay silent
-    local inL3Water = floorForY(self.pos.y) == 2 and self.pos.z >= 28.0 and not L3.isOnDrySpot(self, self.pos.x, self.pos.z)
+    local inL3Water = floorForY(self.pos.y) == 2 and COOP.isL3Z(self, self.pos.z) and not L3.isOnDrySpot(self, self.pos.x, self.pos.z)
     if moving and inL3Water then
         if self.sprinting or speedMag > WALK + 0.5 then
             L3.wadeVolTarget = lerp(0.62, 0.94, clampN(speedMag / SPRINT, 0, 1))
@@ -4863,7 +4543,9 @@ local NOISE_DECAY = 1.0           -- seconds to quiet back down when walking/sti
         self.walkSplashT += dt
         if self.walkSplashT >= interval then
             self.walkSplashT = 0
-            loudSound(self, self.pos.x, self.pos.z, 5.75, self.pos.y)
+            if self.netRole ~= "guest" then
+                loudSound(self, self.pos.x, self.pos.z, 5.75, self.pos.y)
+            end
         end
     else
         L3.wadeVolTarget = 0
@@ -4872,33 +4554,59 @@ local NOISE_DECAY = 1.0           -- seconds to quiet back down when walking/sti
     end
     L3.updateGlowsticks(self, dt)
 
-    -- floor hazards: one loud bang each time you step in (draws the Wraith from anywhere!)
-    for _, hz in self.hazards do
-        if math.abs(hz.pos.y - self.pos.y) < 1.2 then
-            local d = dist2(self.pos.x, self.pos.z, hz.pos.x, hz.pos.z)
-            if hz.armed and d < 0.6 then
+    if self.netRole ~= "guest" then
+        -- Floor hazards checked by authoritative host for Host AND connected Guest
+        for _, hz in self.hazards do
+            local hitHost = math.abs(hz.pos.y - self.pos.y) < 1.2 and dist2(self.pos.x, self.pos.z, hz.pos.x, hz.pos.z) < 0.6
+            local p2 = self.partner
+            local hitGuest = self.coopMode and p2.connected and not p2.hidden
+                and math.abs(hz.pos.y - p2.pos.y) < 1.2 and dist2(p2.pos.x, p2.pos.z, hz.pos.x, hz.pos.z) < 0.6
+            local dMin = dist2(self.pos.x, self.pos.z, hz.pos.x, hz.pos.z)
+            if self.coopMode and p2.connected then
+                dMin = math.min(dMin, dist2(p2.pos.x, p2.pos.z, hz.pos.x, hz.pos.z))
+            end
+            if hz.armed and (hitHost or hitGuest) then
                 hz.armed = false
-                sfxAt(self, if hz.kind == 0 then "splash" else "crunch", hz.pos.x, hz.pos.z, 16, 0.9, hz.pos.y)
+                local sndName = if hz.kind == 0 then "splash" else "crunch"
+                COOP.playWorldSfx(self, sndName, hz.pos.x, hz.pos.y, hz.pos.z, 16, 0.9)
                 local wasPatrol = self.mstate ~= MSTATE.hunt
                 loudSound(self, hz.pos.x, hz.pos.z, 100, hz.pos.y)
                 if wasPatrol then
-                    sfxAt(self, "huntCue", self.mpos.x, self.mpos.z, 60, 0.55, self.mpos.y)
+                    COOP.playWorldSfx(self, "huntCue", self.mpos.x, self.mpos.y, self.mpos.z, 60, 0.55)
                 end
-            elseif not hz.armed and d > 2.0 then
+            elseif not hz.armed and dMin > 2.0 then
                 hz.armed = true
             end
         end
-    end
-
-    -- stepping outside through the unlocked Level 3 Final Keycard Exit Door wins the run
-    if self.puz.l3ExitOpen and floorForY(self.pos.y) == 2 and self.pos.z > 105.2 then
-        self.phase = PHASE.won
-        self.winTime = self.time
-        self.wonT = 0
-        self.flashOn = false
-        self.glowHolding = false
-        sfxAt(self, "exitBuzzer", self.pos.x, self.pos.z, 30, 0.6, self.pos.y)
-        stopAll(self)
+        -- Guest water splashing alerts nearby monsters authoritatively on Host
+        if self.coopMode and self.partner.connected and not self.partner.hidden then
+            local p2 = self.partner
+            local p2Water = floorForY(p2.pos.y) == 2 and COOP.isL3Z(self, p2.pos.z) and not L3.isOnDrySpot(self, p2.pos.x, p2.pos.z)
+            if p2.walkAmp > 0.25 and p2Water then
+                p2.wadeT += dt
+                local iv = if p2.sprinting then 0.29 else 0.48
+                if p2.wadeT >= iv then
+                    p2.wadeT = 0
+                    loudSound(self, p2.pos.x, p2.pos.z, 5.75, p2.pos.y)
+                end
+            else
+                p2.wadeT = 0
+            end
+        end
+        -- Stepping into unlocked Level 3 Final Exit Airlock wins the run (Co-op requires BOTH alive players inside!)
+        local winZ = self.cfg.l3ExitWinZ
+        local p1AtExit = self.puz.l3ExitOpen and floorForY(self.pos.y) == 2 and self.pos.z > winZ
+        local p2AtExit = not self.coopMode or not self.partner.connected
+            or (self.puz.l3ExitOpen and floorForY(self.partner.pos.y) == 2 and self.partner.pos.z > winZ)
+        if p1AtExit and p2AtExit then
+            self.phase = PHASE.won
+            self.winTime = self.time
+            self.wonT = 0
+            self.flashOn = false
+            self.glowHolding = false
+            COOP.playWorldSfx(self, "exitBuzzer", self.pos.x, self.pos.y, self.pos.z, 30, 0.6)
+            stopAll(self)
+        end
     end
 end
 
@@ -4922,52 +4630,48 @@ local LIGHT_INVESTIGATE_AT = 0.42 -- moderate exposure -> investigate the light
 local LIGHT_HUNT_AT = 1.0         -- left on too long in radius -> hunt
 local LIGHT_DECAY = 0.50          -- exposure decay/s when light is off or out of range
 
--- is the thing inside the player's direct 3D flashlight cone with clear line of sight?
-local function inBeam(self: Game): boolean
-    if not self.flashOn or self.hidden then
+local function inBeamFor(self: Game, px: number, py: number, pz: number, yaw: number, pitch: number, flashOn: boolean, hidden: boolean): boolean
+    if not flashOn or hidden then
         return false
     end
-    local dx = self.mpos.x - self.pos.x
-    local dy = self.mpos.y - self.pos.y
-    local dz = self.mpos.z - self.pos.z
+    local dx = self.mpos.x - px
+    local dy = self.mpos.y - py
+    local dz = self.mpos.z - pz
     local d = math.sqrt(dx * dx + dy * dy + dz * dz)
     if d > LIGHT_BEAM_MAX or d < 0.001 then
         return false
     end
-    local fwd = camBasis(self.yaw, self.pitch)
+    local fwd = camBasis(yaw, pitch)
     local dot = (dx * fwd.x + dy * fwd.y + dz * fwd.z) / d
     if dot <= math.cos(BEAM_HALF) then
         return false
     end
-    return hasLineOfSight(self, self.pos.x, self.pos.z, self.mpos.x, self.mpos.z, self.pos.y, self.mpos.y)
+    return hasLineOfSight(self, px, pz, self.mpos.x, self.mpos.z, py, self.mpos.y)
 end
 
--- how strongly the monster currently sees your flashlight (0 = none).
--- Checks direct 3D beam on the monster as well as lit beam points or close spill
--- inside LIGHT_DETECT_R with unobstructed 3D line of sight.
-local function senseLight(self: Game, pd: number, losPlayer: boolean): (number, number, number)
-    if not self.flashOn or self.hidden then
+local function senseLightFor(self: Game, px: number, py: number, pz: number, yaw: number, pitch: number, flashOn: boolean, hidden: boolean, pd: number, losPlayer: boolean): (number, number, number)
+    if not flashOn or hidden then
         return 0, 0, 0
     end
-    local dy = self.mpos.y - self.pos.y
+    local dy = self.mpos.y - py
     local pd3 = math.sqrt(pd * pd + dy * dy)
-    if inBeam(self) then
+    if inBeamFor(self, px, py, pz, yaw, pitch, flashOn, hidden) then
         local rate = 0.55 + 0.75 * (1 - clampN(pd3 / LIGHT_BEAM_MAX, 0, 1))
-        return rate, self.pos.x, self.pos.z
+        return rate, px, pz
     end
-    local fwd = camBasis(self.yaw, self.pitch)
-    local hitFrac = segmentBlocked(self, self.pos.x, self.pos.z,
-        self.pos.x + fwd.x * LIGHT_BEAM_MAX, self.pos.z + fwd.z * LIGHT_BEAM_MAX, 0, self.pos.y)
+    local fwd = camBasis(yaw, pitch)
+    local hitFrac = segmentBlocked(self, px, pz,
+        px + fwd.x * LIGHT_BEAM_MAX, pz + fwd.z * LIGHT_BEAM_MAX, 0, py)
     local hitD = (hitFrac or 1) * LIGHT_BEAM_MAX
     local bestD = LIGHT_DETECT_R + 1
     local bestLx, bestLz = 0, 0
     local cands: { { number } } = {}
     for _, stepD in { hitD * 0.5, math.max(0.1, hitD - 0.15) } do
-        local cx, cz = self.pos.x + fwd.x * stepD, self.pos.z + fwd.z * stepD
-        cands[#cands + 1] = { cx, cz, math.max(groundY(cx, cz, self.pos.y), self.pos.y + fwd.y * stepD) }
+        local cx, cz = px + fwd.x * stepD, pz + fwd.z * stepD
+        cands[#cands + 1] = { cx, cz, math.max(groundY(self, cx, cz, py), py + fwd.y * stepD) }
     end
     if pd3 < LIGHT_CLOSE_R then
-        cands[#cands + 1] = { self.pos.x, self.pos.z, self.pos.y }
+        cands[#cands + 1] = { px, pz, py }
     end
     for _, pt in cands do
         local lx, lz, ly = pt[1], pt[2], pt[3]
@@ -4982,46 +4686,62 @@ local function senseLight(self: Game, pd: number, losPlayer: boolean): (number, 
     end
     local rate = 0.38 + 0.72 * (1 - bestD / LIGHT_DETECT_R)
     if losPlayer and pd3 < LIGHT_DETECT_R then
-        return rate, self.pos.x, self.pos.z
+        return rate, px, pz
     end
     return rate, bestLx, bestLz
 end
 
--- Pick a patrol waypoint across the two active levels where the player is:
---   Player on L1/L2 -> roam L1 & L2; Player on L3 -> roam L3 & L2.
--- Monsters stay on their current floor for multiple stops before crossing stairs so they never follow the player up/down stairs unless actively pursuing.
+-- Pick a patrol waypoint across the active levels where players are.
 local function pickWaypoint(self: Game, minDistOpt: number?, monIdOpt: number?): Vec3
     local minD = minDistOpt or 5.0
     local monId = monIdOpt or 1
-    local pFloor = floorForY(self.pos.y)
-    local pZone = if pFloor == 1 then 1 elseif self.pos.z >= 27.0 then 3 else 2
-    local mFloor = floorForY(self.mpos.y)
-    local mZone = if mFloor == 1 then 1 elseif self.mpos.z >= 27.0 then 3 else 2
+    local function zoneOf(y: number, z: number): number
+        return if floorForY(y) == 1 then 1 elseif COOP.isL3Z(self, z) then 3 else 2
+    end
+    local pZone = zoneOf(self.pos.y, self.pos.z)
+    if self.coopMode and self.partner.connected then
+        local p2Zone = zoneOf(self.partner.pos.y, self.partner.pos.z)
+        -- If partners split floors, odd monsters cover P1's zone and even/3rd cover P2's zone
+        if monId >= 2 and p2Zone ~= pZone then
+            pZone = p2Zone
+        end
+    end
+    local mZone = zoneOf(self.mpos.y, self.mpos.z)
 
     local otherM: Monster? = nil
     for _, om in self.monsters do
-        if om.id ~= monId then
+        if om.id ~= monId and om.pos.y > -5.0 then
             otherM = om
             break
         end
     end
-    local otherZone = 0
-    if otherM ~= nil then
-        local oFl = floorForY(otherM.pos.y)
-        otherZone = if oFl == 1 then 1 elseif otherM.pos.z >= 27.0 then 3 else 2
-    end
+    local otherZone = if otherM ~= nil then zoneOf(otherM.pos.y, otherM.pos.z) else 0
 
     local zoneA, zoneB = 1, 2
-    if monId == 2 and not self.puz.escapeOpen then
-        zoneA, zoneB = 3, 3
-    elseif monId == 1 and not self.doorOpen then
-        zoneA, zoneB = 1, 1
-    elseif pZone == 3 and self.puz.escapeOpen then
-        zoneA, zoneB = 3, 2
-    elseif self.doorOpen then
-        zoneA, zoneB = 1, 2
+    if self.cfg.coop then
+        if monId == 3 and not self.puz.escapeOpen then
+            zoneA, zoneB = 3, 3
+        elseif (monId == 1 or monId == 2) and not self.doorOpen then
+            zoneA, zoneB = 1, 1
+        elseif pZone == 3 and self.puz.escapeOpen then
+            zoneA, zoneB = 3, 2
+        elseif self.doorOpen then
+            zoneA, zoneB = 1, 2
+        else
+            zoneA, zoneB = 1, 1
+        end
     else
-        zoneA, zoneB = 1, 1
+        if monId == 2 and not self.puz.escapeOpen then
+            zoneA, zoneB = 3, 3
+        elseif monId == 1 and not self.doorOpen then
+            zoneA, zoneB = 1, 1
+        elseif pZone == 3 and self.puz.escapeOpen then
+            zoneA, zoneB = 3, 2
+        elseif self.doorOpen then
+            zoneA, zoneB = 1, 2
+        else
+            zoneA, zoneB = 1, 1
+        end
     end
 
     local function zoneWps(z: number): { Vec3 }
@@ -5173,18 +4893,15 @@ local function moveMonster(self: Game, dir: number, speed: number, dt: number, c
     end
     self.mpos.x = nx
     self.mpos.z = nz
-    self.mpos.y = groundY(nx, nz, self.mpos.y)
+    self.mpos.y = groundY(self, nx, nz, self.mpos.y)
 end
 
-local function triggerDeath(self: Game, idxOpt: number?)
-    self.phase = PHASE.dead
-    self.deadT = 0
-    self.killerIdx = idxOpt or 1
+local function alignLocalDeathCam(self: Game, monPos: Vec3)
     self.hidden = false
     self.flashOn = false
     self.glowHolding = false
-    local dx = self.mpos.x - self.pos.x
-    local dz = self.mpos.z - self.pos.z
+    local dx = monPos.x - self.pos.x
+    local dz = monPos.z - self.pos.z
     if dx * dx + dz * dz > 0.0001 then
         self.yaw = math.atan2(dx, dz)
     end
@@ -5204,74 +4921,124 @@ local function triggerDeath(self: Game, idxOpt: number?)
         targetDist = math.max(1.52, math.min(targetDist, clearAhead))
     end
     self.scareDist = targetDist
-    sfxAt(self, "jumpscare", self.mpos.x, self.mpos.z, 40, 1.0, self.mpos.y)
+end
+
+local function triggerDeath(self: Game, idxOpt: number?, victimOpt: number?)
+    local victim = victimOpt or 1
+    self.phase = PHASE.dead
+    self.deadT = 0
+    self.killerIdx = idxOpt or 1
+    self.deathVictim = victim
+    self.hidden = false
+    self.flashOn = false
+    self.glowHolding = false
+    if victim == 1 then
+        alignLocalDeathCam(self, self.mpos)
+    end
+    COOP.playWorldSfx(self, "jumpscare", self.mpos.x, self.mpos.y, self.mpos.z, 40, 1.0)
     stopAll(self)
 end
 
--- one frame of one monster + multi-monster coordinator syncing nearest active monster to self.mpos
+-- Evaluate detection/chase against whichever player (1=Host or 2=Guest) is closest/visible/noisy
 function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
+    if m.pos.y < -5.0 then
+        return
+    end
     self.mstateT += dt
 
-    local pd = dist2(self.mpos.x, self.mpos.z, self.pos.x, self.pos.z)
-    local sameHeight = math.abs(self.mpos.y - self.pos.y) < 1.35
-    local visible = not self.hidden
-    if visible and sameHeight and pd < CATCH_DIST then
+    local function evalPlayerStim(px: number, py: number, pz: number, yaw: number, pitch: number,
+        flashOn: boolean, hidden: boolean, noise: number): (boolean, number, boolean, number, number, number, number)
+        local pd = dist2(self.mpos.x, self.mpos.z, px, pz)
+        local sameHeight = math.abs(self.mpos.y - py) < 1.35
+        if not hidden and sameHeight and pd < CATCH_DIST then
+            return true, pd, true, 0, 0, 0, 0
+        end
+        local los = hasLineOfSight(self, self.mpos.x, self.mpos.z, px, pz, self.mpos.y, py)
+        local hearR = if los then HEAR_OPEN else HEAR_WALL
+        local hearing = (sameHeight or los) and noise >= 1 and pd < hearR
+        local lRate, ltx, ltz = senseLightFor(self, px, py, pz, yaw, pitch, flashOn, hidden, pd, los)
+        return false, pd, hearing, lRate, ltx, ltz, (if los then 0 else 4.0)
+    end
+
+    local c1, pd1, hear1, lr1, lx1, lz1, pen1 = evalPlayerStim(self.pos.x, self.pos.y, self.pos.z,
+        self.yaw, self.pitch, self.flashOn, self.hidden, self.noiseLevel)
+    if c1 then
         L3.saveActiveMonster(self, m)
-        triggerDeath(self, idx)
+        triggerDeath(self, idx, 1)
         return
     end
 
-    local losPlayer = hasLineOfSight(self, self.mpos.x, self.mpos.z, self.pos.x, self.pos.z, self.mpos.y, self.pos.y)
+    local tPos = self.pos
+    local pd = pd1
+    local hearingFast = hear1
+    local lightRate, ltx, ltz = lr1, lx1, lz1
 
-    -- 1) sound: walking/running too fast for too long within hearing range
-    local hearR = if losPlayer then HEAR_OPEN else HEAR_WALL
-    local hearingFast = (sameHeight or losPlayer) and self.noiseLevel >= 1 and pd < hearR
-    if hearingFast then
-        m.listenMax = 3.2
-        if self.mstate == MSTATE.patrol or self.mstate == MSTATE.search then
-            setMonsterState(self, MSTATE.investigate, v3(self.pos.x, self.pos.y, self.pos.z))
-        elseif self.mstate == MSTATE.investigate then
-            if dist2(self.mtarget.x, self.mtarget.z, self.pos.x, self.pos.z) > 1.5 then
-                self.mangle = 0
-            end
-            self.mtarget = v3(self.pos.x, self.pos.y, self.pos.z)
-            self.mlistenT = 0
-            if pd < 7.0 then
-                setMonsterState(self, MSTATE.hunt, v3(self.pos.x, self.pos.y, self.pos.z))
-                sfxAt(self, "huntCue", self.mpos.x, self.mpos.z, 30, 1.0, self.mpos.y)
-            end
-        else
-            if dist2(self.mtarget.x, self.mtarget.z, self.pos.x, self.pos.z) > 1.5 then
-                self.mangle = 0
-            end
-            self.mtarget = v3(self.pos.x, self.pos.y, self.pos.z)
+    if self.coopMode and self.partner.connected then
+        local p2 = self.partner
+        local c2, pd2, hear2, lr2, lx2, lz2, pen2 = evalPlayerStim(p2.pos.x, p2.pos.y, p2.pos.z,
+            p2.yaw, p2.pitch, p2.flashOn, p2.hidden, p2.noiseLevel)
+        if c2 then
+            L3.saveActiveMonster(self, m)
+            triggerDeath(self, idx, 2)
+            return
+        end
+        local score1 = (if hear1 or lr1 > 0 then (30 - pd1 - pen1) else -100)
+        local score2 = (if hear2 or lr2 > 0 then (30 - pd2 - pen2) else -100)
+        -- Anti-kiting: allow switching to Partner if closer/active or after long decoy chase
+        if score2 > score1 or (self.mstate == MSTATE.hunt and self.mstateT > 8.0 and pd2 < pd1 * 0.85 and (hear2 or lr2 > 0)) then
+            tPos = p2.pos
+            pd = pd2
+            hearingFast = hear2
+            lightRate, ltx, ltz = lr2, lx2, lz2
         end
     end
 
-    -- 2) light: builds exposure while your light is inside its detection radius + 3D LOS
-    local lightRate, ltx, ltz = senseLight(self, pd, losPlayer)
+    -- 1) sound: walking/running too fast for too long within hearing range
+    if hearingFast then
+        m.listenMax = 3.2
+        if self.mstate == MSTATE.patrol or self.mstate == MSTATE.search then
+            setMonsterState(self, MSTATE.investigate, v3(tPos.x, tPos.y, tPos.z))
+        elseif self.mstate == MSTATE.investigate then
+            if dist2(self.mtarget.x, self.mtarget.z, tPos.x, tPos.z) > 1.5 then
+                self.mangle = 0
+            end
+            self.mtarget = v3(tPos.x, tPos.y, tPos.z)
+            self.mlistenT = 0
+            if pd < 7.0 then
+                setMonsterState(self, MSTATE.hunt, v3(tPos.x, tPos.y, tPos.z))
+                COOP.playWorldSfx(self, "huntCue", self.mpos.x, self.mpos.y, self.mpos.z, 30, 1.0)
+            end
+        else
+            if dist2(self.mtarget.x, self.mtarget.z, tPos.x, tPos.z) > 1.5 then
+                self.mangle = 0
+            end
+            self.mtarget = v3(tPos.x, tPos.y, tPos.z)
+        end
+    end
+
+    -- 2) light: builds exposure while light is inside detection radius + 3D LOS
     if lightRate > 0 then
         m.listenMax = 3.2
         self.lightExposure = math.min(1, self.lightExposure + lightRate * dt)
-        self.lightPos = v3(ltx, self.pos.y, ltz)
+        self.lightPos = v3(ltx, tPos.y, ltz)
         if self.lightExposure >= LIGHT_HUNT_AT then
             if self.mstate ~= MSTATE.hunt then
-                setMonsterState(self, MSTATE.hunt, v3(ltx, self.pos.y, ltz))
-                sfxAt(self, "huntCue", self.mpos.x, self.mpos.z, 30, 1.0, self.mpos.y)
+                setMonsterState(self, MSTATE.hunt, v3(ltx, tPos.y, ltz))
+                COOP.playWorldSfx(self, "huntCue", self.mpos.x, self.mpos.y, self.mpos.z, 30, 1.0)
             else
                 if dist2(self.mtarget.x, self.mtarget.z, ltx, ltz) > 1.5 then
                     self.mangle = 0
                 end
-                self.mtarget = v3(ltx, self.pos.y, ltz)
+                self.mtarget = v3(ltx, tPos.y, ltz)
             end
         elseif self.lightExposure >= LIGHT_INVESTIGATE_AT then
             if self.mstate == MSTATE.patrol or self.mstate == MSTATE.search then
-                setMonsterState(self, MSTATE.investigate, v3(ltx, self.pos.y, ltz))
+                setMonsterState(self, MSTATE.investigate, v3(ltx, tPos.y, ltz))
             elseif self.mstate == MSTATE.investigate then
                 if dist2(self.mtarget.x, self.mtarget.z, ltx, ltz) > 1.5 then
                     self.mangle = 0
                 end
-                self.mtarget = v3(ltx, self.pos.y, ltz)
+                self.mtarget = v3(ltx, tPos.y, ltz)
                 self.mlistenT = 0
             end
         end
@@ -5283,8 +5050,8 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
     if self.mstate == MSTATE.patrol then
         local td = dist2(self.mpos.x, self.mpos.z, self.mtarget.x, self.mtarget.z)
         local tSame = math.abs(self.mpos.y - self.mtarget.y) < 1.2
-        local tZone = if floorForY(self.mtarget.y) == 1 then 1 elseif self.mtarget.z >= 27.0 then 3 else 2
-        local mZone = if floorForY(self.mpos.y) == 1 then 1 elseif self.mpos.z >= 27.0 then 3 else 2
+        local tZone = if floorForY(self.mtarget.y) == 1 then 1 elseif COOP.isL3Z(self, self.mtarget.z) then 3 else 2
+        local mZone = if floorForY(self.mpos.y) == 1 then 1 elseif COOP.isL3Z(self, self.mpos.z) then 3 else 2
         local patTimeout = if tSame and tZone == mZone then 18.0 else 42.0
         if (td < 0.8 and tSame) or self.mstateT > patTimeout then
             if self.mstateT > 2.5 then
@@ -5302,8 +5069,8 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
         if (td < 1.25 and tSame) or self.mstateT > (8.0 + lMax) then
             self.mlistenT += dt
             if hearingFast and pd < 7.0 then
-                setMonsterState(self, MSTATE.hunt, v3(self.pos.x, self.pos.y, self.pos.z))
-                sfxAt(self, "huntCue", self.mpos.x, self.mpos.z, 30, 1.0, self.mpos.y)
+                setMonsterState(self, MSTATE.hunt, v3(tPos.x, tPos.y, tPos.z))
+                COOP.playWorldSfx(self, "huntCue", self.mpos.x, self.mpos.y, self.mpos.z, 30, 1.0)
             elseif self.mlistenT > lMax or self.mstateT > (9.2 + lMax) then
                 m.listenMax = 3.2
                 setMonsterState(self, MSTATE.patrol)
@@ -5348,6 +5115,8 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
 
     if m.id == 2 and speed > 0 and self.mstate ~= MSTATE.hunt then
         speed *= (if self.mstate == MSTATE.investigate then 0.94 else 0.89)
+    elseif m.id == 3 and speed > 0 and self.mstate ~= MSTATE.hunt then
+        speed *= 0.96
     end
     local moveDir = dir + self.mangle
     if speed > 0 then
@@ -5395,7 +5164,7 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
         self.mStepPhase += speed * dt
         if self.mStepPhase > stride then
             self.mStepPhase = 0
-            local mInWater = floorForY(self.mpos.y) == 2 and self.mpos.z >= 28.0 and not L3.isOnDrySpot(self, self.mpos.x, self.mpos.z)
+            local mInWater = floorForY(self.mpos.y) == 2 and COOP.isL3Z(self, self.mpos.z) and not L3.isOnDrySpot(self, self.mpos.x, self.mpos.z)
             if mInWater then
                 sfxAt(self, "monWade", self.mpos.x, self.mpos.z, 26, if self.mstate == MSTATE.hunt then 0.96 else 0.72, self.mpos.y)
                 if self.mstate == MSTATE.hunt then
@@ -5418,6 +5187,9 @@ local function updateMonster(self: Game, dt: number)
     end
     local bestIdx, bestD = 1, math.huge
     for idx, m in self.monsters do
+        if m.pos.y < -5.0 then
+            continue
+        end
         L3.syncActiveMonster(self, m)
         L3.updateSingleMonster(self, dt, m, idx)
         L3.saveActiveMonster(self, m)
@@ -5436,12 +5208,18 @@ local function updateMonster(self: Game, dt: number)
     end
 end
 
-
--- ---------------------------------------------------------------------------
--- E / G: 1-hand item pickup/swap/drop, breakers, doors, Floor 2 puzzles, hiding
--- ---------------------------------------------------------------------------
-
-local DOOR_X, DOOR_Z = 43.5, 22.5
+function COOP.playWorldSfx(self: Game, name: string, wx: number, wy: number, wz: number, rad: number, vol: number)
+    sfxAt(self, name, wx, wz, rad, vol, wy)
+    if self.coopMode and self.netRole == "host" then
+        self.txSfxSeq += 1
+        self.txSfxName = name
+        self.txSfxX = wx
+        self.txSfxY = wy
+        self.txSfxZ = wz
+        self.txSfxRad = rad
+        self.txSfxVol = vol
+    end
+end
 
 local function escapeLocksCleared(self: Game): number
     local n = 0
@@ -5453,7 +5231,7 @@ local function escapeLocksCleared(self: Game): number
 end
 
 local function itemSelectable(self: Game, it: Item): boolean
-    if self.heldItem == it.id then
+    if it.heldBy ~= 0 or self.heldItem == it.id then
         return false
     end
     if it.id == 5 and not self.puz.closetOpen then
@@ -5481,11 +5259,12 @@ function L3.applyLevelUnlocks(self: Game, level: number, openStairDoor: boolean)
     if level < 2 then
         return
     end
-    for _, br in self.breakers do
+    for i, br in self.breakers do
         br.on = true
         br.leverAnim = 1
+        local ledTag = "brLed" .. tostring(i)
         for _, b in self.boxes do
-            if b.mat == MAT.led + br.ledIdx then
+            if b.tag == ledTag then
                 b.flag = 1
             end
         end
@@ -5493,9 +5272,18 @@ function L3.applyLevelUnlocks(self: Game, level: number, openStairDoor: boolean)
     self.breakersOn = #self.breakers
     self.signOn = true
     self.doorUnlocked = true
+    if self.cfg.coop and self.monsters[2] ~= nil and self.monsters[2].pos.y < -1.0 then
+        self.monsters[2].pos = v3(40.5, 0, 7.5)
+        self.monsters[2].progPos = v3(40.5, 0, 7.5)
+        self.monsters[2].target = v3(31.5, 0, 7.5)
+    end
     if openStairDoor or level >= 3 then
+        self.puz.swStairDone = true
         self.doorOpen = true
         shrinkTagged(self, "door", false)
+        for _, b in self.boxes do
+            if b.tag == "swStairLed1" or b.tag == "swStairLed2" then b.flag = 1 end
+        end
     end
     if level < 3 then
         return
@@ -5508,6 +5296,7 @@ function L3.applyLevelUnlocks(self: Game, level: number, openStairDoor: boolean)
     self.puz.escapeChainCut = true
     self.puz.escapePlanksRemoved = true
     self.puz.deadboltUnlocked = true
+    self.puz.swEscapeDone = true
     self.puz.escapeOpen = true
     shrinkTagged(self, "fuseCover", false)
     shrinkTagged(self, "wsChain", false)
@@ -5520,26 +5309,39 @@ function L3.applyLevelUnlocks(self: Game, level: number, openStairDoor: boolean)
     shrinkTagged(self, "escapeDoor", false)
     for _, b in self.boxes do
         if b.tag == "fuseCore" then
-            b.x, b.y, b.z = 34.8, FLOOR_H + 1.25, 26.72
+            b.x, b.y, b.z = self.cfg.fuseCorePos.x, self.cfg.fuseCorePos.y, self.cfg.fuseCorePos.z
             b.sx, b.sy, b.sz = 0.14, 0.22, 0.10
         elseif b.tag == "escapeSign" then
             b.flag = 3
+        elseif b.tag == "swEscLed1" or b.tag == "swEscLed2" then
+            b.flag = 1
         end
     end
 end
 
-local function dropHeldItem(self: Game, quiet: boolean?)
-    local hid = self.heldItem
-    if hid == 0 then
-        return
+function COOP.getHeld(self: Game, actorId: number): number
+    return if actorId == 2 then self.partner.heldItem else self.heldItem
+end
+
+function COOP.setHeld(self: Game, actorId: number, itemId: number)
+    if actorId == 2 then
+        self.partner.heldItem = itemId
+    else
+        self.heldItem = itemId
     end
+end
+
+function COOP.dropItemFor(self: Game, actorId: number, px: number, py: number, pz: number, yaw: number, quiet: boolean?)
+    local hid = COOP.getHeld(self, actorId)
+    if hid == 0 then return end
     local it = self.items[hid]
     if it ~= nil then
-        local dx = self.pos.x + math.sin(self.yaw) * 0.48
-        local dz = self.pos.z + math.cos(self.yaw) * 0.48
-        dx, dz = collide(self, dx, dz, 0.16, self.pos.y)
-        local dy = groundY(dx, dz, self.pos.y) + math.max(0.06, it.sy * 0.5)
+        local dx = px + math.sin(yaw) * 0.48
+        local dz = pz + math.cos(yaw) * 0.48
+        dx, dz = collide(self, dx, dz, 0.16, py)
+        local dy = groundY(self, dx, dz, py) + math.max(0.06, it.sy * 0.5)
         it.pos = v3(dx, dy, dz)
+        it.heldBy = 0
         local bx = self.boxes[it.boxIdx]
         if bx ~= nil then
             bx.x, bx.y, bx.z = dx, dy, dz
@@ -5547,24 +5349,34 @@ local function dropHeldItem(self: Game, quiet: boolean?)
             bx.floor = floorForY(dy)
         end
         if not quiet then
-            sfxAt(self, "breakerClunk", dx, dz, 10, 0.22, dy)
+            COOP.playWorldSfx(self, "breakerClunk", dx, dy, dz, 10, 0.22)
             loudSound(self, dx, dz, 10, dy)
         end
     end
-    self.heldItem = 0
+    COOP.setHeld(self, actorId, 0)
 end
 
-local function pickUpItem(self: Game, it: Item)
-    if self.heldItem ~= 0 then
-        dropHeldItem(self, true)
+local function dropHeldItem(self: Game, quiet: boolean?)
+    if self.netRole == "guest" then
+        self.guestDropSeq += 1
+        return
     end
-    self.heldItem = it.id
+    COOP.dropItemFor(self, 1, self.pos.x, self.pos.y, self.pos.z, self.yaw, quiet)
+end
+
+function COOP.pickUpItemFor(self: Game, actorId: number, it: Item, px: number, py: number, pz: number, yaw: number)
+    if it.heldBy ~= 0 then return end
+    if COOP.getHeld(self, actorId) ~= 0 then
+        COOP.dropItemFor(self, actorId, px, py, pz, yaw, true)
+    end
+    COOP.setHeld(self, actorId, it.id)
+    it.heldBy = actorId
     local bx = self.boxes[it.boxIdx]
     if bx ~= nil then
         bx.x, bx.y, bx.z = 0, -10, 0
         bx.sx, bx.sy, bx.sz = 0.01, 0.01, 0.01
     end
-    sfxAt(self, "flashClick", self.pos.x, self.pos.z, 6, 0.45, self.pos.y)
+    COOP.playWorldSfx(self, "flashClick", px, py, pz, 6, 0.45)
 end
 
 local function nearHideSpot(px: number, py: number, pz: number, cl: Closet): boolean
@@ -5578,35 +5390,56 @@ local function nearHideSpot(px: number, py: number, pz: number, cl: Closet): boo
 end
 
 local function flipBreaker(self: Game, br: Breaker)
+    if br.on then return end
     br.on = true
     self.breakersOn += 1
-    sfxAt(self, "breakerClunk", br.pos.x, br.pos.z, 18, 1.0, br.pos.y)
+    COOP.playWorldSfx(self, "breakerClunk", br.pos.x, br.pos.y, br.pos.z, 18, 1.0)
     local notHunting = self.mstate ~= MSTATE.hunt
     loudSound(self, br.pos.x, br.pos.z, 100, br.pos.y)
     if notHunting then
-        sfxAt(self, "huntCue", self.mpos.x, self.mpos.z, 60, if self.breakersOn >= 4 then 0.65 else 0.45, self.mpos.y)
+        COOP.playWorldSfx(self, "huntCue", self.mpos.x, self.mpos.y, self.mpos.z, 60, if self.breakersOn >= self.cfg.breakerGoal then 0.65 else 0.45)
     end
+    local ledTag = "brLed" .. tostring(br.ledIdx + 1)
     for _, b in self.boxes do
-        if b.mat == MAT.led + br.ledIdx then
+        if b.tag == ledTag then
             b.flag = 1
         end
     end
-    if self.breakersOn >= 4 then
+    if self.cfg.coop and self.breakersOn == 3 and self.monsters[2] ~= nil and self.monsters[2].pos.y < -5.0 then
+        local m2 = self.monsters[2]
+        m2.pos = v3(40.5, 0, 7.5)
+        m2.progPos = v3(40.5, 0, 7.5)
+        m2.target = v3(31.5, 0, 7.5)
+        m2.state = MSTATE.investigate
+        m2.stateT = 0
+        m2.listenT = 0
+        COOP.playWorldSfx(self, "huntCue", m2.pos.x, m2.pos.y, m2.pos.z, 70, 0.75)
+        self.netWarnText = "A SECOND THREAT AWAKENED!"
+        self.netWarnT = 3.2
+    end
+    if self.breakersOn >= self.cfg.breakerGoal then
         self.signOn = true
         self.doorUnlocked = true
         if self.checkpointLevel < 2 then
             self.checkpointLevel = 2
             self.cpNoticeT = 3.2
         end
-        sfxAt(self, "exitBuzzer", DOOR_X, DOOR_Z, 60, 0.4, 0) -- a distant buzzer
+        local dp = self.cfg.doorPos
+        COOP.playWorldSfx(self, "exitBuzzer", dp.x, 0, dp.z, 60, 0.4)
     end
 end
 
 local function doHide(self: Game, slot: number)
     local cl = self.closets[slot]
-    if cl == nil then
+    if cl == nil then return end
+    local myId = if self.netRole == "guest" then 2 else 1
+    if self.coopMode and cl.occupiedBy ~= 0 and cl.occupiedBy ~= myId then
+        sfxAt(self, "breakerClunk", cl.pos.x, cl.pos.z, 8, 0.35, cl.pos.y)
+        self.netWarnText = "OCCUPIED! SPOT TAKEN"
+        self.netWarnT = 1.6
         return
     end
+    cl.occupiedBy = myId
     local cy = cl.pos.y
     self.hidden = true
     self.hiddenSlot = slot
@@ -5616,7 +5449,6 @@ local function doHide(self: Game, slot: number)
     self.lightExposure = 0
     self.noiseLevel = 0
     if cl.kind == "bench" then
-        -- Slide under from current side and face back out across the floor
         local dx, dz = self.pos.x - cl.pos.x, self.pos.z - cl.pos.z
         if math.abs(dz) * cl.sx >= math.abs(dx) * cl.sz then
             local sgn = if dz >= 0 then 1 else -1
@@ -5632,47 +5464,50 @@ local function doHide(self: Game, slot: number)
         cl.exitPos = v3(cl.prompt.x, cy, cl.prompt.z)
         sfxAt(self, "breakerClunk", cl.pos.x, cl.pos.z, 10, 0.22, cy)
     end
-    -- Break chase immediately and split up nearby/chasing monsters so they never camp/stack together
-    local ex = cl.exitPos
-    local keepIdx, keepD = 0, math.huge
-    for idx, m in self.monsters do
-        m.lightExposure = 0
-        if m.state == MSTATE.hunt or m.state == MSTATE.investigate then
-            local d = dist2(m.pos.x, m.pos.z, ex.x, ex.z)
-            if d < keepD then
-                keepD = d
-                keepIdx = idx
+    if self.netRole ~= "guest" then
+        local ex = cl.exitPos
+        local keepIdx, keepD = 0, math.huge
+        for idx, m in self.monsters do
+            if m.pos.y < -5.0 then continue end
+            m.lightExposure = 0
+            if m.state == MSTATE.hunt or m.state == MSTATE.investigate then
+                local d = dist2(m.pos.x, m.pos.z, ex.x, ex.z)
+                if d < keepD then
+                    keepD = d
+                    keepIdx = idx
+                end
             end
         end
-    end
-    local svPos = self.mpos
-    for idx, m in self.monsters do
-        if m.state == MSTATE.hunt or m.state == MSTATE.investigate or dist2(m.pos.x, m.pos.z, ex.x, ex.z) < 6.5 then
-            if idx == keepIdx then
-                if m.state == MSTATE.hunt then
-                    m.state = MSTATE.investigate
-                    m.target = v3(ex.x, cy, ex.z)
+        local svPos = self.mpos
+        for idx, m in self.monsters do
+            if m.pos.y < -5.0 then continue end
+            if m.state == MSTATE.hunt or m.state == MSTATE.investigate or dist2(m.pos.x, m.pos.z, ex.x, ex.z) < 6.5 then
+                if idx == keepIdx then
+                    if m.state == MSTATE.hunt then
+                        m.state = MSTATE.investigate
+                        m.target = v3(ex.x, cy, ex.z)
+                        m.stateT = 0
+                        m.listenT = 0
+                        m.listenMax = 3.0
+                    end
+                else
+                    self.mpos = m.pos
+                    local splitWp = pickWaypoint(self, 12.0, m.id)
+                    m.state = MSTATE.patrol
+                    m.target = splitWp
                     m.stateT = 0
                     m.listenT = 0
-                    m.listenMax = 3.0
+                    m.listenMax = 3.2
+                    m.angle = 0
                 end
-            else
-                self.mpos = m.pos
-                local splitWp = pickWaypoint(self, 12.0, m.id)
-                m.state = MSTATE.patrol
-                m.target = splitWp
-                m.stateT = 0
-                m.listenT = 0
-                m.listenMax = 3.2
-                m.angle = 0
             end
         end
-    end
-    self.mpos = svPos
-    if keepIdx > 0 and self.monsters[keepIdx] ~= nil then
-        L3.syncActiveMonster(self, self.monsters[keepIdx])
-    elseif self.mstate == MSTATE.hunt then
-        setMonsterState(self, MSTATE.investigate, v3(ex.x, cy, ex.z))
+        self.mpos = svPos
+        if keepIdx > 0 and self.monsters[keepIdx] ~= nil then
+            L3.syncActiveMonster(self, self.monsters[keepIdx])
+        elseif self.mstate == MSTATE.hunt then
+            setMonsterState(self, MSTATE.investigate, v3(ex.x, cy, ex.z))
+        end
     end
     self.pos = v3(cl.pos.x, cy, cl.pos.z)
     self.yaw = cl.faceYaw
@@ -5681,7 +5516,11 @@ local function doHide(self: Game, slot: number)
 end
 
 local function doLeave(self: Game)
+    local myId = if self.netRole == "guest" then 2 else 1
     local cl = self.closets[self.hiddenSlot]
+    if cl ~= nil and cl.occupiedBy == myId then
+        cl.occupiedBy = 0
+    end
     self.hidden = false
     self.hiddenSlot = -1
     self.seenEntering = false
@@ -5701,6 +5540,19 @@ local function doLeave(self: Game)
     self.vel = v3(0, 0, 0)
 end
 
+function COOP.spawnGlowstick(self: Game, startPos: Vec3, vx: number, vy: number, vz: number, yaw: number)
+    if #self.liveGlows >= 4 then
+        table.remove(self.liveGlows, 1)
+    end
+    self.liveGlows[#self.liveGlows + 1] = {
+        pos = startPos, vel = v3(vx, vy, vz),
+        rot = v3(math.random() * 6.28, yaw, 0),
+        spin = v3(6.5 + math.random() * 5, 4.5 + math.random() * 5, 0),
+        life = 20.0, maxLife = 20.0, bounced = false,
+    }
+    COOP.playWorldSfx(self, "crunch", startPos.x, startPos.y, startPos.z, 10, 0.35)
+end
+
 function L3.handleGlowstickAction(self: Game)
     if self.phase ~= PHASE.play then return end
     if self.glowSticks <= 0 and not self.glowHolding then
@@ -5715,7 +5567,6 @@ function L3.handleGlowstickAction(self: Game)
         sfxAt(self, "flashClick", self.pos.x, self.pos.z, 6, 0.55)
     else
         self.glowHolding = false
-        self.glowSticks = math.max(0, self.glowSticks - 1)
         local eye = v3(self.pos.x, self.pos.y + 1.56, self.pos.z)
         local fwd, right, up = camBasis(self.yaw, self.pitch)
         local startPos = v3(
@@ -5727,20 +5578,17 @@ function L3.handleGlowstickAction(self: Game)
         local vx = fwd.x * throwSpeed + self.vel.x * 0.30
         local vy = fwd.y * throwSpeed + 3.1
         local vz = fwd.z * throwSpeed + self.vel.z * 0.30
-        if #self.liveGlows >= 4 then
-            table.remove(self.liveGlows, 1)
+        if self.netRole == "guest" then
+            self.guestThrowVel = v3(vx, vy, vz)
+            self.guestThrowSeq += 1
+        else
+            self.glowSticks = math.max(0, self.glowSticks - 1)
+            COOP.spawnGlowstick(self, startPos, vx, vy, vz, self.yaw)
         end
-        self.liveGlows[#self.liveGlows + 1] = {
-            pos = startPos, vel = v3(vx, vy, vz),
-            rot = v3(math.random() * 6.28, self.yaw, 0),
-            spin = v3(6.5 + math.random() * 5, 4.5 + math.random() * 5, 0),
-            life = 20.0, maxLife = 20.0, bounced = false,
-        }
-        sfxAt(self, "crunch", startPos.x, startPos.z, 10, 0.35, startPos.y)
     end
 end
 
--- Unified prompt & [E] execution so UI prompts and interactions never diverge
+
 local function interactOrPrompt(self: Game, act: boolean): (string, string)
     if self.phase ~= PHASE.play then
         return "", ""
@@ -5749,294 +5597,28 @@ local function interactOrPrompt(self: Game, act: boolean): (string, string)
         if act then doLeave(self) end
         return "[E] LEAVE", "grey"
     end
-    local px, py, pz = self.pos.x, self.pos.y, self.pos.z
-    local pfl = floorForY(py)
-
-    -- 1. Floor 1 Breakers
-    if pfl == 1 then
-        for _, br in self.breakers do
-            if not br.on and dist2(px, pz, br.pos.x, br.pos.z) < 1.65 then
-                if act then flipBreaker(self, br) end
-                return "[E] FLIP BREAKER", "green"
-            end
-        end
-    end
-
-    -- 2. Floor 1 Breaker Door -> Connecting Stairwell
-    if pfl == 1 and not self.doorOpen and dist2(px, pz, DOOR_X, DOOR_Z) < 2.1 then
-        if self.doorUnlocked then
-            if act then
-                self.doorOpen = true
-                self.cpDoorOpen = true
-                sfxAt(self, "breakerClunk", DOOR_X, DOOR_Z, 14, 0.5, 0)
-                shrinkTagged(self, "door", false)
-            end
-            return "[E] OPEN STAIRWELL DOOR", "green"
-        end
-        return "LOCKED (NEED 4/4 BREAKERS)", "red"
-    end
-
-    -- 3. Floor 2 Fuse Box (beside Escape Door at 34.8, 26.82)
-    if pfl == 2 and not self.puz.fuseInserted and dist2(px, pz, 34.8, 26.82) < 1.75 then
-        if not self.puz.fuseCoverOpen then
-            if self.heldItem == 1 then
-                if act then
-                    self.puz.fuseCoverOpen = true
-                    shrinkTagged(self, "fuseCover", false)
-                    sfxAt(self, "breakerClunk", 34.8, 26.8, 12, 0.4, FLOOR_H)
+    if act and self.netRole == "guest" then
+        for i, cl in self.closets do
+            if nearHideSpot(self.pos.x, self.pos.y, self.pos.z, cl) then
+                if cl.occupiedBy ~= 0 and cl.occupiedBy ~= 2 then
+                    sfxAt(self, "breakerClunk", cl.pos.x, cl.pos.z, 8, 0.35, cl.pos.y)
+                    self.netWarnText = "OCCUPIED! SPOT TAKEN"
+                    self.netWarnT = 1.6
+                    return "OCCUPIED! (SPOT TAKEN)", "red"
                 end
-                return "[E] UNSCREW FUSE COVER", "green"
-            end
-            return "FUSE BOX COVERED (NEEDS SCREWDRIVER)", "red"
-        else
-            if self.heldItem == 3 then
-                if act then
-                    self.puz.fuseInserted = true
-                    self.heldItem = 0
-                    for _, b in self.boxes do
-                        if b.tag == "fuseCore" then
-                            b.x, b.y, b.z = 34.8, FLOOR_H + 1.25, 26.72
-                            b.sx, b.sy, b.sz = 0.14, 0.22, 0.10
-                        elseif b.tag == "escapeSign" then
-                            b.flag = 3
-                        end
-                    end
-                    sfxAt(self, "exitBuzzer", 34.8, 26.8, 20, 0.45, FLOOR_H)
+                local msg, tone = COOP.interactPlayer(self, 2, self.pos.x, self.pos.y, self.pos.z, self.yaw, false)
+                if msg == "[E] HIDE UNDER" or msg == "[E] HIDE IN LOCKER" then
+                    doHide(self, i)
+                    return msg, tone
                 end
-                return "[E] INSERT POWER FUSE", "green"
+                break
             end
-            return "EMPTY FUSE SOCKET (NEEDS POWER FUSE)", "red"
         end
+        self.guestActSeq += 1
+        return "", ""
     end
-
-    -- 4. Floor 2 Chained Workshop Gate (34.5, 13.5)
-    if pfl == 2 and not self.puz.workshopUnlocked and dist2(px, pz, 34.5, 13.5) < 2.1 then
-        if self.heldItem == 2 then
-            if act then
-                self.puz.workshopUnlocked = true
-                shrinkTagged(self, "wsChain", false)
-                shrinkTagged(self, "wsDoor", false)
-                sfxAt(self, "breakerClunk", 34.5, 13.5, 18, 0.65, FLOOR_H)
-                loudSound(self, 34.5, 13.5, 22, FLOOR_H)
-            end
-            return "[E] CUT CHAIN (BOLT CUTTERS)", "green"
-        end
-        return "CHAINED DOOR (NEEDS BOLT CUTTERS)", "red"
-    end
-
-    -- 5. Floor 2 Guest Bedroom Boarded Closet (18.85, 18.0)
-    if pfl == 2 and not self.puz.closetOpen and dist2(px, pz, 18.85, 18.0) < 1.9 then
-        if self.heldItem == 4 then
-            if act then
-                self.puz.closetOpen = true
-                shrinkTagged(self, "closetPlank", true)
-                sfxAt(self, "crunch", 18.85, 18.0, 18, 0.55, FLOOR_H)
-                loudSound(self, 18.85, 18.0, 20, FLOOR_H)
-            end
-            return "[E] PRY CLOSET BOARDS (CROWBAR)", "green"
-        end
-        return "BOARDED CLOSET (NEEDS CROWBAR)", "red"
-    end
-
-    -- 6. Floor 2 Study Iron Safe (20.0, 4.02)
-    if pfl == 2 and not self.puz.safeOpen and dist2(px, pz, 20.0, 4.02) < 1.9 then
-        if self.heldItem == 5 then
-            if act then
-                self.puz.safeOpen = true
-                self.heldItem = 0
-                shrinkTagged(self, "safeDoor", true)
-                sfxAt(self, "breakerClunk", 20.0, 4.02, 16, 0.55, FLOOR_H)
-            end
-            return "[E] UNLOCK IRON SAFE (SAFE KEY)", "green"
-        end
-        return "IRON SAFE LOCKED (NEEDS SAFE KEY)", "red"
-    end
-
-    -- 7. Floor 2 True Escape Door & remaining locks (37.5, 27.0)
-    if pfl == 2 and not self.puz.escapeOpen and dist2(px, pz, 37.5, 27.0) < 2.2 then
-        if not self.puz.escapeChainCut and self.heldItem == 2 then
-            if act then
-                self.puz.escapeChainCut = true
-                shrinkTagged(self, "escapeChain", false)
-                sfxAt(self, "breakerClunk", 37.5, 27.0, 18, 0.6, FLOOR_H)
-                loudSound(self, 37.5, 27.0, 20, FLOOR_H)
-            end
-            return "[E] CUT ESCAPE CHAIN", "green"
-        elseif not self.puz.escapePlanksRemoved and self.heldItem == 4 then
-            if act then
-                self.puz.escapePlanksRemoved = true
-                shrinkTagged(self, "escapePlank", false)
-                sfxAt(self, "crunch", 37.5, 27.0, 18, 0.55, FLOOR_H)
-                loudSound(self, 37.5, 27.0, 20, FLOOR_H)
-            end
-            return "[E] PRY ESCAPE PLANKS", "green"
-        elseif not self.puz.deadboltUnlocked and self.heldItem == 6 then
-            if act then
-                self.puz.deadboltUnlocked = true
-                self.heldItem = 0
-                shrinkTagged(self, "escapeDeadbolt", false)
-                sfxAt(self, "breakerClunk", 37.5, 27.0, 14, 0.55, FLOOR_H)
-            end
-            return "[E] UNLOCK MASTER DEADBOLT", "green"
-        elseif escapeLocksCleared(self) == 4 then
-            if act then
-                self.puz.escapeOpen = true
-                self.cpDoorOpen = true
-                if self.checkpointLevel < 3 then
-                    self.checkpointLevel = 3
-                    self.cpNoticeT = 3.2
-                end
-                shrinkTagged(self, "escapeDoor", false)
-                sfxAt(self, "exitBuzzer", 37.5, 27.0, 35, 0.7, FLOOR_H)
-            end
-            return "[E] OPEN ESCAPE DOOR", "green"
-        else
-            return string.format("ESCAPE SEALED (%d/4 LOCKS CLEARED)", escapeLocksCleared(self)), "red"
-        end
-    end
-
-    -- 7b. Level 3 Tool Locks (Utility Closet #7, Chained Cage #2, Screwed Vent #1, Pressure Hatch #8) & Final Exit
-    if pfl == 2 and pz >= 27.0 then
-        if not self.puz.l3UtilityOpen and dist2(px, pz, 16.5, 34.5) < 2.1 then
-            if self.heldItem == 7 then
-                if act then
-                    self.puz.l3UtilityOpen = true
-                    self.heldItem = 0
-                    shrinkTagged(self, "l3UtilityDoor", false)
-                    sfxAt(self, "breakerClunk", 16.5, 34.5, 16, 0.55, FLOOR_H)
-                end
-                return "[E] UNLOCK UTILITY CLOSET (UTILITY KEY)", "green"
-            end
-            return "UTILITY CLOSET LOCKED (NEEDS UTILITY KEY)", "red"
-        end
-        if not self.puz.l3CageOpen and dist2(px, pz, 49.5, 49.5) < 2.1 then
-            if self.heldItem == 2 then
-                if act then
-                    self.puz.l3CageOpen = true
-                    shrinkTagged(self, "l3CageDoor", false)
-                    sfxAt(self, "breakerClunk", 49.5, 49.5, 18, 0.65, FLOOR_H)
-                    loudSound(self, 49.5, 49.5, 22, FLOOR_H)
-                end
-                return "[E] CUT CAGE CHAIN (BOLT CUTTERS)", "green"
-            end
-            return "CHAINED CAGE (NEEDS BOLT CUTTERS)", "red"
-        end
-        if not self.puz.l3VentOpen and dist2(px, pz, 10.5, 70.5) < 2.1 then
-            if self.heldItem == 1 then
-                if act then
-                    self.puz.l3VentOpen = true
-                    shrinkTagged(self, "l3VentDoor", false)
-                    sfxAt(self, "breakerClunk", 10.5, 70.5, 16, 0.55, FLOOR_H)
-                    loudSound(self, 10.5, 70.5, 18, FLOOR_H)
-                end
-                return "[E] UNSCREW SERVICE VENT (SCREWDRIVER)", "green"
-            end
-            return "SCREWED PANEL (NEEDS SCREWDRIVER)", "red"
-        end
-        if not self.puz.l3HatchOpen and dist2(px, pz, 16.5, 94.5) < 2.1 then
-            if self.heldItem == 8 then
-                if act then
-                    self.puz.l3HatchOpen = true
-                    self.heldItem = 0
-                    shrinkTagged(self, "l3HatchDoor", false)
-                    sfxAt(self, "breakerClunk", 16.5, 94.5, 18, 0.65, FLOOR_H)
-                    loudSound(self, 16.5, 94.5, 22, FLOOR_H)
-                end
-                return "[E] UNBOLT PRESSURE HATCH (PIPE WRENCH)", "green"
-            end
-            return "BOLTED HATCH (NEEDS PIPE WRENCH)", "red"
-        end
-        if not self.puz.l3ExitOpen and dist2(px, pz, 37.5, 105.0) < 2.3 then
-            if self.keycardsHeld >= 8 then
-                if act then
-                    self.puz.l3ExitOpen = true
-                    shrinkTagged(self, "l3ExitDoor", false)
-                    sfxAt(self, "exitBuzzer", 37.5, 105.0, 35, 0.7, FLOOR_H)
-                end
-                return "[E] UNLOCK EXIT (8/8 KEYCARDS)", "green"
-            end
-            return string.format("SECURITY EXIT LOCKED (%d/8 KEYCARDS)", self.keycardsHeld), "red"
-        end
-        -- Level 3 Keycards & Glowsticks
-        local function gateUnlocked(tag: string): boolean
-            if tag == "" then return true
-            elseif tag == "l3UtilityDoor" then return self.puz.l3UtilityOpen
-            elseif tag == "l3CageDoor" then return self.puz.l3CageOpen
-            elseif tag == "l3VentDoor" then return self.puz.l3VentOpen
-            elseif tag == "l3HatchDoor" then return self.puz.l3HatchOpen
-            end
-            return false
-        end
-        for _, kc in self.keycards do
-            if not kc.taken and gateUnlocked(kc.gateTag) and dist2(px, pz, kc.pos.x, kc.pos.z) < 2.0 then
-                if act then
-                    kc.taken = true
-                    self.keycardsHeld += 1
-                    sfxAt(self, "flashClick", kc.pos.x, kc.pos.z, 8, 0.7, FLOOR_H)
-                    local ledTag = "l3ExitLed" .. tostring(self.keycardsHeld)
-                    for _, bx in self.boxes do
-                        if bx.tag == ledTag then
-                            bx.flag = 1
-                        elseif self.keycardsHeld >= 8 and bx.tag == "l3ExitSign" then
-                            bx.flag = 3
-                        end
-                    end
-                end
-                return "[E] TAKE SECURITY KEYCARD", "green"
-            end
-        end
-        for _, gp in self.glowPickups do
-            if not gp.taken and gateUnlocked(gp.gateTag) and dist2(px, pz, gp.pos.x, gp.pos.z) < 2.0 then
-                if act then
-                    gp.taken = true
-                    self.glowSticks += gp.count
-                    sfxAt(self, "flashClick", gp.pos.x, gp.pos.z, 8, 0.65, FLOOR_H)
-                end
-                return if gp.count > 1 then "[E] TAKE GLOWSTICK PACK (x5)" else "[E] TAKE GLOWSTICK", "green"
-            end
-        end
-    end
-
-    -- 8. Puzzle Items on furniture/floor (closest within reach)
-    local bestIt: Item? = nil
-    local bestD = 2.0
-    for _, it in self.items do
-        if itemSelectable(self, it) and math.abs(it.pos.y - py) < 2.0 then
-            local d = dist2(px, pz, it.pos.x, it.pos.z)
-            if d < bestD then
-                bestD = d
-                bestIt = it
-            end
-        end
-    end
-    if bestIt ~= nil then
-        if act then pickUpItem(self, bestIt) end
-        if self.heldItem == 0 then
-            return "[E] TAKE " .. bestIt.name, "green"
-        else
-            return "[E] SWAP FOR " .. bestIt.name, "green"
-        end
-    end
-
-    -- 9. Closeable Floor 2 Interior Wooden Doors
-    if pfl == 2 then
-        for _, dr in self.intDoors do
-            if dist2(px, pz, dr.pos.x, dr.pos.z) < 1.9 then
-                if act then toggleIntDoor(self, dr, not dr.open, false) end
-                return if dr.open then "[E] CLOSE DOOR" else "[E] OPEN DOOR", "grey"
-            end
-        end
-    end
-
-    -- 10. Stealth Lockers / Crawl-under Benches & Bed
-    for i, cl in self.closets do
-        if nearHideSpot(px, py, pz, cl) then
-            if act then doHide(self, i) end
-            return if cl.kind == "bench" then "[E] HIDE UNDER" else "[E] HIDE IN LOCKER", "grey"
-        end
-    end
-
-    return "", ""
+    local myId = if self.netRole == "guest" then 2 else 1
+    return COOP.interactPlayer(self, myId, self.pos.x, self.pos.y, self.pos.z, self.yaw, act)
 end
 
 local function interact(self: Game)
@@ -6200,264 +5782,43 @@ local function updateLoops(self: Game, dt: number)
     if isLoopDone(self.sprint) then
         restartVoice(self.sprint)
     end
+    -- Smooth partner interpolation & partner 3D footsteps/water steps
+    local p2 = self.partner
+    if self.coopMode and p2.connected then
+        local sm = 1 - math.exp(-16 * dt)
+        p2.smoothPos.x = lerp(p2.smoothPos.x, p2.pos.x, sm)
+        p2.smoothPos.y = lerp(p2.smoothPos.y, p2.pos.y, sm)
+        p2.smoothPos.z = lerp(p2.smoothPos.z, p2.pos.z, sm)
+        p2.smoothYaw = angleLerp(p2.smoothYaw, p2.yaw, sm)
+        p2.smoothPitch = lerp(p2.smoothPitch, p2.pitch, sm)
+        local rK = 1 - math.exp(-16 * dt)
+        p2.flashRaise = lerp(p2.flashRaise, if (p2.flashOn or p2.glowHolding) then 1 else 0, rK)
+        p2.itemRaise = lerp(p2.itemRaise, if p2.heldItem > 0 then 1 else 0, rK)
+        if p2.walkAmp > 0.25 and not p2.hidden and self.phase == PHASE.play then
+            local bobR = if p2.sprinting then 13.5 else 7.6
+            p2.walkBobPhase += bobR * dt
+            p2.stepT += dt
+            local p2Water = floorForY(p2.smoothPos.y) == 2 and COOP.isL3Z(self, p2.smoothPos.z) and not L3.isOnDrySpot(self, p2.smoothPos.x, p2.smoothPos.z)
+            local stepIv = if p2.sprinting then 0.32 else 0.50
+            if p2.stepT >= stepIv then
+                p2.stepT = 0
+                sfxAt(self, if p2Water then "waterStep" else "monStepPatrol", p2.smoothPos.x, p2.smoothPos.z, 12, if p2Water then 0.45 else 0.16, p2.smoothPos.y)
+            end
+        else
+            p2.stepT = 0.35
+        end
+    end
 end
 -- ---------------------------------------------------------------------------
 -- the in-game frame: 3D scene + HUD + tension cues
 -- ---------------------------------------------------------------------------
 
-function L3.drawPlay(self: Game, renderer: Renderer)
-    drawScene(self, renderer)
-    local w, h = self.size.x, self.size.y
-    local dy = math.abs(self.mpos.y - self.pos.y)
-    local pd = dist2(self.mpos.x, self.mpos.z, self.pos.x, self.pos.z) + dy * 1.4
-
-    -- 2D flashlight pool fallback when the GPU scene is unavailable
-    if self.canvas == nil and self.flashOn and not self.hidden then
-        local flick = 0.92 + 0.08 * math.sin(self.time * 29) + 0.05 * math.sin(self.time * 7.1)
-        local R = h * 0.55 * flick
-        self.darkPaint.gradientTransform = Mat2D.withTranslation(w * 0.5, h * 0.62) * Mat2D.withScale(R, R * 0.85)
-        rect(self.poolRect, -8, -8, w + 16, h + 16)
-        renderer:modulateOpacity(0.8 * flick)
-        renderer:drawPath(self.poolRect, self.darkPaint)
-        renderer:modulateOpacity(1)
-    end
-
-    -- hidden: locker slats vs under-bench top shadow overhang
-    if self.hidden then
-        local cl = self.closets[self.hiddenSlot]
-        if cl ~= nil and cl.kind == "bench" then
-            rect(self.dimRect, 0, 0, w, h * 0.16)
-            renderer:modulateOpacity(0.75)
-            renderer:drawPath(self.dimRect, self.overlay)
-            renderer:modulateOpacity(0.28)
-            rect(self.dimRect, 0, 0, w, h)
-            renderer:drawPath(self.dimRect, self.overlay)
-            renderer:modulateOpacity(1)
-        else
-            self.slatPath:reset()
-            local n = math.floor(w / 64)
-            for i = 0, n do
-                addRect(self.slatPath, i * 64, -2, 20, h + 4)
-            end
-            renderer:modulateOpacity(0.93)
-            renderer:drawPath(self.slatPath, self.slatPaint)
-            renderer:modulateOpacity(1)
-            rect(self.dimRect, 0, 0, w, h)
-            renderer:modulateOpacity(0.5)
-            renderer:drawPath(self.dimRect, self.overlay)
-            renderer:modulateOpacity(1)
-        end
-    end
-
-    -- crosshair
-    rect(self.crossRect, w / 2 - 1, h / 2 - 1, 2, 2)
-    renderer:modulateOpacity(0.7)
-    renderer:drawPath(self.crossRect, self.dotPaint)
-    renderer:modulateOpacity(1)
-
-    -- objective tracker, top-left (breakers downstairs -> escape locks -> Level 3 8 keycards)
-    if self.puz.escapeOpen then
-        local kcStr = if self.puz.l3ExitOpen then "SOUTH EXIT UNLOCKED"
-            elseif self.keycardsHeld >= 8 then "KEYCARDS 8/8  ->  UNLOCK SOUTH EXIT"
-            else string.format("KEYCARDS %d/8", self.keycardsHeld)
-        if kcStr ~= self.tKeycardKey then
-            local kCol = if self.keycardsHeld >= 8 then Color.rgb(120, 220, 120) else Color.rgb(170, 168, 158)
-            self.tKeycardText = makeText(self, kcStr, 26, kCol)
-            self.tKeycardKey = kcStr
-        end
-        drawTextLeft(self.tKeycardText, renderer, 26, 20)
-    elseif self.doorOpen then
-        local locks = escapeLocksCleared(self)
-        drawTextLeft(self.tEscapeLocks[locks + 1], renderer, 26, 20)
-    else
-        drawTextLeft(self.tBreakers[self.breakersOn + 1], renderer, 26, 20)
-    end
-    if self.devMode then
-        drawTextLeft(self.tDev, renderer, 26, 52)
-    end
-    if self.cpNoticeT > 0 then
-        local a = clampN(self.cpNoticeT / 0.8, 0, 1)
-        renderer:modulateOpacity(a)
-        drawTextCentered(self.tCpNotice, renderer, w / 2, 26)
-        renderer:modulateOpacity(1)
-    end
-
-    -- dynamic interaction prompt, lower centre
-    local pStr, pTone = interactOrPrompt(self, false)
-    if pStr ~= "" then
-        local cacheKey = pStr .. "|" .. pTone
-        if cacheKey ~= self.tDynPromptKey then
-            local col = if pTone == "green" then Color.rgb(120, 220, 120)
-                elseif pTone == "red" then Color.rgb(200, 60, 45)
-                else Color.rgb(190, 188, 178)
-            self.tDynPrompt = makeText(self, pStr, 26, col)
-            self.tDynPromptKey = cacheKey
-        end
-        drawTextCentered(self.tDynPrompt, renderer, w / 2, h - 60)
-    end
-
-    -- 1-hand held item + glowsticks readout, bottom-right
-    local heldName = if self.heldItem > 0 and self.items[self.heldItem] ~= nil then self.items[self.heldItem].name else "EMPTY"
-    local handStr = "HAND: " .. heldName
-    if handStr ~= self.tHandKey then
-        local hCol = if self.heldItem > 0 then Color.rgb(235, 210, 130) else Color.rgb(120, 118, 110)
-        self.tHandText = makeText(self, handStr, 24, hCol)
-        self.tHandKey = handStr
-    end
-    local showGlowHud = self.glowSticks > 0 or self.glowHolding
-    local handBaseY = if self.heldItem > 0 then h - 62 else h - 42
-    if showGlowHud then
-        local glowStr = if self.glowHolding
-            then string.format("GLOWSTICK READY (%d LEFT) [RMB / R THROW]", self.glowSticks)
-            else string.format("GLOWSTICKS: %d  [RMB / R]", self.glowSticks)
-        if glowStr ~= self.tGlowKey then
-            local gCol = if self.glowHolding then Color.rgb(110, 245, 145) else Color.rgb(145, 205, 160)
-            self.tGlowText = makeText(self, glowStr, 22, gCol)
-            self.tGlowKey = glowStr
-        end
-        drawTextRight(self.tGlowText, renderer, w - 26, handBaseY - 28)
-    end
-    drawTextRight(self.tHandText, renderer, w - 26, handBaseY)
-    if self.heldItem > 0 then
-        drawTextRight(self.tDropHint, renderer, w - 26, h - 36)
-    end
-
-    -- stamina bar: only appears when it matters
-    if self.sprinting or self.stamina < 99 then
-        rect(self.barBgRect, 26, h - 44, 220, 10)
-        renderer:drawPath(self.barBgRect, self.barBg)
-        rect(self.barFgRect, 28, h - 42, 216 * (self.stamina / 100), 6)
-        renderer:drawPath(self.barFgRect, self.barFg)
-    end
-
-    -- heartbeat vignette + directional edge pulse when it is close
-    if pd < 10 and not self.hidden then
-        local fear = 1 - pd / 10
-        local pulse = (0.5 + 0.5 * math.sin(self.time * (2 + 7 * fear))) * fear
-        local R = math.max(w, h) * 0.75
-        self.vign.gradientTransform = Mat2D.withTranslation(w / 2, h / 2) * Mat2D.withScale(R, R)
-        rect(self.vignRect, -8, -8, w + 16, h + 16)
-        renderer:modulateOpacity(clampN(pulse * 0.9, 0, 1))
-        renderer:drawPath(self.vignRect, self.vign)
-        -- which edge should the pulse come from? (behind the camera-relative)
-        local ang = math.atan2(self.mpos.x - self.pos.x, self.mpos.z - self.pos.z) - self.yaw
-        local ex = math.sin(ang) * w * 0.5
-        local ey = math.cos(ang) * h * 0.5
-        self.vign2.gradientTransform = Mat2D.withTranslation(w / 2 + ex, h / 2 + ey) * Mat2D.withScale(R, R)
-        rect(self.vign2Rect, -8, -8, w + 16, h + 16)
-        renderer:modulateOpacity(clampN(pulse * 0.6, 0, 1))
-        renderer:drawPath(self.vign2Rect, self.vign2)
-        renderer:modulateOpacity(1)
-    end
-end
-
--- the title: a slow orbiting camera over the dark maze
-function L3.drawMenu(self: Game, renderer: Renderer)
-    local t = self.time * 0.06
-    local savePos = self.pos
-    local saveYaw, savePitch, saveFlash, saveHidden = self.yaw, self.pitch, self.flashOn, self.hidden
-    self.pos = v3(22.5 + math.cos(t) * 12, 2.2, 15 + math.sin(t) * 8)
-    self.yaw = math.atan2(22.5 - self.pos.x, 15 - self.pos.z)
-    self.pitch = -0.25
-    self.flashOn = false
-    self.hidden = false
-    drawScene(self, renderer)
-    self.pos, self.yaw, self.pitch, self.flashOn, self.hidden = savePos, saveYaw, savePitch, saveFlash, saveHidden
-
-    local w, h = self.size.x, self.size.y
-    rect(self.blackRect, 0, 0, w, h)
-    renderer:modulateOpacity(0.6)
-    renderer:drawPath(self.blackRect, self.overlay)
-    renderer:modulateOpacity(1)
-    drawTextCentered(self.tMenu[1], renderer, w / 2, h * 0.30)
-    drawTextCentered(self.tMenu[2], renderer, w / 2, h * 0.42)
-    drawTextCentered(self.tMenu[3], renderer, w / 2, h * 0.52)
-    drawTextCentered(self.tMenu[4], renderer, w / 2, h * 0.58)
-    drawTextCentered(self.tMenu[5], renderer, w / 2, h * 0.64)
-    renderer:modulateOpacity(0.55 + 0.45 * math.sin(self.time * 2.2))
-    drawTextCentered(self.tMenu[6], renderer, w / 2, h * 0.78)
-    renderer:modulateOpacity(1)
-    if math.sin(self.time * 0.9) > 0.86 then
-        drawTextCentered(self.tFlick, renderer, w / 2, h * 0.16)
-    end
-end
-
--- jumpscare (0-2.85 s): knocked to the floor as the monster crashes on top of you; then the death screen
-function L3.drawDead(self: Game, renderer: Renderer)
-    local w, h = self.size.x, self.size.y
-    if self.deadT < 2.85 then
-        drawScene(self, renderer)
-        local flash = math.max(0, 1 - self.deadT * 2.4)
-        if flash > 0 then
-            rect(self.blackRect, 0, 0, w, h)
-            renderer:modulateOpacity(flash * 0.78)
-            renderer:drawPath(self.blackRect, self.vign2)
-            renderer:modulateOpacity(1)
-        end
-        local fadeBlack = clampN((self.deadT - 2.35) / 0.50, 0, 1)
-        if fadeBlack > 0 then
-            rect(self.blackRect, 0, 0, w, h)
-            renderer:modulateOpacity(fadeBlack)
-            renderer:drawPath(self.blackRect, self.overlay)
-            renderer:modulateOpacity(1)
-        end
-        -- 2D face fallback only if the 3D Wraith mesh isn't loaded
-        if self.wraithBG == nil and self.deadT > 0.18 then
-            local k = clampN((self.deadT - 0.18) / 0.3, 0, 1)
-            local shake = (1 - self.deadT) * 10
-            local cx = w / 2 + math.sin(self.time * 71) * shake
-            local cy = h / 2 + math.cos(self.time * 59) * shake
-            oval(self.oval, cx - 90 * k, cy - 130 * k, 180 * k, 270 * k)
-            renderer:modulateOpacity(0.96)
-            renderer:drawPath(self.oval, self.barFg) -- pale
-            self.faceEyes:reset()
-            addOval(self.faceEyes, cx - 55 * k, cy - 62 * k, 34 * k, 26 * k)
-            addOval(self.faceEyes, cx + 21 * k, cy - 62 * k, 34 * k, 26 * k)
-            renderer:drawPath(self.faceEyes, self.overlay)
-            oval(self.faceMouth, cx - 24 * k, cy + 5 * k, 48 * k, 95 * k)
-            renderer:drawPath(self.faceMouth, self.overlay)
-            renderer:modulateOpacity(1)
-        end
-    else
-        rect(self.blackRect, 0, 0, w, h)
-        renderer:drawPath(self.blackRect, self.overlay)
-        drawTextCentered(self.tDeath[1], renderer, w / 2, h * 0.40)
-        if self.checkpointLevel >= 2 and self.tCpDeath[self.checkpointLevel - 1] ~= nil then
-            drawTextCentered(self.tCpDeath[self.checkpointLevel - 1], renderer, w / 2, h * 0.50)
-        end
-        renderer:modulateOpacity(0.55 + 0.45 * math.sin(self.time * 2.2))
-        local retryText = if self.checkpointLevel >= 2 and self.tCpDeath[3] ~= nil then self.tCpDeath[3] else self.tDeath[2]
-        drawTextCentered(retryText, renderer, w / 2, h * 0.60)
-        renderer:modulateOpacity(1)
-    end
-end
-
-function L3.drawWon(self: Game, renderer: Renderer)
-    local w, h = self.size.x, self.size.y
-    rect(self.blackRect, 0, 0, w, h)
-    renderer:modulateOpacity(0.88)
-    renderer:drawPath(self.blackRect, self.overlay)
-    renderer:modulateOpacity(1)
-    drawTextCentered(self.tWin[1], renderer, w / 2, h * 0.38)
-    drawTextCentered(self.tWin[2], renderer, w / 2, h * 0.52)
-    renderer:modulateOpacity(0.55 + 0.45 * math.sin(self.time * 2.2))
-    drawTextCentered(self.tWin[3], renderer, w / 2, h * 0.60)
-    renderer:modulateOpacity(1)
-end
-
-function L3.drawPaused(self: Game, renderer: Renderer)
-    L3.drawPlay(self, renderer)
-    local w, h = self.size.x, self.size.y
-    rect(self.blackRect, 0, 0, w, h)
-    renderer:modulateOpacity(0.62)
-    renderer:drawPath(self.blackRect, self.overlay)
-    renderer:modulateOpacity(1)
-    drawTextCentered(self.tPause[1], renderer, w / 2, h * 0.38)
-    renderer:modulateOpacity(0.60 + 0.40 * math.sin(self.pauseT * 2.4))
-    drawTextCentered(self.tPause[2], renderer, w / 2, h * 0.53)
-    renderer:modulateOpacity(1)
-    drawTextCentered(self.tPause[3], renderer, w / 2, h * 0.62)
-end
+local UiMod: any = require("ui_mod")
+L3.drawPlay = UiMod.drawPlay
+L3.drawMenu = UiMod.drawMenu
+L3.drawDead = UiMod.drawDead
+L3.drawWon = UiMod.drawWon
+L3.drawPaused = UiMod.drawPaused
 
 
 
@@ -6586,14 +5947,38 @@ function L3.applyPointerLockLook(self: Game)
     end
 end
 
+CoopMod.bind({
+    MAT = MAT, PHASE = PHASE, L3 = L3,
+    camBasis = camBasis, floorForY = floorForY, dist2 = dist2, pointInBox = pointInBox,
+    addBox = addBox, addL3Doors = addL3Doors, addIntDoor = addIntDoor, addLocker = addLocker,
+    addBench = addBench, addDesk = addDesk, addShelf = addShelf, addItem = addItem,
+    toggleIntDoor = toggleIntDoor, sfxAt = sfxAt, rebuildMaze = COOP.rebuildMaze,
+    resetGame = resetGame, alignLocalDeathCam = alignLocalDeathCam, stopAll = stopAll,
+    interactPlayer = COOP.interactPlayer, dropItemFor = COOP.dropItemFor,
+    spawnGlowstick = COOP.spawnGlowstick, isSwitchActive = COOP.isSwitchActive,
+    flipBreaker = flipBreaker, doHide = doHide, escapeLocksCleared = escapeLocksCleared,
+    itemSelectable = itemSelectable, loudSound = loudSound, nearHideSpot = nearHideSpot,
+    shrinkTagged = shrinkTagged,
+    getHeld = COOP.getHeld, setHeld = COOP.setHeld, pickUpItemFor = COOP.pickUpItemFor,
+    playWorldSfx = COOP.playWorldSfx, isL3Z = COOP.isL3Z,
+})
+UiMod.bind({
+    drawScene = drawScene, dist2 = dist2, rect = rect, addRect = addRect,
+    oval = oval, addOval = addOval, clampN = clampN,
+    makeText = makeText, drawTextLeft = drawTextLeft,
+    drawTextCentered = drawTextCentered, drawTextRight = drawTextRight,
+    escapeLocksCleared = escapeLocksCleared, interactOrPrompt = interactOrPrompt,
+})
+
 function L3.advance(self: Game, seconds: number): boolean
+    local dt = math.min(seconds, 0.05)
+    self.time += seconds
+    COOP.tickNet(self, dt)
     if self.phase == PHASE.paused then
-        self.pauseT += math.min(seconds, 0.05)
+        self.pauseT += dt
         L3.writeVm(self)
         return true
     end
-    self.time += seconds
-    local dt = math.min(seconds, 0.05)
     if self.phase == PHASE.play then
         L3.applyPointerLockLook(self)
         local rc = self.vmRightClick
@@ -6603,9 +5988,23 @@ function L3.advance(self: Game, seconds: number): boolean
             L3.handleGlowstickAction(self)
         end
         updatePlayer(self, dt)
-        updateMonster(self, dt)
+        if self.netRole ~= "guest" then
+            COOP.stepDualSwitches(self, dt)
+            updateMonster(self, dt)
+        else
+            for _, m in self.monsters do
+                if m.pos.y > -5.0 then
+                    L3.syncActiveMonster(self, m)
+                    updateWraithAnim(self, dt)
+                    L3.saveActiveMonster(self, m)
+                end
+            end
+        end
         if self.cpNoticeT > 0 then
             self.cpNoticeT = math.max(0, self.cpNoticeT - dt)
+        end
+        if self.netWarnT > 0 then
+            self.netWarnT = math.max(0, self.netWarnT - dt)
         end
         for _, br in self.breakers do
             if br.on and br.leverAnim < 1 then
@@ -6656,9 +6055,10 @@ local function devSkip(self: Game, targetFloor: number)
         return
     end
     L3.applyLevelUnlocks(self, targetFloor, true)
+    local cfg = self.cfg
     if targetFloor == 2 then
-        self.pos = v3(46.5, 0, 22.4)
-        self.yaw = math.pi
+        self.pos = v3(cfg.stairX, 0, cfg.stairZLo + cfg.stairDir * 0.4)
+        self.yaw = if cfg.stairDir < 0 then math.pi else 0
         self.pitch = 0
         self.flashOn = true
         self.flashRaise = 1
@@ -6672,7 +6072,7 @@ local function devSkip(self: Game, targetFloor: number)
         m1.target = v3(wp2.x, wp2.y, wp2.z)
         m1.state = MSTATE.patrol
     end
-    self.pos = v3(37.5, FLOOR_H, 27.3)
+    self.pos = v3(cfg.escapePos.x, FLOOR_H, cfg.f2SplitZ + 0.35)
     self.yaw = 0
     self.pitch = 0
     self.flashOn = true
@@ -6693,6 +6093,23 @@ function L3.draw(self: Game, renderer: Renderer)
     end
 end
 
+local function setNetCmd(self: Game, cmd: string, room: string)
+    self.netRoom = room
+    if self.vmNetRoom ~= nil then self.vmNetRoom.value = room end
+    if self.vmNetCmd ~= nil then self.vmNetCmd.value = cmd end
+end
+
+local function keyToChar(key: number): string?
+    if key >= 48 and key <= 57 then
+        return string.char(key)
+    elseif key >= 320 and key <= 329 then
+        return string.char(48 + (key - 320))
+    elseif key >= 65 and key <= 90 then
+        return string.char(key)
+    end
+    return nil
+end
+
 function L3.keyboardEvent(self: Game, event: KeyboardEvent): boolean
     local key = event.key
     if event.phase == "down" or event.phase == "repeat" then
@@ -6704,24 +6121,95 @@ function L3.keyboardEvent(self: Game, event: KeyboardEvent): boolean
         return true
     end
     if self.phase == PHASE.paused then
-        if key == KEY.esc or key == KEY.space or key == KEY.enter then
+        if key == KEY.esc or key == KEY.space or key == KEY.enter or key == KEY.kpEnter then
             L3.resumeGame(self)
-        elseif key == KEY.r then
+        elseif key == KEY.r and self.netRole ~= "guest" then
             resetGame(self, false)
+            if self.coopMode then COOP.sendHostSnapshot(self) end
         end
         return true
     end
     if self.phase == PHASE.dead then
-        if key == KEY.space or key == KEY.enter then
-            resetGame(self, true)
-        elseif key == KEY.r then
-            resetGame(self, false)
+        if self.netRole ~= "guest" then
+            if key == KEY.space or key == KEY.enter or key == KEY.kpEnter then
+                resetGame(self, true)
+                if self.coopMode then COOP.sendHostSnapshot(self) end
+            elseif key == KEY.r then
+                resetGame(self, false)
+                if self.coopMode then COOP.sendHostSnapshot(self) end
+            end
         end
         return true
     end
-    if self.phase == PHASE.menu or self.phase == PHASE.won then
-        if key == KEY.space or key == KEY.enter then
+    if self.phase == PHASE.won then
+        if (key == KEY.space or key == KEY.enter or key == KEY.kpEnter) and self.netRole ~= "guest" then
             resetGame(self, false)
+            if self.coopMode then COOP.sendHostSnapshot(self) end
+        elseif key == KEY.esc then
+            self.phase = PHASE.menu
+            self.lobbySub = "root"
+        end
+        return true
+    end
+    if self.phase == PHASE.menu then
+        if self.lobbySub == "root" then
+            if key == KEY.space or key == KEY.enter or key == KEY.kpEnter or key == KEY.k1 then
+                self.coopMode = false
+                self.netRole = ""
+                setNetCmd(self, "leave", "")
+                resetGame(self, false)
+            elseif key == KEY.h or key == KEY.k2 then
+                local code = COOP.genRoomCode()
+                self.lobbySub = "host"
+                self.coopMode = true
+                self.netRole = "host"
+                COOP.rebuildMaze(self, true)
+                setNetCmd(self, "host:" .. code, code)
+            elseif key == KEY.j or key == KEY.k3 then
+                self.lobbySub = "join"
+                self.coopMode = true
+                self.netRole = "guest"
+                self.joinInput = ""
+                COOP.rebuildMaze(self, true)
+                setNetCmd(self, "leave", "")
+            end
+        elseif self.lobbySub == "host" then
+            if key == KEY.esc then
+                self.lobbySub = "root"
+                self.coopMode = false
+                self.netRole = ""
+                setNetCmd(self, "leave", "")
+                COOP.rebuildMaze(self, false)
+            elseif key == KEY.c then
+                setNetCmd(self, "copy:" .. self.netRoom, self.netRoom)
+            elseif (key == KEY.space or key == KEY.enter or key == KEY.kpEnter)
+                and (self.netStatus == "connected" or self.devMode) then
+                resetGame(self, false)
+                if self.netStatus == "connected" then
+                    COOP.sendHostSnapshot(self)
+                end
+            end
+        elseif self.lobbySub == "join" then
+            if key == KEY.esc then
+                self.lobbySub = "root"
+                self.coopMode = false
+                self.netRole = ""
+                setNetCmd(self, "leave", "")
+                COOP.rebuildMaze(self, false)
+            elseif key == KEY.bs then
+                if #self.joinInput > 0 then
+                    self.joinInput = string.sub(self.joinInput, 1, #self.joinInput - 1)
+                end
+            elseif key == KEY.enter or key == KEY.kpEnter then
+                if #self.joinInput >= 4 then
+                    setNetCmd(self, "join:" .. self.joinInput, self.joinInput)
+                end
+            else
+                local ch = keyToChar(key)
+                if ch ~= nil and #self.joinInput < 6 then
+                    self.joinInput ..= ch
+                end
+            end
         end
         return true
     end
@@ -6786,6 +6274,26 @@ function L3.pointerExit(self: Game, event: PointerEvent)
 end
 
 function L3.pointerDown(self: Game, event: PointerEvent)
+    if self.phase == PHASE.menu then
+        event:hit()
+        local x, y = event.position.x, event.position.y
+        local w, h = self.size.x, self.size.y
+        if self.lobbySub == "root" and y > h * 0.70 and y < h * 0.85 then
+            if x < w * 0.36 then
+                self.coopMode = false; self.netRole = ""; setNetCmd(self, "leave", ""); resetGame(self, false)
+            elseif x < w * 0.66 then
+                local code = COOP.genRoomCode()
+                self.lobbySub = "host"; self.coopMode = true; self.netRole = "host"
+                COOP.rebuildMaze(self, true); setNetCmd(self, "host:" .. code, code)
+            else
+                self.lobbySub = "join"; self.coopMode = true; self.netRole = "guest"; self.joinInput = ""
+                COOP.rebuildMaze(self, true); setNetCmd(self, "leave", "")
+            end
+        elseif self.lobbySub == "host" and y > h * 0.44 and y < h * 0.56 then
+            setNetCmd(self, "copy:" .. self.netRoom, self.netRoom)
+        end
+        return
+    end
     if self.phase ~= PHASE.play then
         return
     end
@@ -6848,6 +6356,17 @@ function L3.init(self: Game, context: Context): boolean
         self.vmRightClick = vm:getNumber("rightClick")
         if self.vmRightClick ~= nil then
             self.lastRightClick = self.vmRightClick.value
+        end
+        self.vmNetAvail = vm:getBoolean("netAvailable")
+        self.vmNetCmd = vm:getString("netCmd")
+        self.vmNetStatus = vm:getString("netStatus")
+        self.vmNetRoom = vm:getString("netRoom")
+        self.vmNetOut = vm:getString("netOut")
+        self.vmNetIn = vm:getString("netIn")
+        self.vmNetSeqOut = vm:getNumber("netSeqOut")
+        self.vmNetSeqIn = vm:getNumber("netSeqIn")
+        if self.vmNetSeqIn ~= nil then
+            self.netSeqIn = self.vmNetSeqIn.value
         end
     end
     return true

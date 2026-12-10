@@ -29,9 +29,11 @@ struct U {
     up: vec4<f32>,       // 48  (x, y, z, -)
     p0: vec4<f32>,       // 64  (focal, viewportW, viewportH, time)
     p1: vec4<f32>,       // 80  (flash, flicker, signOn, eyeGlow)
-    br: array<vec4<f32>, 4>,        // 96  (bx, by, bz, active) x 4 powered breakers
-    glows: array<vec4<f32>, 5>,     // 160 (gx, gy, gz, intensity) x 5 thrown glowsticks
-    secLights: array<vec4<f32>, 4>, // 240 (sx, sy, sz, seed) x 4 flickering wall security lights
+    br: array<vec4<f32>, 6>,        // 96  (bx, by, bz, active) x 6 powered breakers
+    glows: array<vec4<f32>, 6>,     // 192 (gx, gy, gz, intensity) x 6 glowsticks (4 thrown + p1 held + p2 held)
+    secLights: array<vec4<f32>, 4>, // 288 (sx, sy, sz, seed) x 4 flickering wall security lights
+    p2Eye: vec4<f32>,               // 352 (x, y, z, flashOn) partner light origin
+    p2Fwd: vec4<f32>,               // 368 (dx, dy, dz, flicker) partner beam dir
 };
 
 @group(0) @binding(0) var<uniform> u: U;
@@ -568,7 +570,7 @@ fn evalSurface(mi: i32, flag: f32, wp: vec3<f32>, n: vec3<f32>, luv: vec2<f32>, 
 // Low flickering warm light around breakers + green glowsticks + flickering Level 3 security lights
 fn evalBreakerGlow(wp: vec3<f32>, n: vec3<f32>, twoSided: bool) -> vec3<f32> {
     var glow = vec3<f32>(0.0);
-    for (var k = 0; k < 4; k = k + 1) {
+    for (var k = 0; k < 6; k = k + 1) {
         let b = u.br[k];
         if (b.w > 0.01) {
             let bv = b.xyz - wp;
@@ -585,7 +587,7 @@ fn evalBreakerGlow(wp: vec3<f32>, n: vec3<f32>, twoSided: bool) -> vec3<f32> {
             }
         }
     }
-    for (var k = 0; k < 5; k = k + 1) {
+    for (var k = 0; k < 6; k = k + 1) {
         let g = u.glows[k];
         if (g.w > 0.01) {
             let gv = g.xyz - wp;
@@ -620,6 +622,24 @@ fn evalBreakerGlow(wp: vec3<f32>, n: vec3<f32>, twoSided: bool) -> vec3<f32> {
         }
     }
     return glow;
+}
+
+fn evalPartnerBeam(wp: vec3<f32>, n: vec3<f32>, attFar: f32, wrapAmt: f32) -> f32 {
+    if (u.p2Eye.w < 0.5) {
+        return 0.0;
+    }
+    let pv = wp - u.p2Eye.xyz;
+    let pd = max(length(pv), 0.01);
+    if (pd > attFar) {
+        return 0.0;
+    }
+    let pL = pv / pd;
+    let dotf = dot(normalize(u.p2Fwd.xyz), pL);
+    let core = smoothstep(COS_OUT, COS_IN, dotf);
+    let cone = core + 0.3 * (1.0 - core) * smoothstep(COS_SPILL, COS_OUT, dotf);
+    let att = 1.0 - smoothstep(ATT_IN, attFar, pd);
+    let wrap = clamp((-dot(n, pL) + wrapAmt) / (1.0 + wrapAmt), 0.0, 1.0);
+    return BEAMGAIN * 0.92 * cone * att * u.p2Fwd.w * (0.22 + 0.78 * wrap);
 }
 
 @fragment
@@ -659,6 +679,7 @@ fn fsO(v: VOut) -> @location(0) vec4<f32> {
         if (lam < 0.0) { lam = 0.0; }
         beam = BEAMGAIN * cone * att * u.p1.y * (0.25 + 0.75 * lam);
     }
+    beam += evalPartnerBeam(v.wp, nBump, ATT_OUT, 0.0);
     var ambM = 1.0;
     if (mi < 8) { ambM = MATABS[mi]; }
     // Subtle dark-adaptation close to the player when the flashlight is off (e.g. hiding under a bench)
@@ -805,6 +826,7 @@ fn fsM(v: WMOut) -> @location(0) vec4<f32> {
         beam = BEAMGAIN * cone * att * u.p1.y * (0.20 + 0.80 * wrap);
         spec = pow(max(ndv, 0.001), 14.0) * 0.34 * cone * att * u.p1.y;
     }
+    beam += evalPartnerBeam(v.wp, n, 21.0, 0.18);
     let scare = clamp(wu.rotMisc.w, 0.0, 1.0);
     let darkAdapt = select(0.0, 0.075 * (1.0 - smoothstep(1.5, 5.5, d)), u.p1.x < 0.5);
     let amb = (AMBIENT * 0.90 + darkAdapt) * (1.0 + 0.18 * n.y);
@@ -840,6 +862,7 @@ fn fsP(v: WMOut) -> @location(0) vec4<f32> {
         beam = BEAMGAIN * cone * att * u.p1.y * (0.25 + 0.75 * lam);
         spec = pow(max(ndv, 0.001), 16.0) * 0.14 * cone * att * u.p1.y;
     }
+    beam += evalPartnerBeam(v.wp, n, ATT_OUT, 0.12);
     let darkAdapt = select(0.0, 0.11 * (1.0 - smoothstep(1.5, 5.5, d)), u.p1.x < 0.5);
     let amb = (AMBIENT * 0.95 + darkAdapt) * (1.0 + 0.18 * n.y);
     let brGlow = evalBreakerGlow(v.wp, n, false);

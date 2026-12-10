@@ -84,6 +84,7 @@
   </div>
 
   <script src="https://unpkg.com/@rive-app/webgl2@latest"></script>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script>
     (() => {
       const canvas = document.getElementById("rive-canvas");
@@ -103,6 +104,165 @@
       let rightClickProp = null;
       let phaseProp = null;
 
+      // Co-op PeerJS WebRTC ViewModel bridge
+      let netAvailProp = null;
+      let netCmdProp = null;
+      let netStatusProp = null;
+      let netRoomProp = null;
+      let netOutProp = null;
+      let netInProp = null;
+      let netSeqOutProp = null;
+      let netSeqInProp = null;
+
+      let peer = null;
+      let conn = null;
+      let peerRole = "";
+      let lastSeqOut = 0;
+      let seqInCounter = 0;
+      let copyToastUntil = 0;
+      const inQueue = [];
+
+      const setNetStatus = (status) => {
+        if (netStatusProp) netStatusProp.value = status;
+      };
+
+      const closePeer = () => {
+        inQueue.length = 0;
+        peerRole = "";
+        if (conn) {
+          try { conn.close(); } catch (_) {}
+          conn = null;
+        }
+        if (peer) {
+          try { peer.destroy(); } catch (_) {}
+          peer = null;
+        }
+        setNetStatus("offline");
+      };
+
+      const bindConn = (c) => {
+        if (conn && conn !== c) {
+          try { conn.close(); } catch (_) {}
+        }
+        conn = c;
+        c.on("open", () => {
+          setNetStatus("connected");
+        });
+        c.on("data", (data) => {
+          if (data == null) return;
+          if (inQueue.length > 64) inQueue.shift();
+          inQueue.push(String(data));
+        });
+        c.on("close", () => {
+          if (conn === c) {
+            conn = null;
+            setNetStatus("offline");
+          }
+        });
+        c.on("error", (err) => {
+          const msg = err && err.type ? err.type : "conn";
+          setNetStatus("err:" + msg);
+        });
+      };
+
+      const startHost = (code) => {
+        closePeer();
+        if (typeof Peer !== "function") {
+          setNetStatus("err:nopeer");
+          return;
+        }
+        peerRole = "host";
+        if (netRoomProp) netRoomProp.value = code;
+        setNetStatus("waiting");
+        const p = new Peer("ktl-v1-" + code);
+        peer = p;
+        p.on("open", () => {
+          if (peer === p && !conn) setNetStatus("waiting");
+        });
+        p.on("connection", (c) => {
+          if (peer !== p) return;
+          if (conn && conn.open) {
+            // Strictly 2 players: reject extra joiners.
+            try { c.close(); } catch (_) {}
+            return;
+          }
+          bindConn(c);
+          if (c.open) setNetStatus("connected");
+        });
+        p.on("error", (err) => {
+          if (peer !== p) return;
+          const msg = err && err.type ? err.type : "host";
+          setNetStatus("err:" + msg);
+        });
+      };
+
+      const startJoin = (code) => {
+        closePeer();
+        if (typeof Peer !== "function") {
+          setNetStatus("err:nopeer");
+          return;
+        }
+        peerRole = "guest";
+        if (netRoomProp) netRoomProp.value = code;
+        setNetStatus("connecting");
+        const p = new Peer();
+        peer = p;
+        p.on("open", () => {
+          if (peer !== p) return;
+          const c = p.connect("ktl-v1-" + code, { reliable: true });
+          bindConn(c);
+        });
+        p.on("error", (err) => {
+          if (peer !== p) return;
+          const msg = err && err.type ? err.type : "join";
+          setNetStatus("err:" + msg);
+        });
+      };
+
+      const flushNetOut = () => {
+        if (!netSeqOutProp || !netOutProp) return;
+        const sq = netSeqOutProp.value;
+        if (sq !== lastSeqOut) {
+          lastSeqOut = sq;
+          if (conn && conn.open) {
+            try {
+              conn.send(netOutProp.value);
+            } catch (_) {}
+          }
+        }
+      };
+
+      const flushNetCmd = () => {
+        if (!netCmdProp) return;
+        const cmd = netCmdProp.value;
+        if (!cmd) return;
+        netCmdProp.value = "";
+        if (cmd.startsWith("host:")) {
+          startHost(cmd.slice(5).trim().toUpperCase());
+        } else if (cmd.startsWith("join:")) {
+          startJoin(cmd.slice(5).trim().toUpperCase());
+        } else if (cmd.startsWith("copy:")) {
+          const code = cmd.slice(5).trim();
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(code).catch(() => {});
+          }
+          copyToastUntil = Date.now() + 1800;
+          syncLockState();
+        } else if (cmd === "leave") {
+          closePeer();
+        }
+      };
+
+      const netTick = () => {
+        flushNetCmd();
+        flushNetOut();
+        if (inQueue.length > 0 && netInProp && netSeqInProp) {
+          netInProp.value = inQueue.shift();
+          seqInCounter += 1;
+          netSeqInProp.value = seqInCounter;
+        }
+      };
+
       const isLocked = () => document.pointerLockElement === canvas;
 
       const syncLockState = () => {
@@ -111,7 +271,11 @@
           ptrLock.value = locked;
         }
         const phase = phaseProp ? phaseProp.value : null;
-        if (phase === "play" && !locked) {
+        if (Date.now() < copyToastUntil && phase === "menu") {
+          hint.textContent = "Join code copied to clipboard";
+          hint.classList.add("visible");
+        } else if (phase === "play" && !locked) {
+          hint.textContent = "Click game to lock mouse (ESC to unlock)";
           hint.classList.add("visible");
         } else {
           hint.classList.remove("visible");
@@ -155,6 +319,25 @@
             phaseProp = vmi.enum("phase");
             if (phaseProp && typeof phaseProp.on === "function") {
               phaseProp.on(() => syncLockState());
+            }
+            netAvailProp = vmi.boolean("netAvailable");
+            netCmdProp = vmi.string("netCmd");
+            netStatusProp = vmi.string("netStatus");
+            netRoomProp = vmi.string("netRoom");
+            netOutProp = vmi.string("netOut");
+            netInProp = vmi.string("netIn");
+            netSeqOutProp = vmi.number("netSeqOut");
+            netSeqInProp = vmi.number("netSeqIn");
+            if (netAvailProp) netAvailProp.value = typeof Peer === "function";
+            if (netStatusProp) netStatusProp.value = "offline";
+            if (netSeqOutProp) {
+              lastSeqOut = netSeqOutProp.value;
+              if (typeof netSeqOutProp.on === "function") {
+                netSeqOutProp.on(flushNetOut);
+              }
+            }
+            if (netCmdProp && typeof netCmdProp.on === "function") {
+              netCmdProp.on(flushNetCmd);
             }
           }
           syncLockState();
@@ -200,6 +383,7 @@
         lookDY.value += dy;
       });
 
+      setInterval(netTick, 16);
       setInterval(syncLockState, 250);
     })();
   </script>

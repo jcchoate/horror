@@ -152,6 +152,10 @@ def bake_player(fbx_path: str = "/Users/jared/horror/assets/Remy.fbx", assets_di
     arms_vlist = []
     arms_idx = []
 
+    full_vmap = {}
+    full_vlist = []
+    full_idx = []
+
     for gname in ("Tops", "Bottoms", "Shoes", "Body"):
         g = geoms_wanted[gname]
         gid = g[1][0]
@@ -248,13 +252,14 @@ def bake_player(fbx_path: str = "/Users/jared/horror/assets/Remy.fbx", assets_di
                 for t in range(1, len(tri) - 1):
                     out_idx.extend((tri[0], tri[t + 1], tri[t]))
 
+            push_poly(full_vmap, full_vlist, full_idx)
             if not skip_body:
                 push_poly(vert_map, verts_list, indices)
             if is_detached_arm:
                 push_poly(arms_vmap, arms_vlist, arms_idx)
             k += len(p)
 
-    assert len(verts_list) <= 65535 and len(arms_vlist) <= 65535
+    assert len(verts_list) <= 65535 and len(arms_vlist) <= 65535 and len(full_vlist) <= 65535
 
     def write_mesh_bins(v_path, i_path, vlist, idxlist):
         vo = bytearray()
@@ -269,12 +274,14 @@ def bake_player(fbx_path: str = "/Users/jared/horror/assets/Remy.fbx", assets_di
         f.write(skel_out)
     bv, bi = write_mesh_bins(os.path.join(assets_dir, "player_verts.bin"), os.path.join(assets_dir, "player_idx.bin"), verts_list, indices)
     av, ai = write_mesh_bins(os.path.join(assets_dir, "player_arms_verts.bin"), os.path.join(assets_dir, "player_arms_idx.bin"), arms_vlist, arms_idx)
+    fv, fi = write_mesh_bins(os.path.join(assets_dir, "player_full_verts.bin"), os.path.join(assets_dir, "player_full_idx.bin"), full_vlist, full_idx)
 
     with open("/Users/jared/horror/tools/player_bones.json", "w") as f:
         json.dump(bone_names, f, indent=2)
 
     print(f"Baked armless Remy body: {len(verts_list)} verts ({bv/1024:.1f} KiB), {len(indices)//3} tris ({bi/1024:.1f} KiB)")
     print(f"Baked detached FPS arms: {len(arms_vlist)} verts ({av/1024:.1f} KiB), {len(arms_idx)//3} tris ({ai/1024:.1f} KiB)")
+    print(f"Baked full-body 3P Remy: {len(full_vlist)} verts ({fv/1024:.1f} KiB), {len(full_idx)//3} tris ({fi/1024:.1f} KiB)")
     print(f"Height scale={scale_m:.6f}, Eye bones y={[round(float(w_bind[name_to_id[e]][1,3]), 3) for e in ('LeftEye','RightEye') if e in name_to_id]}")
     pb_names = {
         "hips": "Hips", "spine": "Spine", "spine1": "Spine1", "spine2": "Spine2", "neck": "Neck", "head": "Head",
