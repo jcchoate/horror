@@ -133,6 +133,7 @@
     <BlobAsset file="assets/wraith_crawl.bin" name="wraithCrawl" id="0:114"/>
     <BlobAsset file="assets/wraith_run.bin" name="wraithRun" id="0:115"/>
     <BlobAsset file="assets/wraith_bite.bin" name="wraithBite" id="0:116"/>
+    <BlobAsset file="assets/wraith_look.bin" name="wraithLook" id="0:204"/>
 
     <ImageAsset file="assets/player_albedo.jpg" format="jpeg" name="playerAlbedo" id="0:120"/>
     <BlobAsset file="assets/player_verts.bin" name="playerVerts" id="0:121"/>
@@ -143,6 +144,9 @@
     <BlobAsset file="assets/player_arms_idx.bin" name="playerArmsIdx" id="0:126"/>
     <BlobAsset file="assets/player_full_verts.bin" name="playerFullVerts" id="0:127"/>
     <BlobAsset file="assets/player_full_idx.bin" name="playerFullIdx" id="0:128"/>
+    <ImageAsset file="assets/puddle_albedo.jpg" format="jpeg" name="puddleAlbedo" id="0:201"/>
+    <ImageAsset file="assets/puddle_normal.jpg" format="jpeg" name="puddleNormal" id="0:202"/>
+    <ImageAsset file="assets/puddle_rough.jpg" format="jpeg" name="puddleRough" id="0:203"/>
     <ScriptAsset file="anim_mod.luau" isModule="true" name="anim_mod" id="0:72" codeFileId="0:194"/>
     <ScriptAsset file="coop_mod.luau" isModule="true" name="coop_mod" id="0:73" codeFileId="0:195"/>
     <ScriptAsset file="mesh_mod.luau" isModule="true" name="mesh_mod" id="0:196" codeFileId="0:197"/>

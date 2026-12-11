@@ -406,15 +406,16 @@ function MeshMod.build(MAT: any): { [string]: LocalMesh }
     addBoxMesh(fb, 0.0, -0.105, 0.160, 0.045, 0.024, 0.026, MAT.item, 5)
     meshes["fuseBox"] = fb
 
-    -- Screwed steel access panel covering the Fuse Box (with 4 visible steel screws!)
+    -- Screwed steel access panel covering the Fuse Box (screws drawn individually so screwdriver removes each!)
     local fc = newMesh()
     addBoxMesh(fc, 0.0, 0.0, 0.192, 0.255, 0.345, 0.014, MAT.hand, 2)
-    for _, sx in { -0.20, 0.20 } do
-        for _, sy in { -0.28, 0.28 } do
-            addTubeMesh(fc, { { sx, sy, 0.202 }, { sx, sy, 0.222 } }, { 0.016, 0.016 }, { 0.016, 0.016 }, 8, MAT.hand, 3, false, true)
-        end
-    end
     meshes["fuseCoverPanel"] = fc
+
+    -- Individual steel screw (for Fuse Box cover & L3 Service Vent corner unscrewing)
+    local sc = newMesh()
+    addTubeMesh(sc, { { 0.0, 0.0, 0.0 }, { 0.0, 0.0, 0.024 } }, { 0.018, 0.020 }, { 0.018, 0.020 }, 8, MAT.hand, 3, false, true)
+    addBoxMesh(sc, 0.0, 0.0, 0.025, 0.016, 0.003, 0.003, MAT.hand, 1)
+    meshes["screw"] = sc
 
     -- Chained Door Lock: interlocking steel torus chain links + center brass & steel padlock
     local cl = newMesh()

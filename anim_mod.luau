@@ -368,16 +368,33 @@ end
 -- Detached floating FPS arms procedurally parented to camera eye & basis (right, up, fwd)
 function Anim.evalFpsArms(bones: { AnimBone }, world: { Mat4 }, skin: { Mat4 }, armsStag: buffer,
     flashRaise: number, itemRaise: number, walkBobAmp: number, walkBobPhase: number,
-    fwd: Vec3, right: Vec3, up: Vec3)
+    fwd: Vec3, right: Vec3, up: Vec3,
+    actReachOpt: number?, actPushOpt: number?, actLiftOpt: number?, actYawOpt: number?, actPitchOpt: number?, actRollOpt: number?,
+    actLReachOpt: number?, actLPushOpt: number?, actLLiftOpt: number?, actLYawOpt: number?, actLPitchOpt: number?, actLRollOpt: number?)
     if #world < #bones then
         return
     end
     local rig = Anim.playerRig
     local pb = rig.PB
-    local f, r = clampN(flashRaise, 0, 1), clampN(itemRaise, 0, 1)
+    local actReach = clampN(actReachOpt or 0, 0, 1)
+    local actPush = clampN(actPushOpt or 0, 0, 1)
+    local actLift = actLiftOpt or 0
+    local actYaw = actYawOpt or 0
+    local actPitch = actPitchOpt or 0
+    local actRoll = actRollOpt or 0
+    local actLReach = clampN(actLReachOpt or 0, 0, 1)
+    local actLPush = actLPushOpt or 0
+    local actLLift = actLLiftOpt or 0
+    local actLYaw = actLYawOpt or 0
+    local actLPitch = actLPitchOpt or 0
+    local actLRoll = actLRollOpt or 0
+    local f = clampN(math.max(flashRaise, actLReach), 0, 1)
+    local r = clampN(math.max(itemRaise, actReach), 0, 1)
     local wAmp = clampN(walkBobAmp, 0, 1)
     local sPh, cPh = math.sin(walkBobPhase), math.cos(walkBobPhase)
-    local ox, oy, oz = 0.008 * wAmp * cPh, -1.59 - 0.0045 * wAmp * math.abs(sPh), -0.22
+    local ox = 0.008 * wAmp * cPh + actYaw * 0.06 + actLYaw * 0.05
+    local oy = -1.59 - 0.0045 * wAmp * math.abs(sPh) + actLift * 0.06 + actLLift * 0.05
+    local oz = -0.22 + math.max(actPush, actLPush) * 0.14 + math.min(0, actLPush) * 0.06
     local camFrame = Mat4.values(
         right.x, right.y, right.z, 0, up.x, up.y, up.z, 0, fwd.x, fwd.y, fwd.z, 0,
         right.x * ox + up.x * oy + fwd.x * oz,
@@ -388,6 +405,10 @@ function Anim.evalFpsArms(bones: { AnimBone }, world: { Mat4 }, skin: { Mat4 }, 
     local lSwayP, rSwayP, swayY = 0.035 * wAmp * sPh, -0.035 * wAmp * sPh, 0.025 * wAmp * cPh
     local lCurl, rCurl = lerp(0.28, 1.05, f), lerp(0.28, 1.05, r)
     local lThmCurl, rThmCurl = lerp(-0.15, -0.55, f), lerp(0.15, 0.55, r)
+    local actActive = math.abs(actPush) > 0.005 or math.abs(actLift) > 0.005 or math.abs(actYaw) > 0.005
+        or math.abs(actPitch) > 0.005 or math.abs(actRoll) > 0.005
+    local actLActive = math.abs(actLPush) > 0.005 or math.abs(actLLift) > 0.005 or math.abs(actLYaw) > 0.005
+        or math.abs(actLPitch) > 0.005 or math.abs(actLRoll) > 0.005
     local tmp = Mat4.identity()
     for i = 1, #bones do
         local b = bones[i]
@@ -400,12 +421,48 @@ function Anim.evalFpsArms(bones: { AnimBone }, world: { Mat4 }, skin: { Mat4 }, 
         local delta: Mat4? = nil
         if i == pb.lShoulder then delta = Anim.armSideDelta(b, 1, f, lSwayP, swayY, 1)
         elseif i == pb.rShoulder then delta = Anim.armSideDelta(b, 1, r, rSwayP, swayY, -1)
-        elseif i == pb.lUpperArm then delta = Anim.armSideDelta(b, 2, f, lSwayP, swayY, 1)
-        elseif i == pb.rUpperArm then delta = Anim.armSideDelta(b, 2, r, rSwayP, swayY, -1)
-        elseif i == pb.lForearm then delta = Anim.armSideDelta(b, 3, f, lSwayP, swayY, 1)
-        elseif i == pb.rForearm then delta = Anim.armSideDelta(b, 3, r, rSwayP, swayY, -1)
-        elseif i == pb.lHand then delta = Anim.armSideDelta(b, 4, f, lSwayP, swayY, 1)
-        elseif i == pb.rHand then delta = Anim.armSideDelta(b, 4, r, rSwayP, swayY, -1)
+        elseif i == pb.lUpperArm then
+            if actLActive then
+                local pose = Anim.armEuler(b, lSwayP - actLLift * 0.92 + actLPitch * 0.25, 1.36 + actLPush * 0.18 + swayY + actLYaw * 0.65, 0.20 - actLPush * 0.12)
+                delta = Anim.blendDelta(Anim.armEuler(b, -0.55, 0.20, 1.35), pose, f)
+            else
+                delta = Anim.armSideDelta(b, 2, f, lSwayP, swayY, 1)
+            end
+        elseif i == pb.rUpperArm then
+            if actActive then
+                local pose = Anim.armEuler(b, rSwayP - actLift * 0.95 + actPitch * 0.28, -(1.36 + actPush * 0.18 + swayY) + actYaw * 0.70, -0.20 + actPush * 0.12)
+                delta = Anim.blendDelta(Anim.armEuler(b, -0.55, -0.20, -1.35), pose, r)
+            else
+                delta = Anim.armSideDelta(b, 2, r, rSwayP, swayY, -1)
+            end
+        elseif i == pb.lForearm then
+            if actLActive then
+                local pose = Anim.armEuler(b, actLPitch * 0.55, -0.06 - actLRoll * 0.35, -0.72 + actLPush * 0.48 + lSwayP * 0.5)
+                delta = Anim.blendDelta(Anim.armEuler(b, 0, 0.50, 0.30), pose, f)
+            else
+                delta = Anim.armSideDelta(b, 3, f, lSwayP, swayY, 1)
+            end
+        elseif i == pb.rForearm then
+            if actActive then
+                local pose = Anim.armEuler(b, actPitch * 0.55, 0.06 + actRoll * 0.35, 0.72 - actPush * 0.44 - rSwayP * 0.5)
+                delta = Anim.blendDelta(Anim.armEuler(b, 0, -0.50, -0.30), pose, r)
+            else
+                delta = Anim.armSideDelta(b, 3, r, rSwayP, swayY, -1)
+            end
+        elseif i == pb.lHand then
+            if actLActive then
+                local pose = Anim.armEuler(b, 0.20 + actLPitch * 0.65, -0.46 + actLYaw * 0.35, 0.42 - actLRoll * 0.85)
+                delta = Anim.blendDelta(Mat4.identity(), pose, f)
+            else
+                delta = Anim.armSideDelta(b, 4, f, lSwayP, swayY, 1)
+            end
+        elseif i == pb.rHand then
+            if actActive then
+                local pose = Anim.armEuler(b, 0.20 + actPitch * 0.65, 0.46 + actYaw * 0.35, -0.42 + actRoll * 0.85)
+                delta = Anim.blendDelta(Mat4.identity(), pose, r)
+            else
+                delta = Anim.armSideDelta(b, 4, r, rSwayP, swayY, -1)
+            end
         elseif rig.lThumb[i] then delta = Anim.axisAngleMat4(b.axY, lThmCurl)
         elseif rig.lFinger[i] then delta = Anim.axisAngleMat4(b.axZ, lCurl)
         elseif rig.rThumb[i] then delta = Anim.axisAngleMat4(b.axY, rThmCurl)
@@ -420,6 +477,103 @@ function Anim.evalFpsArms(bones: { AnimBone }, world: { Mat4 }, skin: { Mat4 }, 
         Mat4.multiplyAffine(skin[i], world[i], b.ibm)
         skin[i]:writeToBuffer(armsStag, 32 + (i - 1) * 64)
     end
+end
+
+function Anim.evalActionRightArm(self: any): (number, number, number, number, number, number)
+    local rReach: number, rPush: number, rLift: number, rYaw: number, rPitch: number, rRoll: number = 0, 0, 0, 0, 0, 0
+    local k: string = self.actKind or ""
+    local ar: number = self.actArmRaise or 0
+    local aDur: number = self.actDur or 0
+    local gT: number = self.grabT or 0
+    local gDur: number = self.grabDur or 0
+    if k ~= "" and aDur > 0 then
+        local p = clampN((self.actT or 0) / aDur, 0, 1)
+        if k == "breaker" then
+            if p < 0.28 then
+                local u = p / 0.28
+                local s = u * u * (3 - 2 * u)
+                rReach, rPush, rLift = ar, s * 0.92, s * 0.22
+            elseif p < 0.72 then
+                local w = (p - 0.28) / 0.44
+                local s = w * w * (3 - 2 * w)
+                rReach, rPush, rLift, rPitch = ar, 0.92, lerp(0.22, -0.18, s), s * 0.42
+            else
+                local w = (p - 0.72) / 0.28
+                local s = w * w * (3 - 2 * w)
+                rReach, rPush, rLift, rPitch = ar, lerp(0.92, 0, s), lerp(-0.18, 0, s), lerp(0.42, 0, s)
+            end
+        elseif k == "screwdriver" then
+            local cX = { -0.14, 0.14, -0.14, 0.14 }
+            local cY = { 0.15, 0.15, -0.10, -0.10 }
+            local u = p * 4
+            local q = math.min(4, math.floor(u) + 1)
+            local pq = math.max(1, q - 1)
+            local lp = u - math.floor(u)
+            if q == 4 and u >= 4 then lp = 1 end
+            local tr = clampN(lp / 0.22, 0, 1)
+            local yaw = if q == 1 then lerp(0, cX[1], tr) else lerp(cX[pq], cX[q], tr)
+            local lift = if q == 1 then lerp(0, cY[1], tr) else lerp(cY[pq], cY[q], tr)
+            local spin = if lp > 0.18 then math.sin(lp * math.pi * 6.0) * 0.95 else 0
+            local push = 0.92 * (if p > 0.90 then lerp(1, 0, (p - 0.90) / 0.10) else 1)
+            rReach, rPush, rLift, rYaw, rPitch, rRoll = ar, push, lift, yaw, -0.14, spin
+        elseif k == "crowbar" then
+            local sp = (p * 2) % 1
+            if sp < 0.45 then
+                local w = sp / 0.45
+                rReach, rPush, rLift, rYaw, rPitch = ar, 0.95 * math.sin(w * math.pi * 0.5), 0.08, -0.05, -0.35 * w
+            else
+                local w = (sp - 0.45) / 0.55
+                local s = w * w * (3 - 2 * w)
+                rReach, rPush, rLift, rYaw, rPitch, rRoll = ar, lerp(0.95, 0.42, s), lerp(0.08, -0.18, s), lerp(-0.05, 0.06, s), lerp(-0.35, 0.78, s), 0.22 * math.sin(w * math.pi)
+            end
+        elseif k == "cut" then
+            local s = math.sin(p * math.pi)
+            rReach, rPush, rLift, rPitch, rRoll = ar, 0.95 * s, 0.05 * s, 0.28 * s, -0.35 + 0.90 * s
+        elseif k == "key" then
+            local push = clampN(math.sin(p * math.pi) * 1.3, 0, 1)
+            local twist = if p > 0.35 then math.sin(((p - 0.35) / 0.65) * math.pi) * 1.15 else 0
+            rReach, rPush, rLift, rRoll = ar, push * 0.92, 0.04 * push, twist
+        elseif k == "wrench" then
+            rReach, rPush, rLift, rPitch, rRoll = ar, 0.90 * math.sin(p * math.pi), 0.04, 0.18 * math.sin(p * math.pi * 2), math.sin(p * math.pi * 3) * 0.85
+        else
+            local s = math.sin(p * math.pi)
+            rReach, rPush, rLift, rPitch = ar, 0.92 * s, 0.06 * s, 0.20 * s
+        end
+    elseif gT > 0 and gDur > 0 then
+        local gp = clampN(1 - gT / gDur, 0, 1)
+        local s = math.sin(gp * math.pi)
+        rReach, rPush, rLift, rYaw, rPitch = clampN(s * 1.4, 0, 1), 0.88 * s, -0.04 * s, -0.06 * s, 0.34 * s
+    end
+    return rReach :: number, rPush :: number, rLift :: number, rYaw :: number, rPitch :: number, rRoll :: number
+end
+
+function Anim.evalActionLeftArm(self: any): (number, number, number, number, number, number)
+    local lReach: number, lPush: number, lLift: number, lYaw: number, lPitch: number, lRoll: number = 0, 0, 0, 0, 0, 0
+    local lk: string = self.actLeftKind or ""
+    local lT: number = self.actLeftT or 0
+    local lDur: number = self.actLeftDur or 0
+    if lk ~= "" and lT > 0 and lDur > 0 then
+        local lp = clampN(1 - lT / lDur, 0, 1)
+        if lk == "throwGlow" then
+            local bell = math.sin(lp * math.pi)
+            lReach = clampN(bell * 1.5, 0, 1)
+            if lp < 0.22 then
+                local w = lp / 0.22
+                lPush, lLift, lPitch = -0.35 * w, 0.18 * w, -0.45 * w
+            elseif lp < 0.62 then
+                local w = (lp - 0.22) / 0.40
+                local s = 1 - (1 - w) * (1 - w)
+                lPush, lLift, lPitch, lYaw = lerp(-0.35, 1.0, s), lerp(0.18, -0.06, s), lerp(-0.45, 0.58, s), 0.12 * s
+            else
+                local w = (lp - 0.62) / 0.38
+                lPush, lLift, lPitch, lYaw = lerp(1.0, 0, w), lerp(-0.06, 0, w), lerp(0.58, 0, w), lerp(0.12, 0, w)
+            end
+        elseif lk == "locker" then
+            local s = math.sin(lp * math.pi)
+            lReach, lPush, lLift, lYaw, lPitch = clampN(s * 1.45, 0, 1), 0.92 * s, 0.08 * s, 0.14 * s, 0.22 * s
+        end
+    end
+    return lReach :: number, lPush :: number, lLift :: number, lYaw :: number, lPitch :: number, lRoll :: number
 end
 
 return Anim

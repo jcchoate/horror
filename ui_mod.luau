@@ -12,7 +12,7 @@ local function v3(x: number, y: number, z: number): { x: number, y: number, z: n
 end
 
 function UiMod.drawPlay(self: any, renderer: Renderer)
-    local drawScene, dist2, rect, addRect = OPS.drawScene, OPS.dist2, OPS.rect, OPS.addRect
+    local drawScene, dist2, rect = OPS.drawScene, OPS.dist2, OPS.rect
     local escapeLocksCleared, interactOrPrompt = OPS.escapeLocksCleared, OPS.interactOrPrompt
     local makeText, drawTextLeft, drawTextCentered, drawTextRight, clampN = OPS.makeText, OPS.drawTextLeft, OPS.drawTextCentered, OPS.drawTextRight, OPS.clampN
     drawScene(self, renderer)
@@ -31,7 +31,7 @@ function UiMod.drawPlay(self: any, renderer: Renderer)
         renderer:modulateOpacity(1)
     end
 
-    -- hidden: shut steel locker door with horizontal louvered peep slots vs under-bench overhang
+    -- hidden: under-bench subtle top overhang shadow (lockers use real 3D hinged doors with slats)
     if self.hidden then
         local cl = self.closets[self.hiddenSlot]
         if cl ~= nil and cl.kind == "bench" then
@@ -45,60 +45,42 @@ function UiMod.drawPlay(self: any, renderer: Renderer)
             rect(self.dimRect, 0, 0, w, h)
             renderer:drawPath(self.dimRect, self.overlay)
             renderer:restore()
-        else
-            local k = clampN(self.hideDoorT or 1, 0, 1)
-            local t = k * k * (3 - 2 * k)
-            local vx, vy = w * 0.21, h * 0.34
-            local vw, vh = w * 0.58, h * 0.28
-            local lxEnd = vx * t
-            local rxStart = w - (w - (vx + vw)) * t
-            local midW = math.max(0, rxStart - lxEnd)
-
-            -- Solid dark locker door shell + two horizontal louvered metal slats (3 wide peep openings)
-            self.slatPath:reset()
-            addRect(self.slatPath, -2, -2, lxEnd + 2, h + 4)
-            addRect(self.slatPath, rxStart, -2, w - rxStart + 4, h + 4)
-            if midW > 1 and t > 0.05 then
-                addRect(self.slatPath, lxEnd, -2, midW, vy + 2)
-                addRect(self.slatPath, lxEnd, vy + vh, midW, h - (vy + vh) + 4)
-                addRect(self.slatPath, vx, vy + vh * 0.32 - 6, vw, 13)
-                addRect(self.slatPath, vx, vy + vh * 0.68 - 6, vw, 13)
-            end
-            renderer:save()
-            renderer:modulateOpacity(0.97)
-            renderer:drawPath(self.slatPath, self.slatPaint)
-            renderer:restore()
-
-            -- Brushed steel inner vent bezel, louver highlights & door handle jamb
-            if t > 0.15 then
-                self.dimRect:reset()
-                addRect(self.dimRect, vx - 7, vy - 7, vw + 14, 7)
-                addRect(self.dimRect, vx - 7, vy + vh, vw + 14, 7)
-                addRect(self.dimRect, vx - 7, vy, 7, vh)
-                addRect(self.dimRect, vx + vw, vy, 7, vh)
-                addRect(self.dimRect, vx, vy + vh * 0.32 - 6, vw, 4)
-                addRect(self.dimRect, vx, vy + vh * 0.68 - 6, vw, 4)
-                addRect(self.dimRect, rxStart + 18, h * 0.41, 10, h * 0.18)
-                renderer:save()
-                renderer:modulateOpacity(0.85 * t)
-                renderer:drawPath(self.dimRect, self.barBg)
-                renderer:restore()
-            end
-
-            -- Subtle interior locker shadow across the open vent slots
-            renderer:save()
-            rect(self.dimRect, vx, vy, vw, vh)
-            renderer:modulateOpacity(0.14 * t)
-            renderer:drawPath(self.dimRect, self.overlay)
-            renderer:restore()
         end
     end
 
-    -- crosshair
+    -- dynamic crosshair with live noise ring + monster detection brackets
+    local cx, cy = w * 0.5, h * 0.5
+    local noise = clampN(self.crossNoise or 0, 0, 1)
+    local alert = self.crossAlert or 0
+    local dotCol = if alert >= 2 then Color.rgb(230, 62, 48)
+        elseif alert == 1 then Color.rgb(235, 185, 82)
+        else Color.rgb(175, 173, 165)
+    local ringCol = if alert >= 2 then Color.rgb(230, 62, 48)
+        elseif noise > 0.65 then Color.rgb(245, 138, 60)
+        elseif noise > 0.20 or alert == 1 then Color.rgb(230, 188, 92)
+        else Color.rgb(140, 138, 132)
+    self.dotPaint.color = dotCol
     renderer:save()
-    rect(self.crossRect, w / 2 - 1, h / 2 - 1, 2, 2)
-    renderer:modulateOpacity(0.7)
+    local dotR = if alert >= 2 then 2.0 else 1.5
+    rect(self.crossRect, cx - dotR, cy - dotR, dotR * 2, dotR * 2)
+    renderer:modulateOpacity(if alert >= 2 then (0.70 + 0.30 * math.sin(self.time * 12)) else 0.78)
     renderer:drawPath(self.crossRect, self.dotPaint)
+    if noise > 0.04 or alert > 0 then
+        local pulseGap = if alert >= 2 then (2.5 * math.sin(self.time * 11)) else 0
+        local gap = clampN(5.5 + noise * 20.0 + pulseGap, 4, 30)
+        local tLen = 4.0 + noise * 3.5 + (if alert > 0 then 2.0 else 0)
+        self.dotPaint.color = ringCol
+        renderer:modulateOpacity(clampN(0.32 + noise * 0.58 + (if alert > 0 then 0.35 else 0), 0.25, 0.95))
+        rect(self.crossRect, cx - gap - tLen, cy - 1, tLen, 2)
+        renderer:drawPath(self.crossRect, self.dotPaint)
+        rect(self.crossRect, cx + gap, cy - 1, tLen, 2)
+        renderer:drawPath(self.crossRect, self.dotPaint)
+        rect(self.crossRect, cx - 1, cy - gap - tLen, 2, tLen)
+        renderer:drawPath(self.crossRect, self.dotPaint)
+        rect(self.crossRect, cx - 1, cy + gap, 2, tLen)
+        renderer:drawPath(self.crossRect, self.dotPaint)
+    end
+    self.dotPaint.color = Color.rgb(160, 158, 150)
     renderer:restore()
 
     -- objective tracker, top-left (breakers downstairs -> escape locks -> Level 3 keycards)
@@ -151,18 +133,20 @@ function UiMod.drawPlay(self: any, renderer: Renderer)
         renderer:modulateOpacity(1)
     end
 
-    -- dynamic interaction prompt, lower centre
-    local pStr, pTone = interactOrPrompt(self, false)
-    if pStr ~= "" then
-        local cacheKey = pStr .. "|" .. pTone
-        if cacheKey ~= self.tDynPromptKey then
-            local col = if pTone == "green" then Color.rgb(120, 220, 120)
-                elseif pTone == "red" then Color.rgb(200, 60, 45)
-                else Color.rgb(190, 188, 178)
-            self.tDynPrompt = makeText(self, pStr, 26, col)
-            self.tDynPromptKey = cacheKey
+    -- dynamic interaction prompt, lower centre (hidden while a physical tool/hand action is playing)
+    if (self.actKind or "") == "" then
+        local pStr, pTone = interactOrPrompt(self, false)
+        if pStr ~= "" then
+            local cacheKey = pStr .. "|" .. pTone
+            if cacheKey ~= self.tDynPromptKey then
+                local col = if pTone == "green" then Color.rgb(120, 220, 120)
+                    elseif pTone == "red" then Color.rgb(200, 60, 45)
+                    else Color.rgb(190, 188, 178)
+                self.tDynPrompt = makeText(self, pStr, 26, col)
+                self.tDynPromptKey = cacheKey
+            end
+            drawTextCentered(self.tDynPrompt, renderer, w / 2, h - 60)
         end
-        drawTextCentered(self.tDynPrompt, renderer, w / 2, h - 60)
     end
 
     -- 1-hand held item + glowsticks readout, bottom-right
@@ -220,7 +204,252 @@ function UiMod.drawPlay(self: any, renderer: Renderer)
     end
 end
 
--- the title: slow orbiting camera over dark maze + Solo / Co-op Host & Join lobby
+local btnIdleFill = Paint.with({ color = Color.rgba(22, 24, 28, 232), style = 'fill' })
+local btnHoverFill = Paint.with({ color = Color.rgba(46, 48, 54, 245), style = 'fill' })
+local btnGreenFill = Paint.with({ color = Color.rgba(26, 48, 30, 238), style = 'fill' })
+local btnRedFill = Paint.with({ color = Color.rgba(62, 18, 18, 240), style = 'fill' })
+local btnBorderIdle = Paint.with({ color = Color.rgb(92, 90, 84), style = 'fill' })
+local btnBorderHover = Paint.with({ color = Color.rgb(225, 210, 155), style = 'fill' })
+local btnBorderGreen = Paint.with({ color = Color.rgb(120, 220, 120), style = 'fill' })
+local btnBorderRed = Paint.with({ color = Color.rgb(210, 65, 52), style = 'fill' })
+local sliderTrackFill = Paint.with({ color = Color.rgba(34, 36, 42, 245), style = 'fill' })
+local sliderValFill = Paint.with({ color = Color.rgb(195, 178, 125), style = 'fill' })
+local sliderKnobFill = Paint.with({ color = Color.rgb(235, 226, 195), style = 'fill' })
+
+export type MenuBtn = {
+    id: string,
+    label: string,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    enabled: boolean,
+    ready: boolean,
+    danger: boolean?,
+}
+
+export type UiSlider = {
+    id: string,
+    label: string,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    norm: number,
+    valText: string,
+}
+
+local function settingsOpen(self: any): boolean
+    local P = OPS.PHASE
+    return (self.phase == P.menu and self.menuSub == "settings")
+        or (self.phase == P.paused and self.pauseSub == "settings")
+end
+
+function UiMod.sliders(self: any): { UiSlider }
+    if not settingsOpen(self) then
+        return {}
+    end
+    local w, h = self.size.x, self.size.y
+    local clampN = OPS.clampN
+    local sw, sh = 340, 12
+    local sx = w * 0.5 - 60
+    local sensNorm = clampN(((self.sensMult or 1.0) - 0.40) / 1.80, 0, 1)
+    local volNorm = clampN(self.masterVol or 1.0, 0, 1)
+    local briNorm = clampN(((self.brightness or 1.0) - 0.60) / 1.05, 0, 1)
+    return {
+        { id = "sens", label = "MOUSE SENSITIVITY", x = sx, y = h * 0.37, w = sw, h = sh, norm = sensNorm,
+          valText = string.format("%.2fx", self.sensMult or 1.0) },
+        { id = "vol",  label = "MASTER VOLUME",     x = sx, y = h * 0.46, w = sw, h = sh, norm = volNorm,
+          valText = string.format("%d%%", math.floor((self.masterVol or 1.0) * 100 + 0.5)) },
+        { id = "bri",  label = "BRIGHTNESS",        x = sx, y = h * 0.55, w = sw, h = sh, norm = briNorm,
+          valText = string.format("%.2fx", self.brightness or 1.0) },
+    }
+end
+
+function UiMod.applySliderX(self: any, id: string, px: number)
+    for _, s in UiMod.sliders(self) do
+        if s.id == id then
+            local t = OPS.clampN((px - s.x) / s.w, 0, 1)
+            if id == "sens" then
+                self.sensMult = 0.40 + t * 1.80
+            elseif id == "vol" then
+                self.masterVol = t
+            elseif id == "bri" then
+                self.brightness = 0.60 + t * 1.05
+            end
+            return
+        end
+    end
+end
+
+function UiMod.hitSlider(self: any, x: number, y: number): UiSlider?
+    for _, s in UiMod.sliders(self) do
+        if x >= s.x - 14 and x <= s.x + s.w + 14 and y >= s.y - 16 and y <= s.y + s.h + 16 then
+            return s
+        end
+    end
+    return nil
+end
+
+function UiMod.menuButtons(self: any): { MenuBtn }
+    local w, h = self.size.x, self.size.y
+    local P = OPS.PHASE
+    if self.phase == P.paused then
+        if self.pauseSub == "settings" then
+            local invLabel = "INVERT Y-AXIS: " .. (if self.invertY then "ON" else "OFF")
+            return {
+                { id = "invert_y", label = invLabel, x = w * 0.5 - 150, y = h * 0.64, w = 300, h = 44, enabled = true, ready = self.invertY == true, danger = false },
+                { id = "sub_back", label = "BACK",   x = w * 0.5 - 110, y = h * 0.76, w = 220, h = 48, enabled = true, ready = false, danger = false },
+            }
+        elseif self.pauseSub == "controls" then
+            return {
+                { id = "sub_back", label = "BACK", x = w * 0.5 - 110, y = h * 0.80, w = 220, h = 48, enabled = true, ready = false, danger = false },
+            }
+        else
+            local bw, bh = 290, 44
+            local bx = w * 0.5 - bw * 0.5
+            local sy = h * 0.34
+            local canRestart = self.netRole ~= "guest"
+            local rLabel = if self.checkpointLevel >= 2 and not self.nightmare then "RESTART CHECKPOINT" else "RESTART RUN"
+            return {
+                { id = "resume",     label = "RESUME",     x = bx, y = sy,           w = bw, h = bh, enabled = true,       ready = true,  danger = false },
+                { id = "controls",   label = "CONTROLS",   x = bx, y = sy + 54,      w = bw, h = bh, enabled = true,       ready = false, danger = false },
+                { id = "settings",   label = "SETTINGS",   x = bx, y = sy + 108,     w = bw, h = bh, enabled = true,       ready = false, danger = false },
+                { id = "restart_cp", label = rLabel,       x = bx, y = sy + 162,     w = bw, h = bh, enabled = canRestart, ready = false, danger = false },
+                { id = "quit_title", label = "QUIT TO TITLE", x = bx, y = sy + 216,  w = bw, h = bh, enabled = true,       ready = false, danger = true },
+            }
+        end
+    end
+    if self.menuSub == "settings" then
+        local invLabel = "INVERT Y-AXIS: " .. (if self.invertY then "ON" else "OFF")
+        return {
+            { id = "invert_y", label = invLabel, x = w * 0.5 - 150, y = h * 0.64, w = 300, h = 44, enabled = true, ready = self.invertY == true, danger = false },
+            { id = "sub_back", label = "BACK",   x = w * 0.5 - 110, y = h * 0.76, w = 220, h = 48, enabled = true, ready = false, danger = false },
+        }
+    end
+    if self.lobbySub == "root" then
+        local bw, bh, gap = 228, 52, 28
+        local sx = w * 0.5 - (bw * 3 + gap * 2) * 0.5
+        local by = h * 0.71 - bh * 0.5
+        local modeLabel = if self.nightmare then "MODE: NIGHTMARE" else "MODE: NORMAL"
+        return {
+            { id = "solo",      label = "SOLO",          x = sx,                  y = by,      w = bw,  h = bh, enabled = true, ready = false, danger = false },
+            { id = "host",      label = "HOST 2P CO-OP", x = sx + bw + gap,      y = by,      w = bw,  h = bh, enabled = true, ready = false, danger = false },
+            { id = "join",      label = "JOIN 2P CO-OP", x = sx + (bw + gap) * 2, y = by,      w = bw,  h = bh, enabled = true, ready = false, danger = false },
+            { id = "nightmare", label = modeLabel,       x = w * 0.5 - 265,       y = by + 68, w = 270, h = 46, enabled = true, ready = false, danger = self.nightmare == true },
+            { id = "settings",  label = "SETTINGS",      x = w * 0.5 + 25,        y = by + 68, w = 230, h = 46, enabled = true, ready = false, danger = false },
+        }
+    elseif self.lobbySub == "host" then
+        local canStart = self.netStatus == "connected" or self.devMode
+        local cy = h * 0.49 - 21
+        local by = h * 0.73 - 24
+        return {
+            { id = "copy",  label = "COPY CODE",   x = w * 0.5 + 110, y = cy, w = 152, h = 42, enabled = true,     ready = false, danger = false },
+            { id = "back",  label = "BACK",        x = w * 0.5 - 220, y = by, w = 185, h = 48, enabled = true,     ready = false, danger = false },
+            { id = "start", label = "START CO-OP", x = w * 0.5 + 25,  y = by, w = 215, h = 48, enabled = canStart, ready = canStart, danger = false },
+        }
+    else
+        local canConn = #self.joinInput >= 4
+        local by = h * 0.73 - 24
+        return {
+            { id = "back",    label = "BACK",    x = w * 0.5 - 215, y = by, w = 185, h = 48, enabled = true,    ready = false, danger = false },
+            { id = "connect", label = "CONNECT", x = w * 0.5 + 20,  y = by, w = 215, h = 48, enabled = canConn, ready = canConn, danger = false },
+        }
+    end
+end
+
+function UiMod.hitMenuButton(self: any, x: number, y: number): MenuBtn?
+    for _, b in UiMod.menuButtons(self) do
+        if b.enabled and x >= b.x and x <= b.x + b.w and y >= b.y and y <= b.y + b.h then
+            return b
+        end
+    end
+    return nil
+end
+
+function UiMod.hitUiId(self: any, x: number, y: number): string
+    local hs = UiMod.hitSlider(self, x, y)
+    if hs ~= nil then return hs.id end
+    local hb = UiMod.hitMenuButton(self, x, y)
+    if hb ~= nil then return hb.id end
+    return ""
+end
+
+local function drawMenuButtons(self: any, renderer: Renderer)
+    local rect, makeText, drawTextCentered = OPS.rect, OPS.makeText, OPS.drawTextCentered
+    for _, b in UiMod.menuButtons(self) do
+        local hov = b.enabled and self.menuHoverId == b.id
+        local borderPaint = if hov then btnBorderHover
+            elseif b.danger then btnBorderRed
+            elseif b.ready then btnBorderGreen
+            else btnBorderIdle
+        local fillPaint = if b.danger then btnRedFill
+            elseif b.ready then btnGreenFill
+            elseif hov then btnHoverFill
+            else btnIdleFill
+        rect(self.rect, b.x, b.y, b.w, b.h)
+        renderer:drawPath(self.rect, borderPaint)
+        rect(self.rect, b.x + 2, b.y + 2, b.w - 4, b.h - 4)
+        renderer:drawPath(self.rect, fillPaint)
+        local tCol = if not b.enabled then Color.rgb(100, 98, 92)
+            elseif hov then Color.rgb(245, 232, 185)
+            elseif b.danger then Color.rgb(240, 145, 130)
+            elseif b.ready then Color.rgb(120, 220, 120)
+            else Color.rgb(218, 212, 194)
+        local fontSize = if b.h <= 46 then 24 else 28
+        drawTextCentered(makeText(self, b.label, fontSize, tCol), renderer, b.x + b.w * 0.5, b.y + b.h * 0.52)
+    end
+end
+
+local function drawSettingsPanel(self: any, renderer: Renderer)
+    local rect, makeText, drawTextCentered, drawTextLeft, drawTextRight =
+        OPS.rect, OPS.makeText, OPS.drawTextCentered, OPS.drawTextLeft, OPS.drawTextRight
+    local w, h = self.size.x, self.size.y
+    drawTextCentered(makeText(self, "S E T T I N G S", 52, Color.rgb(215, 205, 180)), renderer, w * 0.5, h * 0.22)
+    for _, s in UiMod.sliders(self) do
+        local active = self.dragSlider == s.id or self.menuHoverId == s.id
+        local lCol = if active then Color.rgb(245, 232, 185) else Color.rgb(200, 195, 182)
+        drawTextLeft(makeText(self, s.label, 24, lCol), renderer, s.x - 245, s.y - 6)
+        rect(self.rect, s.x, s.y, s.w, s.h)
+        renderer:drawPath(self.rect, if active then btnBorderHover else btnBorderIdle)
+        rect(self.rect, s.x + 1, s.y + 1, s.w - 2, s.h - 2)
+        renderer:drawPath(self.rect, sliderTrackFill)
+        rect(self.rect, s.x + 2, s.y + 2, math.max(0, (s.w - 4) * s.norm), s.h - 4)
+        renderer:drawPath(self.rect, sliderValFill)
+        local kx = s.x + s.w * s.norm - 7
+        rect(self.rect, kx, s.y - 5, 14, s.h + 10)
+        renderer:drawPath(self.rect, sliderKnobFill)
+        drawTextRight(makeText(self, s.valText, 24, Color.rgb(225, 215, 175)), renderer, s.x + s.w + 82, s.y - 6)
+    end
+    drawMenuButtons(self, renderer)
+end
+
+local function drawControlsPanel(self: any, renderer: Renderer)
+    local makeText, drawTextCentered, drawTextLeft = OPS.makeText, OPS.drawTextCentered, OPS.drawTextLeft
+    local w, h = self.size.x, self.size.y
+    drawTextCentered(makeText(self, "C O N T R O L S", 52, Color.rgb(215, 205, 180)), renderer, w * 0.5, h * 0.19)
+    local rows = {
+        { "WASD",          "MOVE (SLOW IN WATER TO STAY QUIET)" },
+        { "MOUSE / ARROWS","LOOK AROUND" },
+        { "SHIFT",         "SPRINT (BUILDS FOOTSTEP NOISE)" },
+        { "LMB / F",       "TOGGLE FLASHLIGHT (ATTRACTS THREATS)" },
+        { "E",             "USE TOOLS / FLIP BREAKERS / DOORS / HIDE" },
+        { "G",             "DROP HELD TOOL" },
+        { "RMB / R / T",   "READY & THROW GLOWSTICK LURE" },
+        { "ESC",           "PAUSE / SETTINGS" },
+    }
+    local startY = h * 0.29
+    local keyCol = Color.rgb(235, 215, 145)
+    local descCol = Color.rgb(198, 194, 182)
+    for i, r in rows do
+        local ry = startY + (i - 1) * 34
+        drawTextLeft(makeText(self, r[1], 23, keyCol), renderer, w * 0.5 - 310, ry)
+        drawTextLeft(makeText(self, r[2], 23, descCol), renderer, w * 0.5 - 105, ry)
+    end
+    drawMenuButtons(self, renderer)
+end
+
+-- the title: slow orbiting camera over dark maze + clickable Solo / Co-op Host & Join buttons
 function UiMod.drawMenu(self: any, renderer: Renderer)
     local drawScene, rect, makeText, drawTextCentered = OPS.drawScene, OPS.rect, OPS.makeText, OPS.drawTextCentered
     local t = self.time * 0.06
@@ -235,35 +464,39 @@ function UiMod.drawMenu(self: any, renderer: Renderer)
     self.pos, self.yaw, self.pitch, self.flashOn, self.hidden = savePos, saveYaw, savePitch, saveFlash, saveHidden
 
     local w, h = self.size.x, self.size.y
+    renderer:save()
     rect(self.blackRect, 0, 0, w, h)
     renderer:modulateOpacity(0.65)
     renderer:drawPath(self.blackRect, self.overlay)
-    renderer:modulateOpacity(1)
-    if self.lobbySub == "root" then
-        drawTextCentered(self.tMenu[1], renderer, w / 2, h * 0.28)
-        drawTextCentered(self.tMenu[2], renderer, w / 2, h * 0.40)
-        drawTextCentered(self.tMenu[3], renderer, w / 2, h * 0.50)
-        drawTextCentered(self.tMenu[4], renderer, w / 2, h * 0.56)
-        drawTextCentered(self.tMenu[5], renderer, w / 2, h * 0.62)
-        renderer:modulateOpacity(0.60 + 0.40 * math.sin(self.time * 2.2))
-        drawTextCentered(self.tMenu[6], renderer, w / 2, h * 0.77)
-        renderer:modulateOpacity(1)
+    renderer:restore()
+    if self.menuSub == "settings" then
+        drawSettingsPanel(self, renderer)
+    elseif self.lobbySub == "root" then
+        drawTextCentered(self.tMenu[1], renderer, w / 2, h * 0.23)
+        drawTextCentered(self.tMenu[2], renderer, w / 2, h * 0.35)
+        drawTextCentered(self.tMenu[3], renderer, w / 2, h * 0.44)
+        drawTextCentered(self.tMenu[4], renderer, w / 2, h * 0.50)
+        drawTextCentered(self.tMenu[5], renderer, w / 2, h * 0.56)
+        if self.nightmare then
+            drawTextCentered(makeText(self, "NIGHTMARE: NO CHECKPOINTS  |  +15% SPEED  |  LOCKERS UNSAFE IF CHASED", 20, Color.rgb(225, 78, 65)), renderer, w / 2, h * 0.62)
+        end
+        drawMenuButtons(self, renderer)
     else
-        drawTextCentered(self.tLobby[1], renderer, w / 2, h * 0.22)
-        drawTextCentered(self.tLobby[2], renderer, w / 2, h * 0.31)
-        drawTextCentered(self.tLobby[3], renderer, w / 2, h * 0.36)
+        drawTextCentered(self.tLobby[1], renderer, w / 2, h * 0.21)
+        drawTextCentered(self.tLobby[2], renderer, w / 2, h * 0.30)
+        drawTextCentered(self.tLobby[3], renderer, w / 2, h * 0.35)
         local netOk = self.vmNetAvail ~= nil and self.vmNetAvail.value == true
-        local lineA, lineB, lineC = "", "", ""
+        local lineA, lineB = "", ""
         if self.lobbySub == "host" then
-            lineA = "JOIN CODE:   " .. self.netRoom .. "     ([C] COPY)"
+            lineA = "JOIN CODE:   " .. self.netRoom
             if self.netStatus == "connected" then
-                lineB = "PARTNER CONNECTED!  PRESS [SPACE] OR [ENTER] TO START"
+                lineB = "PARTNER CONNECTED!"
             elseif not netOk then
                 lineB = "HOSTING OFFLINE (OPEN ON GITHUB PAGES FOR P2P JOIN CODE)"
             else
                 lineB = "WAITING FOR PARTNER TO JOIN (" .. self.netStatus .. ")..."
             end
-            lineC = if self.devMode then "[SPACE] TEST CO-OP MAP SOLO   |   [ESC] BACK" else "[ESC] BACK TO TITLE"
+            drawTextCentered(makeText(self, lineA, 38, Color.rgb(235, 220, 150)), renderer, w * 0.5 - 75, h * 0.49)
         else
             local codeView = if #self.joinInput > 0 then self.joinInput else "____"
             lineA = "ENTER 4-CHAR JOIN CODE:   [ " .. codeView .. " ]"
@@ -274,13 +507,12 @@ function UiMod.drawMenu(self: any, renderer: Renderer)
             elseif string.sub(self.netStatus, 1, 3) == "err" then
                 lineB = "CONNECTION FAILED (" .. self.netStatus .. ") — TRY AGAIN"
             else
-                lineB = if netOk then "TYPE 4 CHARACTERS + PRESS [ENTER] TO CONNECT" else "P2P BRIDGE OFFLINE (RUN IN GITHUB PAGES)"
+                lineB = if netOk then "TYPE 4 CHARACTERS THEN CLICK CONNECT" else "P2P BRIDGE OFFLINE (RUN IN GITHUB PAGES)"
             end
-            lineC = "[BACKSPACE] DELETE   |   [ESC] BACK TO TITLE"
+            drawTextCentered(makeText(self, lineA, 38, Color.rgb(235, 220, 150)), renderer, w * 0.5, h * 0.49)
         end
-        drawTextCentered(makeText(self, lineA, 38, Color.rgb(235, 220, 150)), renderer, w / 2, h * 0.50)
-        drawTextCentered(makeText(self, lineB, 26, if self.netStatus == "connected" then Color.rgb(120, 220, 120) else Color.rgb(200, 195, 180)), renderer, w / 2, h * 0.61)
-        drawTextCentered(makeText(self, lineC, 22, Color.rgb(140, 138, 130)), renderer, w / 2, h * 0.72)
+        drawTextCentered(makeText(self, lineB, 26, if self.netStatus == "connected" then Color.rgb(120, 220, 120) else Color.rgb(200, 195, 180)), renderer, w / 2, h * 0.60)
+        drawMenuButtons(self, renderer)
     end
     if math.sin(self.time * 0.9) > 0.86 then
         drawTextCentered(self.tFlick, renderer, w / 2, h * 0.14)
@@ -331,12 +563,15 @@ function UiMod.drawDead(self: any, renderer: Renderer)
         renderer:drawPath(self.blackRect, self.overlay)
         local titleT = if iDied then self.tDeath[1] else makeText(self, "Y O U R   P A R T N E R   W A S   C A U G H T", 48, Color.rgb(200, 60, 45))
         drawTextCentered(titleT, renderer, w / 2, h * 0.40)
-        if self.checkpointLevel >= 2 and self.tCpDeath[self.checkpointLevel - 1] ~= nil then
+        if self.nightmare then
+            drawTextCentered(makeText(self, "NIGHTMARE MODE: NO CHECKPOINTS", 24, Color.rgb(225, 78, 65)), renderer, w / 2, h * 0.50)
+        elseif self.checkpointLevel >= 2 and self.tCpDeath[self.checkpointLevel - 1] ~= nil then
             drawTextCentered(self.tCpDeath[self.checkpointLevel - 1], renderer, w / 2, h * 0.50)
         end
         renderer:modulateOpacity(0.55 + 0.45 * math.sin(self.time * 2.2))
         local retryText = if self.netRole == "guest"
             then makeText(self, "WAITING FOR HOST TO RESTART CHECKPOINT...", 24, Color.rgb(170, 168, 158))
+            elseif self.nightmare then self.tDeath[2]
             elseif self.checkpointLevel >= 2 and self.tCpDeath[3] ~= nil then self.tCpDeath[3]
             else self.tDeath[2]
         drawTextCentered(retryText, renderer, w / 2, h * 0.60)
@@ -359,18 +594,25 @@ function UiMod.drawWon(self: any, renderer: Renderer)
 end
 
 function UiMod.drawPaused(self: any, renderer: Renderer)
-    local rect, drawTextCentered = OPS.rect, OPS.drawTextCentered
+    local rect, drawTextCentered, makeText = OPS.rect, OPS.drawTextCentered, OPS.makeText
     UiMod.drawPlay(self, renderer)
     local w, h = self.size.x, self.size.y
+    renderer:save()
     rect(self.blackRect, 0, 0, w, h)
-    renderer:modulateOpacity(0.62)
+    renderer:modulateOpacity(0.74)
     renderer:drawPath(self.blackRect, self.overlay)
-    renderer:modulateOpacity(1)
-    drawTextCentered(self.tPause[1], renderer, w / 2, h * 0.38)
-    renderer:modulateOpacity(0.60 + 0.40 * math.sin(self.pauseT * 2.4))
-    drawTextCentered(self.tPause[2], renderer, w / 2, h * 0.53)
-    renderer:modulateOpacity(1)
-    drawTextCentered(self.tPause[3], renderer, w / 2, h * 0.62)
+    renderer:restore()
+    if self.pauseSub == "settings" then
+        drawSettingsPanel(self, renderer)
+    elseif self.pauseSub == "controls" then
+        drawControlsPanel(self, renderer)
+    else
+        drawTextCentered(self.tPause[1], renderer, w / 2, h * 0.21)
+        if self.nightmare then
+            drawTextCentered(makeText(self, "NIGHTMARE MODE ACTIVE", 20, Color.rgb(225, 78, 65)), renderer, w / 2, h * 0.28)
+        end
+        drawMenuButtons(self, renderer)
+    end
 end
 
 return UiMod

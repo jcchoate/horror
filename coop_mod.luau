@@ -259,6 +259,29 @@ function CoopMod.addWallSwitchBox(self: any, p: any, tag: string, ledTag: string
     OPS.addBox(self, p.x + 0.08, p.y + 0.14, p.z - 0.09, 0.06, 0.06, 0.06, MAT.led, 0, false, ledTag, fl)
 end
 
+function CoopMod.addPipeLeak(self: any, x: number, baseY: number, z: number, alongX: boolean, fl: number, sprayDx: number?, sprayDz: number?)
+    local MAT = OPS.MAT
+    local py = baseY + WALLH - 0.16
+    local len = 2.85
+    if alongX then
+        OPS.addBox(self, x, py, z, len, 0.09, 0.09, MAT.frame, 0, false, "", fl)
+        OPS.addBox(self, x - 0.12, py, z, 0.16, 0.14, 0.14, MAT.frame, 0, false, "", fl)
+        OPS.addBox(self, x + 0.12, py, z, 0.16, 0.14, 0.14, MAT.frame, 0, false, "", fl)
+    else
+        OPS.addBox(self, x, py, z, 0.09, 0.09, len, MAT.frame, 0, false, "", fl)
+        OPS.addBox(self, x, py, z - 0.12, 0.14, 0.14, 0.16, MAT.frame, 0, false, "", fl)
+        OPS.addBox(self, x, py, z + 0.12, 0.14, 0.14, 0.16, MAT.frame, 0, false, "", fl)
+    end
+    self.pipeLeaks[#self.pipeLeaks + 1] = {
+        pos = v3(x, py - 0.06, z),
+        dir = v3(sprayDx or 0, -1, sprayDz or 0),
+        floor = fl,
+        z = z,
+        hissT = 0,
+        seed = #self.pipeLeaks * 2.17 + 0.3,
+    }
+end
+
 function CoopMod.buildL3(self: any)
     local MAT = OPS.MAT
     local L3 = OPS.L3
@@ -369,6 +392,12 @@ function CoopMod.buildL3(self: any)
     L3.addGlowPickup(self, 19.5, fy + 0.56, 76.5,  1, "")
     L3.addGlowPickup(self, 37.5, fy + 0.14, 88.5,  1, "")
     L3.addGlowPickup(self, 43.5, fy + 0.14, 113.0, 1, "")
+
+    -- Overhead leaking corridor pipes (spraying mist/water droplets through light beams)
+    CoopMod.addPipeLeak(self, 28.5, fy, 45.0,  false, 3, 0.14, 0.06)
+    CoopMod.addPipeLeak(self, 16.5, fy, 70.5,  true,  3, -0.10, 0.12)
+    CoopMod.addPipeLeak(self, 40.5, fy, 88.5,  true,  3, 0.08, -0.14)
+    CoopMod.addPipeLeak(self, 28.5, fy, 102.0, false, 3, -0.12, 0.08)
 end
 
 function CoopMod.addFloor2LockKit(self: any, includeDualEscSw: boolean)
@@ -403,13 +432,20 @@ function CoopMod.addFloor2LockKit(self: any, includeDualEscSw: boolean)
     OPS.addBox(self, ws.x, FLOOR_H + 1.20, ws.z, 2.75, 0.10, 0.28, MAT.frame, 0, false, "wsChain", 2)
     OPS.addBox(self, ws.x, FLOOR_H + 1.06, ws.z + 0.16, 0.20, 0.26, 0.10, MAT.item, 2, false, "wsChain", 2)
 
-    local clBase = cl.x - 0.40
-    OPS.addBox(self, clBase, FLOOR_H + 1.10, cl.z - 0.66, 0.85, 2.20, 0.08, MAT.closet, 0, true, "", 2)
-    OPS.addBox(self, clBase, FLOOR_H + 1.10, cl.z + 0.66, 0.85, 2.20, 0.08, MAT.closet, 0, true, "", 2)
-    OPS.addBox(self, clBase, FLOOR_H + 2.16, cl.z, 0.85, 0.08, 1.40, MAT.closet, 0, false, "", 2)
+    -- Boarded Closet: recessed dark alcove + doorframe stiles + 6 staggered broken planks blocking view/reach
+    local clBase = cl.x - 0.42
+    OPS.addBox(self, clBase - 0.40, FLOOR_H + 1.10, cl.z, 0.08, 2.20, 1.40, MAT.frame, 0, true, "", 2)
+    OPS.addBox(self, clBase, FLOOR_H + 1.10, cl.z - 0.66, 0.88, 2.20, 0.08, MAT.closet, 0, true, "", 2)
+    OPS.addBox(self, clBase, FLOOR_H + 1.10, cl.z + 0.66, 0.88, 2.20, 0.08, MAT.closet, 0, true, "", 2)
+    OPS.addBox(self, clBase, FLOOR_H + 2.16, cl.z, 0.88, 0.08, 1.40, MAT.closet, 0, false, "", 2)
     OPS.addBox(self, clBase, FLOOR_H + 0.90, cl.z, 0.78, 0.06, 1.26, MAT.door, 0, false, "", 2)
-    OPS.addBox(self, cl.x - 0.01, FLOOR_H + 1.42, cl.z, 0.08, 0.20, 1.36, MAT.door, 0, true, "closetPlank", 2)
-    OPS.addBox(self, cl.x - 0.01, FLOOR_H + 0.82, cl.z, 0.08, 0.20, 1.36, MAT.door, 0, true, "closetPlank", 2)
+    OPS.addBox(self, cl.x - 0.02, FLOOR_H + 1.10, cl.z - 0.62, 0.09, 2.12, 0.09, MAT.door, 0, false, "", 2)
+    OPS.addBox(self, cl.x - 0.02, FLOOR_H + 1.10, cl.z + 0.62, 0.09, 2.12, 0.09, MAT.door, 0, false, "", 2)
+    local plankY = { 0.24, 0.56, 0.89, 1.23, 1.56, 1.90 }
+    local plankZ = { -0.07, 0.08, -0.05, 0.09, -0.06, 0.05 }
+    for pi = 1, 6 do
+        OPS.addBox(self, cl.x - 0.01 + (pi % 2) * 0.015, FLOOR_H + plankY[pi], cl.z + plankZ[pi], 0.07, 0.28, 1.32, MAT.door, pi, true, "closetPlank", 2)
+    end
 
     local sfCenterZ = sf.z - 0.42
     OPS.addBox(self, sf.x, FLOOR_H + 0.55, sfCenterZ - 0.44, 1.02, 1.10, 0.08, MAT.frame, 0, true, "", 2)
@@ -551,6 +587,13 @@ function CoopMod.buildF12(self: any)
     OPS.addIntDoor(self, 19.5, 7.5, false)
     OPS.addIntDoor(self, 19.5, 25.5, false)
 
+    -- Overhead leaking corridor pipes (Floors 1 & 2 Co-op)
+    CoopMod.addPipeLeak(self, 10.5, 0, 22.5, true, 1, 0.10, 0.08)
+    CoopMod.addPipeLeak(self, 28.5, 0, 19.5, true, 1, -0.12, 0.06)
+    CoopMod.addPipeLeak(self, 46.5, 0, 7.5,  false, 1, 0.06, 0.12)
+    CoopMod.addPipeLeak(self, 46.5, FLOOR_H, 16.5, true, 2, -0.08, -0.10)
+    CoopMod.addPipeLeak(self, 28.5, FLOOR_H, 22.5, true, 2, 0.10, -0.06)
+
     OPS.addLocker(self, 3.6, 27.0, 1, 0, 1)
     OPS.addLocker(self, 16.5, 3.6, 3, 0, 1)
     OPS.addLocker(self, 30.0, 15.6, 3, 0, 1)
@@ -585,7 +628,7 @@ function CoopMod.buildF12(self: any)
     OPS.addItem(self, 2, "BOLT CUTTERS", v3(31.8, 0.86, 30.2),           0.34, 0.08, 0.14, 1)
     OPS.addItem(self, 3, "POWER FUSE",   v3(46.5, 0.89, 25.2),           0.11, 0.15, 0.11, 1)
     OPS.addItem(self, 4, "CROWBAR",      v3(50.8, FLOOR_H + 0.86, 5.2),  0.46, 0.07, 0.10, 2)
-    OPS.addItem(self, 5, "SAFE KEY",     v3(21.45, FLOOR_H + 0.98, 10.5), 0.20, 0.06, 0.10, 2)
+    OPS.addItem(self, 5, "SAFE KEY",     v3(20.96, FLOOR_H + 0.98, 10.72), 0.20, 0.06, 0.10, 2)
     OPS.addItem(self, 6, "MASTER KEY",   v3(5.0,  FLOOR_H + 0.52, 3.65), 0.24, 0.06, 0.12, 2)
     OPS.addItem(self, 7, "UTILITY KEY",  v3(5.2,  FLOOR_H + 1.19, 24.5), 0.22, 0.06, 0.11, 2)
     OPS.addItem(self, 8, "PIPE WRENCH",  v3(13.5, FLOOR_H + 0.86, 5.2),  0.42, 0.07, 0.12, 2)
@@ -771,7 +814,7 @@ function CoopMod.syncVisualsFromFlags(self: any)
             else b.sx = if b.mat == MAT.frame then 2.75 else 0.20; b.sy = if b.mat == MAT.frame then 0.10 else 0.26; b.sz = if b.mat == MAT.frame then 0.28 else 0.10 end
         elseif b.tag == "closetPlank" then
             if self.puz.closetOpen then b.sx, b.sy, b.sz = 0.01, 0.01, 0.01; b.collide = false
-            else b.sx, b.sy, b.sz = 0.08, 0.20, 1.36; b.collide = true end
+            else b.sx, b.sy, b.sz = 0.07, 0.28, 1.32; b.collide = true end
         elseif b.tag == "l3ExitSign" then
             b.flag = if self.keycardsHeld >= cfg.keycardGoal then 3 else 2
         elseif string.sub(b.tag, 1, 9) == "l3ExitLed" then
@@ -859,11 +902,11 @@ function CoopMod.sendHostSnapshot(self: any)
         b2i(self.puz.l3ExitOpen or OPS.isSwitchActive(self, self.swExit[1])),
         b2i(self.puz.l3ExitOpen or OPS.isSwitchActive(self, self.swExit[2])),
         self.killerIdx :: number, self.deathVictim :: number)
-    local h3 = string.format("%.2f;%.2f;%.2f;%.3f;%.3f;%d;%d;%d;%d;%.2f;%.2f;%.2f;%d",
+    local h3 = string.format("%.2f;%.2f;%.2f;%.3f;%.3f;%d;%d;%d;%d;%.2f;%.2f;%.2f;%d;%d",
         self.pos.x :: number, self.pos.y :: number, self.pos.z :: number, self.yaw :: number, self.pitch :: number,
         b2i(self.flashOn), b2i(self.glowHolding),
         b2i(self.hidden), self.hiddenSlot :: number, self.walkBobAmp :: number, L3.playerWalkT :: number,
-        self.time :: number, self.partner.heldItem :: number)
+        self.time :: number, self.partner.heldItem :: number, b2i(self.nightmare))
     local head = h1 .. ";" .. h2 .. ";" .. h3
     local itParts: { string } = {}
     for _, it in self.items do
@@ -917,6 +960,7 @@ function CoopMod.applyIncoming(self: any, raw: string)
         p2.pitch = tonumber(f[6]) or p2.pitch
         p2.flashOn = (tonumber(f[7]) or 0) > 0.5
         p2.glowHolding = (tonumber(f[8]) or 0) > 0.5
+        local wasP2Hidden = p2.hidden
         p2.hidden = (tonumber(f[9]) or 0) > 0.5
         p2.hiddenSlot = math.floor(tonumber(f[10]) or -1)
         p2.walkAmp = tonumber(f[11]) or 0
@@ -929,6 +973,9 @@ function CoopMod.applyIncoming(self: any, raw: string)
             elseif cl.occupiedBy == 2 then
                 cl.occupiedBy = 0
             end
+        end
+        if not wasP2Hidden and p2.hidden and p2.hiddenSlot > 0 then
+            CoopMod.onPlayerEnteredHideSpot(self, p2.hiddenSlot, 2, p2.pos.x, p2.pos.y, p2.pos.z)
         end
         local aSeq = math.floor(tonumber(f[15]) or 0)
         if aSeq ~= self.lastGuestActSeq then
@@ -976,8 +1023,14 @@ function CoopMod.applyIncoming(self: any, raw: string)
             if br.on then brCount += 1 end
         end
         self.breakersOn = brCount
+        local wasSignOn = self.signOn
         self.doorUnlocked = (tonumber(h[5]) or 0) > 0.5
         self.signOn = self.doorUnlocked
+        if not wasSignOn and self.signOn and self.breakersOn >= self.cfg.breakerGoal then
+            self.powerSurgeT = 2.0
+            self.netWarnText = "POWER SURGE — FLOOR 1 LIGHTS ON (USE COVER!)"
+            self.netWarnT = 4.0
+        end
         self.doorOpen = (tonumber(h[6]) or 0) > 0.5
         CoopMod.decodePuzMask(self.puz, math.floor(tonumber(h[7]) or 0))
         local intMask = math.floor(tonumber(h[8]) or 0)
@@ -1014,6 +1067,9 @@ function CoopMod.applyIncoming(self: any, raw: string)
         p2.walkAmp = tonumber(h[30]) or 0
         p2.walkT = tonumber(h[31]) or 0
         self.heldItem = math.floor(tonumber(h[33]) or 0)
+        if #h >= 34 then
+            self.nightmare = (tonumber(h[34]) or 0) > 0.5
+        end
         for i, cl in self.closets do
             if p2.hidden and p2.hiddenSlot == i and cl.occupiedBy ~= 2 then
                 cl.occupiedBy = 1
@@ -1176,6 +1232,364 @@ function CoopMod.stepDualSwitches(self: any, _dt: number)
         syncLeds(self.swStair, "swStairLed", self.puz.swStairDone)
         syncLeds(self.swEscape, "swEscLed", self.puz.swEscapeDone)
         syncLeds(self.swExit, "swExitLed", self.puz.l3ExitOpen)
+    end
+end
+
+function CoopMod.lockerStandSpot(cl: any): (number, number)
+    return cl.pos.x - (cl.ox or 0) * 1.34, cl.pos.z - (cl.oz or 0) * 1.34
+end
+
+function CoopMod.onPlayerEnteredHideSpot(self: any, slot: number, actorId: number, px: number, py: number, pz: number)
+    local cl = self.closets[slot]
+    if cl == nil or self.netRole == "guest" then
+        return
+    end
+    local MSTATE = OPS.MSTATE
+    local L3 = OPS.L3
+    local dist2 = OPS.dist2
+    local cy = cl.pos.y
+    local ex = if cl.kind == "bench" then cl.exitPos else cl.prompt
+    local standX, standZ = CoopMod.lockerStandSpot(cl)
+    local keepIdx, keepD = 0, math.huge
+    local sawEnter: { [number]: boolean } = {}
+    for idx, m in self.monsters do
+        if m.pos.y < -5.0 then continue end
+        m.lightExposure = 0
+        local sameH = math.abs(m.pos.y - py) < 1.35
+        local dP = dist2(m.pos.x, m.pos.z, px, pz)
+        local losP = sameH and OPS.hasLineOfSight(self, m.pos.x, m.pos.z, px, pz, m.pos.y, py)
+        local saw = sameH and ((m.state == MSTATE.hunt and (losP or dP < 15.0))
+            or (m.state == MSTATE.investigate and losP and dP < 9.0))
+        sawEnter[idx] = saw
+        if saw or m.state == MSTATE.hunt or m.state == MSTATE.investigate then
+            local d = dist2(m.pos.x, m.pos.z, ex.x, ex.z)
+            if d < keepD then
+                keepD = d
+                keepIdx = idx
+            end
+        end
+    end
+    if keepIdx > 0 then
+        local km = self.monsters[keepIdx]
+        if cl.kind == "locker" and sawEnter[keepIdx] then
+            if actorId == 1 then self.seenEntering = true end
+            km.watchSlot = slot
+            km.watchHostile = true
+            km.target = v3(standX, cy, standZ)
+            km.stateT = 0
+            km.listenT = 0
+            km.listenMax = 5.5
+            km.state = if self.nightmare then MSTATE.hunt else MSTATE.investigate
+        elseif km.state == MSTATE.hunt then
+            km.state = MSTATE.investigate
+            km.target = v3(ex.x, cy, ex.z)
+            km.stateT = 0
+            km.listenT = 0
+            km.listenMax = 3.0
+        end
+    end
+    local svPos = self.mpos
+    for idx, m in self.monsters do
+        if m.pos.y < -5.0 or idx == keepIdx then continue end
+        if m.state == MSTATE.hunt or m.state == MSTATE.investigate or dist2(m.pos.x, m.pos.z, ex.x, ex.z) < 6.5 then
+            self.mpos = m.pos
+            local splitWp = OPS.pickWaypoint(self, 12.0, m.id)
+            m.state = MSTATE.patrol
+            m.target = splitWp
+            m.stateT = 0
+            m.listenT = 0
+            m.listenMax = 3.2
+            m.angle = 0
+            m.watchSlot = 0
+            m.watchHostile = false
+        end
+    end
+    self.mpos = svPos
+    if keepIdx > 0 and self.monsters[keepIdx] ~= nil then
+        L3.syncActiveMonster(self, self.monsters[keepIdx])
+    elseif self.mstate == MSTATE.hunt then
+        OPS.setMonsterState(self, MSTATE.investigate, v3(ex.x, cy, ex.z))
+    end
+end
+
+function CoopMod.stepMonsterLocker(self: any, _dt: number, m: any, idx: number): boolean
+    if m.watchSlot <= 0 then
+        return false
+    end
+    local MSTATE = OPS.MSTATE
+    local L3 = OPS.L3
+    local dist2 = OPS.dist2
+    local cl = self.closets[m.watchSlot]
+    if cl == nil or cl.kind ~= "locker" or math.abs(self.mpos.y - cl.pos.y) > 1.45 then
+        m.watchSlot = 0
+        m.watchHostile = false
+        return false
+    end
+    local sx, sz = CoopMod.lockerStandSpot(cl)
+    if self.nightmare and m.watchHostile then
+        if cl.occupiedBy == 0 then
+            m.watchSlot = 0
+            m.watchHostile = false
+            return false
+        end
+        self.mtarget = v3(sx, cl.pos.y, sz)
+        if dist2(self.mpos.x, self.mpos.z, sx, sz) < 1.05 then
+            local vic = cl.occupiedBy
+            cl.occupiedBy = 0
+            cl.doorAnim = 0
+            m.watchSlot = 0
+            m.watchHostile = false
+            if vic == 1 then
+                self.hidden = false
+                self.hiddenSlot = -1
+                self.pos = v3(cl.exitPos.x, cl.pos.y, cl.exitPos.z)
+            else
+                self.partner.hidden = false
+                self.partner.hiddenSlot = -1
+            end
+            OPS.playWorldSfx(self, "breakerClunk", cl.pos.x, cl.pos.y, cl.pos.z, 24, 1.0)
+            L3.saveActiveMonster(self, m)
+            OPS.triggerDeath(self, idx, vic)
+            return true
+        end
+    elseif self.mstate ~= MSTATE.peek and self.mstate ~= MSTATE.hunt then
+        self.mtarget = v3(sx, cl.pos.y, sz)
+        if dist2(self.mpos.x, self.mpos.z, sx, sz) < 1.25 then
+            OPS.setMonsterState(self, MSTATE.peek, v3(cl.pos.x, cl.pos.y, cl.pos.z))
+            m.listenMax = if m.watchHostile then (2.8 + math.random() * 1.1) else (2.3 + math.random() * 0.9)
+            OPS.playWorldSfx(self, "monBreath", sx, cl.pos.y, sz, 12, 0.72)
+        end
+    end
+    return false
+end
+
+function CoopMod.stepMonsterPatrolPeek(self: any, dt: number, m: any)
+    if m.watchSlot ~= 0 then
+        return
+    end
+    m.peekCd = math.max(0, m.peekCd - dt)
+    if m.peekCd > 0 then
+        return
+    end
+    local dist2 = OPS.dist2
+    local bestCli, bestCd = 0, 4.5
+    for cli, cl in self.closets do
+        if cl.kind == "locker" and math.abs(cl.pos.y - self.mpos.y) < 1.2 then
+            local sx, sz = CoopMod.lockerStandSpot(cl)
+            local cd = dist2(self.mpos.x, self.mpos.z, sx, sz)
+            if cd < bestCd then
+                bestCd = cd
+                bestCli = cli
+            end
+        end
+    end
+    m.peekCd = 13 + math.random() * 11
+    if bestCli > 0 then
+        local cl = self.closets[bestCli]
+        local chance = if cl.occupiedBy ~= 0 then 0.72 else 0.28
+        if math.random() < chance then
+            m.watchSlot = bestCli
+            m.watchHostile = false
+            local sx, sz = CoopMod.lockerStandSpot(cl)
+            self.mtarget = v3(sx, cl.pos.y, sz)
+            self.mstateT = 0
+        end
+    end
+end
+
+function CoopMod.getActionSpec(self: any, actorId: number, px: number, py: number, pz: number): (string, number, number, number, number, number)
+    if self.phase ~= OPS.PHASE.play or self.hidden then
+        return "", 0, 0, 0, 0, 0
+    end
+    local dist2, floorForY = OPS.dist2, OPS.floorForY
+    local escapeLocksCleared = OPS.escapeLocksCleared
+    local held = OPS.getHeld(self, actorId)
+    local pfl = floorForY(py)
+    local cfg = self.cfg
+    if pfl == 1 then
+        for i, br in self.breakers do
+            if not br.on and dist2(px, pz, br.pos.x, br.pos.z) < 1.65 then
+                return "breaker", 0.48, i, br.pos.x, br.pos.y, br.pos.z
+            end
+        end
+        if cfg.coop and self.doorUnlocked and not self.puz.swStairDone then
+            for k = 1, 2 do
+                local sp = cfg.swStair[k]
+                if sp ~= nil and dist2(px, pz, sp.x, sp.z) < 1.85 and not CoopMod.isSwitchActive(self, self.swStair[k]) then
+                    return "push", 0.44, k, sp.x, sp.y, sp.z
+                end
+            end
+        end
+        local dp = cfg.doorPos
+        if not self.doorOpen and self.doorUnlocked and (not cfg.coop or self.puz.swStairDone) and dist2(px, pz, dp.x, dp.z) < 2.1 then
+            return "push", 0.45, 0, dp.x, dp.y, dp.z
+        end
+    end
+    local fb = cfg.fuseBoxPos
+    if pfl == 2 and not self.puz.fuseInserted and dist2(px, pz, fb.x, fb.z) < 1.75 then
+        if not self.puz.fuseCoverOpen and held == 1 then
+            return "screwdriver", 1.36, 1, fb.x, fb.y, cfg.fuseWallZ
+        elseif self.puz.fuseCoverOpen and held == 3 then
+            return "push", 0.50, 0, fb.x, fb.y, cfg.fuseWallZ
+        end
+    end
+    local ws = cfg.wsDoorPos
+    if pfl == 2 and not self.puz.workshopUnlocked and held == 2 and dist2(px, pz, ws.x, ws.z) < 2.1 then
+        return "cut", 0.62, 0, ws.x, ws.y, ws.z
+    end
+    local clp = cfg.closetPos
+    if pfl == 2 and not self.puz.closetOpen and held == 4 and dist2(px, pz, clp.x, clp.z) < 1.9 then
+        return "crowbar", 0.80, 1, clp.x, FLOOR_H + 1.1, clp.z
+    end
+    local sfp = cfg.safePos
+    if pfl == 2 and not self.puz.safeOpen and held == 5 and dist2(px, pz, sfp.x, sfp.z) < 1.9 then
+        return "key", 0.58, 0, sfp.x, sfp.y, sfp.z
+    end
+    if cfg.coop and pfl == 2 and not self.puz.swEscapeDone and pz < cfg.f2SplitZ and escapeLocksCleared(self) == 4 then
+        for k = 1, 2 do
+            local sp = cfg.swEscape[k]
+            if sp ~= nil and dist2(px, pz, sp.x, sp.z) < 1.85 and not CoopMod.isSwitchActive(self, self.swEscape[k]) then
+                return "push", 0.44, k, sp.x, sp.y, sp.z
+            end
+        end
+    end
+    local ep = cfg.escapePos
+    if pfl == 2 and not self.puz.escapeOpen and dist2(px, pz, ep.x, ep.z) < 2.2 then
+        if not self.puz.escapeChainCut and held == 2 then
+            return "cut", 0.62, 0, ep.x, FLOOR_H + 1.15, ep.z
+        elseif not self.puz.escapePlanksRemoved and held == 4 then
+            return "crowbar", 0.80, 2, ep.x, FLOOR_H + 1.15, ep.z
+        elseif not self.puz.deadboltUnlocked and held == 6 then
+            return "key", 0.58, 0, cfg.escapeDeadboltPos.x, cfg.escapeDeadboltPos.y, cfg.escapeDeadboltPos.z
+        elseif escapeLocksCleared(self) == 4 and (not cfg.coop or self.puz.swEscapeDone) then
+            return "push", 0.48, 0, ep.x, ep.y, ep.z
+        end
+    end
+    if pfl == 2 and OPS.isL3Z(self, pz) then
+        local up, cp, vp, hp, xp = cfg.l3UtilityPos, cfg.l3CagePos, cfg.l3VentPos, cfg.l3HatchPos, cfg.l3ExitPos
+        if not self.puz.l3UtilityOpen and held == 7 and dist2(px, pz, up.x, up.z) < 2.1 then
+            return "key", 0.58, 0, up.x, up.y, up.z
+        elseif not self.puz.l3CageOpen and held == 2 and dist2(px, pz, cp.x, cp.z) < 2.1 then
+            return "cut", 0.62, 0, cp.x, cp.y, cp.z
+        elseif not self.puz.l3VentOpen and held == 1 and dist2(px, pz, vp.x, vp.z) < 2.1 then
+            return "screwdriver", 1.36, 2, vp.x, vp.y, vp.z
+        elseif not self.puz.l3HatchOpen and held == 8 and dist2(px, pz, hp.x, hp.z) < 2.1 then
+            return "wrench", 0.78, 0, hp.x, hp.y, hp.z
+        elseif cfg.coop and not self.puz.l3ExitOpen and self.keycardsHeld >= cfg.keycardGoal then
+            for k = 1, 2 do
+                local sp = cfg.swExit[k]
+                if sp ~= nil and dist2(px, pz, sp.x, sp.z) < 1.9 and not CoopMod.isSwitchActive(self, self.swExit[k]) then
+                    return "push", 0.48, k, sp.x, sp.y, sp.z
+                end
+            end
+        elseif not cfg.coop and not self.puz.l3ExitOpen and self.keycardsHeld >= cfg.keycardGoal and dist2(px, pz, xp.x, xp.z) < 2.3 then
+            return "push", 0.50, 0, xp.x, xp.y, xp.z
+        end
+    end
+    return "", 0, 0, 0, 0, 0
+end
+
+function CoopMod.triggerToolAction(self: any): boolean
+    if self.actKind ~= "" then
+        return true
+    end
+    local myId = if self.netRole == "guest" then 2 else 1
+    local kind, dur, sub, wx, wy, wz = CoopMod.getActionSpec(self, myId, self.pos.x, self.pos.y, self.pos.z)
+    if kind == "" then
+        return false
+    end
+    self.actKind = kind
+    self.actDur = dur
+    self.actT = 0
+    self.actSub = sub
+    self.actStepDone = 0
+    self.actFired = false
+    self.actPos = { x = wx, y = wy, z = wz }
+    if kind == "screwdriver" or kind == "key" or kind == "wrench" then
+        OPS.sfxAt(self, "flashClick", self.pos.x, self.pos.z, 8, 0.45, self.pos.y)
+    elseif kind == "cut" or kind == "breaker" then
+        OPS.sfxAt(self, "flashClick", self.pos.x, self.pos.z, 6, 0.35, self.pos.y)
+    end
+    return true
+end
+
+function CoopMod.stepToolAction(self: any, dt: number)
+    if self.actKind == "" then
+        return
+    end
+    if self.phase ~= OPS.PHASE.play or self.hidden
+        or OPS.dist2(self.pos.x, self.pos.z, self.actPos.x, self.actPos.z) > 2.9 then
+        if self.actKind == "breaker" and not self.actFired then
+            local br = self.breakers[self.actSub]
+            if br ~= nil and not br.on then
+                br.leverAnim = 0
+            end
+        end
+        self.actKind = ""
+        self.actT = 0
+        self.actDur = 0
+        return
+    end
+    self.actT += dt
+    local p = self.actT / math.max(self.actDur, 0.01)
+    if self.actKind == "breaker" then
+        local br = self.breakers[self.actSub]
+        if br ~= nil and not br.on then
+            local throw = math.max(0, math.min(1, (p - 0.28) / 0.44))
+            br.leverAnim = throw * throw * (3 - 2 * throw)
+        end
+        if not self.actFired and p >= 0.72 then
+            self.actFired = true
+            OPS.interact(self)
+        end
+    elseif self.actKind == "screwdriver" then
+        local q = math.min(4, math.floor(p * 4) + 1)
+        if q > self.actStepDone then
+            for step = self.actStepDone + 1, q do
+                if step >= 2 then
+                    local bit = bit32.lshift(1, step - 2)
+                    if self.actSub == 1 then
+                        self.fuseScrewMask = bit32.band(self.fuseScrewMask, bit32.bnot(bit))
+                    else
+                        self.ventScrewMask = bit32.band(self.ventScrewMask, bit32.bnot(bit))
+                    end
+                    OPS.sfxAt(self, "flashClick", self.actPos.x, self.actPos.z, 10, 0.55, self.actPos.y)
+                end
+            end
+            self.actStepDone = q
+        end
+        if not self.actFired and p >= 0.94 then
+            self.actFired = true
+            if self.actSub == 1 then self.fuseScrewMask = 0 else self.ventScrewMask = 0 end
+            OPS.interact(self)
+        end
+    elseif self.actKind == "crowbar" then
+        if self.actStepDone == 0 and p >= 0.36 then
+            self.actStepDone = 1
+            OPS.sfxAt(self, "crunch", self.actPos.x, self.actPos.z, 16, 0.55, self.actPos.y)
+            if self.actSub == 1 then
+                for _, b in self.boxes do
+                    if b.tag == "closetPlank" and b.flag >= 4 then
+                        b.sx, b.sy, b.sz = 0.01, 0.01, 0.01
+                        b.collide = false
+                    end
+                end
+            end
+        end
+        if not self.actFired and p >= 0.82 then
+            self.actFired = true
+            OPS.interact(self)
+        end
+    else
+        if not self.actFired and p >= 0.72 then
+            self.actFired = true
+            OPS.interact(self)
+        end
+    end
+    if self.actT >= self.actDur then
+        self.actKind = ""
+        self.actT = 0
+        self.actDur = 0
     end
 end
 
@@ -1392,7 +1806,7 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
             if act then
                 self.puz.escapeOpen = true
                 self.cpDoorOpen = true
-                if self.checkpointLevel < 3 then
+                if not self.nightmare and self.checkpointLevel < 3 then
                     self.checkpointLevel = 3
                     self.cpNoticeT = 3.2
                 end
@@ -1516,6 +1930,7 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
                 if act then
                     kc.taken = true
                     self.keycardsHeld += 1
+                    if actorId == 1 then OPS.triggerGrab(self) end
                     OPS.playWorldSfx(self, "flashClick", kc.pos.x, FLOOR_H, kc.pos.z, 8, 0.7)
                     local ledTag = "l3ExitLed" .. tostring(self.keycardsHeld)
                     for _, bx in self.boxes do
@@ -1534,6 +1949,7 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
                 if act then
                     gp.taken = true
                     self.glowSticks += gp.count
+                    if actorId == 1 then OPS.triggerGrab(self) end
                     OPS.playWorldSfx(self, "flashClick", gp.pos.x, FLOOR_H, gp.pos.z, 8, 0.65)
                 end
                 return if gp.count > 1 then "[E] TAKE GLOWSTICK PACK (x5)" else "[E] TAKE GLOWSTICK", "green"
@@ -1554,7 +1970,10 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
         end
     end
     if bestIt ~= nil then
-        if act then OPS.pickUpItemFor(self, actorId, bestIt, px, py, pz, yaw) end
+        if act then
+            if actorId == 1 then OPS.triggerGrab(self) end
+            OPS.pickUpItemFor(self, actorId, bestIt, px, py, pz, yaw)
+        end
         if held == 0 then
             return "[E] TAKE " .. bestIt.name, "green"
         else
@@ -1594,6 +2013,197 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
     end
 
     return "", ""
+end
+
+local FX_MAX_VERTS = 4096
+local FX_STRIDE = 32
+local CONE_COS_IN = math.cos(math.rad(7.5))
+local CONE_COS_OUT = math.cos(math.rad(21))
+local ATT_IN = 3.5
+local ATT_OUT = 25.0
+
+local function clampFX(x: number, a: number, b: number): number
+    return if x < a then a elseif x > b then b else x
+end
+local function lerpFX(a: number, b: number, t: number): number
+    return a + (b - a) * t
+end
+local function smoothstepFX(a: number, b: number, x: number): number
+    local t = clampFX((x - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
+end
+
+-- Emit hardware depth-tested volumetric beam shafts, drifting dust motes & leaking pipe mist/spray
+function CoopMod.emitSceneFX(self: any, eye: any, fwd: any, right: any, up: any,
+    flash: boolean, flicker: number, myHitDist: number,
+    p2ShowFlash: boolean, p2Eye: any, p2Fwd: any, p2HitDist: number, p2Flick: number, f1EmAmt: number)
+    local st = self.fxStag
+    local nVerts = self.fxVerts
+
+    local function pushTriVert(vx: number, vy: number, vz: number, u: number, v: number, kind: number, alpha: number, seed: number)
+        if nVerts >= FX_MAX_VERTS then return end
+        local off = nVerts * FX_STRIDE
+        Vector.xyz(vx, vy, vz):writeVec4(st, off, u)
+        Vector.xyz(v, kind, alpha):writeVec4(st, off + 16, seed)
+        nVerts += 1
+    end
+
+    local function pushBillboard(cx: number, cy: number, cz: number, radW: number, radH: number, kind: number, alpha: number, seed: number)
+        if nVerts + 6 > FX_MAX_VERTS then return end
+        local rx, ry, rz = right.x * radW, right.y * radW, right.z * radW
+        local ux, uy, uz = up.x * radH, up.y * radH, up.z * radH
+        pushTriVert(cx - rx - ux, cy - ry - uy, cz - rz - uz, -1, -1, kind, alpha, seed)
+        pushTriVert(cx + rx - ux, cy + ry - uy, cz + rz - uz,  1, -1, kind, alpha, seed)
+        pushTriVert(cx + rx + ux, cy + ry + uy, cz + rz + uz,  1,  1, kind, alpha, seed)
+        pushTriVert(cx - rx - ux, cy - ry - uy, cz - rz - uz, -1, -1, kind, alpha, seed)
+        pushTriVert(cx + rx + ux, cy + ry + uy, cz + rz + uz,  1,  1, kind, alpha, seed)
+        pushTriVert(cx - rx + ux, cy - ry + uy, cz - rz + uz, -1,  1, kind, alpha, seed)
+    end
+
+    local function emitBeamRibbon(ox: number, oy: number, oz: number, bdx: number, bdy: number, bdz: number,
+        startD: number, hitD: number, r0: number, r1: number, gain: number, seed: number)
+        if hitD <= startD + 0.15 or nVerts + 36 > FX_MAX_VERTS then return end
+        local segs = 6
+        local px0, py0, pz0 = ox + bdx * startD, oy + bdy * startD, oz + bdz * startD
+        local vx0, vy0, vz0 = eye.x - px0, eye.y - py0, eye.z - pz0
+        local sx0, sy0, sz0 = vy0 * bdz - vz0 * bdy, vz0 * bdx - vx0 * bdz, vx0 * bdy - vy0 * bdx
+        local sm0 = math.sqrt(sx0 * sx0 + sy0 * sy0 + sz0 * sz0)
+        if sm0 < 1e-4 then sx0, sy0, sz0 = right.x, right.y, right.z else local inv = 1 / sm0; sx0, sy0, sz0 = sx0 * inv, sy0 * inv, sz0 * inv end
+        local t0 = 0
+        for s = 1, segs do
+            local t1 = s / segs
+            local d1 = lerpFX(startD, hitD, t1)
+            local px1, py1, pz1 = ox + bdx * d1, oy + bdy * d1, oz + bdz * d1
+            local vx1, vy1, vz1 = eye.x - px1, eye.y - py1, eye.z - pz1
+            local sx1, sy1, sz1 = vy1 * bdz - vz1 * bdy, vz1 * bdx - vx1 * bdz, vx1 * bdy - vy1 * bdx
+            local sm1 = math.sqrt(sx1 * sx1 + sy1 * sy1 + sz1 * sz1)
+            if sm1 < 1e-4 then sx1, sy1, sz1 = right.x, right.y, right.z else local inv = 1 / sm1; sx1, sy1, sz1 = sx1 * inv, sy1 * inv, sz1 * inv end
+            local hw0, hw1 = lerpFX(r0, r1, t0), lerpFX(r0, r1, t1)
+            pushTriVert(px0 - sx0 * hw0, py0 - sy0 * hw0, pz0 - sz0 * hw0, -1, t0, 0, gain, seed)
+            pushTriVert(px0 + sx0 * hw0, py0 + sy0 * hw0, pz0 + sz0 * hw0,  1, t0, 0, gain, seed)
+            pushTriVert(px1 + sx1 * hw1, py1 + sy1 * hw1, pz1 + sz1 * hw1,  1, t1, 0, gain, seed)
+            pushTriVert(px0 - sx0 * hw0, py0 - sy0 * hw0, pz0 - sz0 * hw0, -1, t0, 0, gain, seed)
+            pushTriVert(px1 + sx1 * hw1, py1 + sy1 * hw1, pz1 + sz1 * hw1,  1, t1, 0, gain, seed)
+            pushTriVert(px1 - sx1 * hw1, py1 - sy1 * hw1, pz1 - sz1 * hw1, -1, t1, 0, gain, seed)
+            px0, py0, pz0, sx0, sy0, sz0, t0 = px1, py1, pz1, sx1, sy1, sz1, t1
+        end
+    end
+
+    if flash and not self.hidden then
+        local lensX = eye.x - right.x * 0.14 - up.x * 0.11 + fwd.x * 0.26
+        local lensY = eye.y - right.y * 0.14 - up.y * 0.11 + fwd.y * 0.26
+        local lensZ = eye.z - right.z * 0.14 - up.z * 0.11 + fwd.z * 0.26
+        local aimD = math.min(myHitDist, 23.0)
+        local ax, ay, az = eye.x + fwd.x * aimD - lensX, eye.y + fwd.y * aimD - lensY, eye.z + fwd.z * aimD - lensZ
+        local am = math.max(0.01, math.sqrt(ax * ax + ay * ay + az * az))
+        local bdx, bdy, bdz = ax / am, ay / am, az / am
+        emitBeamRibbon(lensX, lensY, lensZ, bdx, bdy, bdz, 0.08, am, 0.06, 0.06 + am * 0.34, 0.052 * flicker, 0.4)
+        emitBeamRibbon(lensX, lensY, lensZ, bdx, bdy, bdz, 0.08, am, 0.038, 0.038 + am * 0.17, 0.048 * flicker, 1.7)
+        emitBeamRibbon(lensX, lensY, lensZ, bdx, bdy, bdz, 0.08, am, 0.020, 0.020 + am * 0.08, 0.036 * flicker, 2.9)
+    end
+    if p2ShowFlash then
+        local pAim = math.min(p2HitDist, 23.0)
+        emitBeamRibbon(p2Eye.x, p2Eye.y, p2Eye.z, p2Fwd.x, p2Fwd.y, p2Fwd.z, 0.16, pAim, 0.07, 0.07 + pAim * 0.34, 0.12 * p2Flick, 2.3)
+        emitBeamRibbon(p2Eye.x, p2Eye.y, p2Eye.z, p2Fwd.x, p2Fwd.y, p2Fwd.z, 0.16, pAim, 0.035, 0.035 + pAim * 0.16, 0.09 * p2Flick, 3.1)
+    end
+
+    local function evalPtLight(wx: number, wy: number, wz: number): (number, number)
+        local bAmt, gAmt = 0, 0
+        if flash then
+            local vx, vy, vz = wx - eye.x, wy - eye.y, wz - eye.z
+            local d = math.sqrt(vx * vx + vy * vy + vz * vz)
+            if d > 0.35 and d <= math.min(myHitDist + 0.4, 22.0) then
+                local dot = (vx * fwd.x + vy * fwd.y + vz * fwd.z) / d
+                if dot > CONE_COS_OUT then
+                    local cone = smoothstepFX(CONE_COS_OUT, CONE_COS_IN, dot)
+                    local att = 1 - smoothstepFX(ATT_IN, ATT_OUT, d)
+                    bAmt = math.max(bAmt, (0.32 + 0.68 * cone) * att * flicker)
+                end
+            end
+        end
+        if p2ShowFlash then
+            local vx, vy, vz = wx - p2Eye.x, wy - p2Eye.y, wz - p2Eye.z
+            local d = math.sqrt(vx * vx + vy * vy + vz * vz)
+            if d > 0.25 and d <= math.min(p2HitDist + 0.4, 22.0) then
+                local dot = (vx * p2Fwd.x + vy * p2Fwd.y + vz * p2Fwd.z) / d
+                if dot > CONE_COS_OUT then
+                    local cone = smoothstepFX(CONE_COS_OUT, CONE_COS_IN, dot)
+                    local att = 1 - smoothstepFX(ATT_IN, ATT_OUT, d)
+                    bAmt = math.max(bAmt, (0.32 + 0.68 * cone) * att * p2Flick)
+                end
+            end
+        end
+        for _, lg in self.liveGlows do
+            if lg.life > 0 then
+                local gx, gy, gz = lg.pos.x - wx, lg.pos.y - wy, lg.pos.z - wz
+                local gd = math.sqrt(gx * gx + gy * gy + gz * gz)
+                if gd < 5.5 then
+                    gAmt = math.max(gAmt, (lg.life / lg.maxLife) * (1 - smoothstepFX(0.3, 5.5, gd)))
+                end
+            end
+        end
+        if f1EmAmt > 0.01 and wy < 3.35 then
+            bAmt = math.max(bAmt, 0.22 * math.min(f1EmAmt, 1.0))
+        end
+        return bAmt, gAmt
+    end
+
+    local tNow = self.time
+    local L3 = OPS.L3
+    for _, pl in self.pipeLeaks do
+        if not L3.showFloor(self, pl.floor, pl.z) then continue end
+        local dxp, dyp, dzp = pl.pos.x - eye.x, pl.pos.y - eye.y, pl.pos.z - eye.z
+        local dSq = dxp * dxp + dyp * dyp + dzp * dzp
+        if dSq > 380 or (dxp * fwd.x + dyp * fwd.y + dzp * fwd.z) < -1.8 then continue end
+        local flBase = if pl.floor == 1 then 0.08 else FLOOR_H + 0.06
+        for k = 1, 24 do
+            local phase = (tNow * 1.45 + pl.seed + k / 24) % 1
+            local s1 = math.sin(k * 12.9898 + pl.seed * 7.3)
+            local s2 = math.cos(k * 78.233 + pl.seed * 3.1)
+            local px = pl.pos.x + (pl.dir.x + s1 * 0.30) * phase
+            local py = math.max(flBase, pl.pos.y - 0.25 * phase - 2.45 * phase * phase)
+            local pz = pl.pos.z + (pl.dir.z + s2 * 0.30) * phase
+            local bl = evalPtLight(px, py, pz)
+            local amp = (0.12 + 0.52 * bl) * (1 - phase * 0.38) * math.min(1, phase * 5.0)
+            local r = lerpFX(0.024, 0.062, phase)
+            pushBillboard(px, py, pz, r, r * lerpFX(2.2, 1.15, phase), 2, amp, if phase < 0.45 then 0.85 else 0.25)
+        end
+    end
+
+    local hasAnyLight = flash or p2ShowFlash or (#self.liveGlows > 0) or (f1EmAmt > 0.01 and eye.y < 3.4)
+    if hasAnyLight then
+        local cSize = 1.8
+        local gx0 = math.floor(eye.x / cSize)
+        local gz0 = math.floor(eye.z / cSize)
+        local flLo = if eye.y < 3.2 then 0.25 else FLOOR_H + 0.25
+        for gx = gx0 - 6, gx0 + 6 do
+            for gz = gz0 - 6, gz0 + 6 do
+                local cx, cz = (gx + 0.5) * cSize, (gz + 0.5) * cSize
+                local dvx, dvz = cx - eye.x, cz - eye.z
+                if dvx * dvx + dvz * dvz > 165 then continue end
+                if (dvx * fwd.x + dvz * fwd.z) < -1.5 and not p2ShowFlash then continue end
+                for m = 1, 3 do
+                    local h1 = ((gx * 73.1 + gz * 139.7 + m * 41.3) % 1)
+                    if h1 < 0 then h1 += 1 end
+                    local h2 = ((gx * 19.3 + gz * 89.1 + m * 67.9) % 1)
+                    if h2 < 0 then h2 += 1 end
+                    local h3 = ((gx * 47.7 + gz * 29.3 + m * 17.1) % 1)
+                    if h3 < 0 then h3 += 1 end
+                    local mx = gx * cSize + h1 * cSize + math.sin(tNow * 0.52 + h2 * 6.28) * 0.28
+                    local my = flLo + h3 * 2.55 + math.sin(tNow * 0.38 + h1 * 6.28) * 0.18
+                    local mz = gz * cSize + h2 * cSize + math.cos(tNow * 0.46 + h3 * 6.28) * 0.28
+                    local bl, gl = evalPtLight(mx, my, mz)
+                    local lum = math.max(bl, gl * 0.78)
+                    if lum > 0.05 then
+                        local kind = if gl * 0.78 > bl then 3 else 1
+                        local rad = 0.016 + 0.013 * h2
+                        pushBillboard(mx, my, mz, rad, rad, kind, clampFX(lum * 0.48, 0, 0.56), h1 + h2)
+                    end
+                end
+            end
+        end
+    end
+    self.fxVerts = nVerts
 end
 
 return CoopMod

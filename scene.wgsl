@@ -23,7 +23,7 @@
 // written from the script with Vector:writeVec4 — a pure-vec4 layout is what
 // keeps every value on the byte offset the script writes to.
 struct U {
-    eye: vec4<f32>,      // 0   (x, y, z, -)   camera position (world)
+    eye: vec4<f32>,      // 0   (x, y, z, brightness)   camera position + brightness multiplier
     fwd: vec4<f32>,      // 16  (x, y, z, -)   camera forward (unit)
     right: vec4<f32>,    // 32  (x, y, z, -)
     up: vec4<f32>,       // 48  (x, y, z, -)
@@ -34,9 +34,14 @@ struct U {
     secLights: array<vec4<f32>, 4>, // 288 (sx, sy, sz, seed) x 4 flickering wall security lights
     p2Eye: vec4<f32>,               // 352 (x, y, z, flashOn) partner light origin
     p2Fwd: vec4<f32>,               // 368 (dx, dy, dz, flicker) partner beam dir
+    fxMeta: vec4<f32>,              // 384 (f1EmergencyAmt, p2HitDist, myHitDist, 0)
 };
 
 @group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var pTexAlbedo: texture_2d<f32>;
+@group(0) @binding(2) var pTexNormal: texture_2d<f32>;
+@group(0) @binding(3) var pTexRough: texture_2d<f32>;
+@group(0) @binding(4) var pSamp: sampler;
 
 // material ids — must match MAT in game.luau
 const M_FLOOR = 0;
@@ -81,18 +86,18 @@ const ALBEDO = array<vec3<f32>, 18>(
 const MATABS = array<f32, 8>(1.0, 1.25, 0.70, 0.95, 1.0, 1.0, 1.0, 1.0);
 
 // the light (must match the constants in game.luau)
-const AMBIENT = 0.06;
-const BEAMGAIN = 2.6;
-const COS_IN = 0.98480775;     // cos(10 deg) — bright core of the beam
-const COS_OUT = 0.8660254;     // cos(30 deg) — soft edge of the beam
-const COS_SPILL = 0.64278761;  // cos(50 deg) — dim spill past the edge
-const ATT_IN = 2.5;            // full strength out to here (m)
-const ATT_OUT = 11.0;          // ... faded to nothing by here (m)
-const FOGD = 0.22;             // exponential distance fog density
+const AMBIENT = 0.055;
+const BEAMGAIN = 3.2;
+const COS_IN = 0.99144486;     // cos(7.5 deg) — tight tactical beam core
+const COS_OUT = 0.93358043;    // cos(21 deg) — clear beam edge
+const COS_SPILL = 0.74314483;  // cos(42 deg) — faint outer lens spill
+const ATT_IN = 3.5;            // full strength out to here (m)
+const ATT_OUT = 25.0;          // long throw distance down halls (m)
+const FOGD = 0.13;             // exponential distance fog density
 
 // projection planes (must match NEAR / FARP in game.luau)
 const PN = 0.05;
-const PF = 32.0;
+const PF = 38.0;
 const PNA = PF / (PF - PN);
 const PNB = -(PF * PN) / (PF - PN);
 
@@ -245,18 +250,31 @@ fn evalSurface(mi: i32, flag: f32, wp: vec3<f32>, n: vec3<f32>, luv: vec2<f32>, 
 
     if (mi == M_FLOOR) {
         if (flag >= 1.5) {
-            // Level 3 shallow flooded floor: submerged dark tiled concrete with animated water ripples & wet sheen
+            // Level 3 shallow flooded floor: Puddled-Mud-with-Moss PBR textures + animated standing water ripples
             let t = u.p0.w;
+            let tileUv = uv / 5.5;
+            let texCol = textureSampleLevel(pTexAlbedo, pSamp, tileUv, 0.0).rgb;
+            let rough = textureSampleLevel(pTexRough, pSamp, tileUv, 0.0).r;
+            let nSample = textureSampleLevel(pTexNormal, pSamp, tileUv, 0.0).xy * 2.0 - 1.0;
+
+            let waterMask = 1.0 - smoothstep(0.10, 0.34, rough);
+            let wetShore = 1.0 - smoothstep(0.24, 0.56, rough);
+
             let wave1 = sin(uv.x * 5.2 + t * 1.45 + vnoise(uv * 1.7) * 2.5);
             let wave2 = cos(uv.y * 4.8 - t * 1.15 + vnoise(uv * 2.3 + 5.1) * 2.5);
             let rip = (wave1 * wave2) * 0.5 + (vnoise(uv * 4.2 + vec2<f32>(t * 0.18, -t * 0.12)) - 0.5);
-            let tileF = fract(uv / 0.90);
-            let seam = 1.0 - smoothstep(0.0, 0.024, min(min(tileF.x, 1.0 - tileF.x), min(tileF.y, 1.0 - tileF.y)));
-            let muck = fbm3(uv * 0.85);
-            out.tint = vec3<f32>(0.42, 0.48, 0.46) * (0.85 + 0.30 * muck) * (1.0 - seam * 0.18) + vec3<f32>(0.04, 0.06, 0.05) * max(rip, 0.0);
-            out.bump = vec2<f32>(wave1 * 0.22 + rip * 0.12, wave2 * 0.22 - rip * 0.12) * hiFade;
-            out.specPow = 52.0;
-            out.specAmp = 0.68;
+
+            let bankCol = texCol * mix(0.86, 0.56, wetShore);
+            let waterCol = mix(texCol * 0.42, vec3<f32>(0.09, 0.14, 0.13), 0.55)
+                + vec3<f32>(0.035, 0.055, 0.05) * max(rip, 0.0);
+            let surfCol = mix(bankCol, waterCol, waterMask);
+
+            out.tint = surfCol / max(ALBEDO[M_FLOOR], vec3<f32>(0.05));
+            let mudBump = nSample * 0.38;
+            let waterBump = vec2<f32>(wave1 * 0.14 + rip * 0.08, wave2 * 0.14 - rip * 0.08);
+            out.bump = mix(mudBump, waterBump, waterMask) * hiFade;
+            out.specPow = mix(22.0, 96.0, waterMask);
+            out.specAmp = mix(0.24, 0.92, waterMask);
             return out;
         }
         // Commercial office carpet tiles (0.75 m squares) with alternating fiber nap direction
@@ -633,13 +651,33 @@ fn evalPartnerBeam(wp: vec3<f32>, n: vec3<f32>, attFar: f32, wrapAmt: f32) -> f3
     if (pd > attFar) {
         return 0.0;
     }
+    let hitMax = select(attFar, min(attFar, u.fxMeta.y + 1.0), u.fxMeta.y > 0.1);
+    if (pd > hitMax) {
+        return 0.0;
+    }
+    let wallFade = 1.0 - smoothstep(max(0.1, hitMax - 0.85), hitMax, pd);
     let pL = pv / pd;
     let dotf = dot(normalize(u.p2Fwd.xyz), pL);
     let core = smoothstep(COS_OUT, COS_IN, dotf);
     let cone = core + 0.3 * (1.0 - core) * smoothstep(COS_SPILL, COS_OUT, dotf);
     let att = 1.0 - smoothstep(ATT_IN, attFar, pd);
     let wrap = clamp((-dot(n, pL) + wrapAmt) / (1.0 + wrapAmt), 0.0, 1.0);
-    return BEAMGAIN * 0.92 * cone * att * u.p2Fwd.w * (0.22 + 0.78 * wrap);
+    return BEAMGAIN * 0.95 * cone * att * wallFade * u.p2Fwd.w * (0.22 + 0.78 * wrap);
+}
+
+// Floor 1 permanent dim emergency fluorescent power after all breakers are thrown
+fn evalFloor1Emergency(wp: vec3<f32>, n: vec3<f32>, twoSided: bool) -> vec3<f32> {
+    let em = u.fxMeta.x;
+    if (em <= 0.005 || wp.y > 3.35 || wp.y < -0.5) {
+        return vec3<f32>(0.0);
+    }
+    let cell = fract(wp.xz / 6.0) - 0.5;
+    let dCell = length(cell * 6.0);
+    let pool = 1.0 - smoothstep(0.6, 3.8, dCell);
+    let hum = 0.90 + 0.10 * sin(u.p0.w * 29.0 + floor(wp.x / 6.0) * 3.1 + floor(wp.z / 6.0) * 5.7);
+    let ndUp = select(clamp(0.56 + 0.44 * max(n.y, -0.15) + 0.22 * (1.0 - abs(n.y)), 0.34, 1.0), 0.85, twoSided);
+    let fill = (0.46 + 0.72 * pool) * em * hum * ndUp;
+    return vec3<f32>(0.78, 0.86, 0.74) * fill;
 }
 
 @fragment
@@ -683,9 +721,17 @@ fn fsO(v: VOut) -> @location(0) vec4<f32> {
     var ambM = 1.0;
     if (mi < 8) { ambM = MATABS[mi]; }
     // Subtle dark-adaptation close to the player when the flashlight is off (e.g. hiding under a bench)
-    let darkAdapt = select(0.0, 0.075 * (1.0 - smoothstep(1.5, 5.5, d)), u.p1.x < 0.5);
+    let darkAdapt = select(0.0, 0.055 * (1.0 - smoothstep(1.2, 4.5, d)), u.p1.x < 0.5);
     let amb = (AMBIENT * ambM + darkAdapt) * (1.0 + 0.18 * nBump.y);
-    let brGlow = evalBreakerGlow(v.wp, nBump, false);
+    var emTube = vec3<f32>(0.0);
+    if (mi == M_CEILING && u.fxMeta.x > 0.005 && v.wp.y < 3.35 && v.normal.y < -0.5) {
+        let cf = abs(fract(v.wp.xz / 6.0) - 0.5) * 6.0;
+        if (cf.x < 0.42 && cf.y < 0.12) {
+            let hum = 0.88 + 0.12 * sin(u.p0.w * 37.0 + floor(v.wp.x / 6.0) * 2.3);
+            emTube = vec3<f32>(0.80, 0.92, 0.78) * (1.15 * u.fxMeta.x * hum);
+        }
+    }
+    let brGlow = evalBreakerGlow(v.wp, nBump, false) + evalFloor1Emergency(v.wp, nBump, false);
     let fog = exp(-FOGD * d);
     // Subtle metallic sheen on pickup tools/keys + warm foreground lighting ONLY for held viewmodel distance (< 0.90m)
     let itemSheen = select(0.0, 0.14 * (1.0 - smoothstep(1.5, 6.5, d)), mi == M_ITEM);
@@ -709,8 +755,9 @@ fn fsO(v: VOut) -> @location(0) vec4<f32> {
             fgFill = sssTint * fLight;
         }
     }
+    let bri = select(1.0, clamp(u.eye.w, 0.50, 1.90), u.eye.w > 0.01);
     let lit = ALBEDO[mi] * ((vec3<f32>(amb + beam + itemSheen) + fgFill + brGlow) * fog) * surf.tint;
-    let c = lit + vec3<f32>(specTerm * fog) + surf.emissive * fog;
+    let c = (lit + vec3<f32>(specTerm * fog) + (surf.emissive + emTube) * fog) * bri;
     return vec4<f32>(c, 1.0);
 }
 
@@ -821,16 +868,16 @@ fn fsM(v: WMOut) -> @location(0) vec4<f32> {
         let core = smoothstep(COS_OUT, COS_IN, dotf);
         let cone = core + 0.3 * (1.0 - core) * smoothstep(COS_SPILL, COS_OUT, dotf);
         // Flashlight reaches smoothly down dark corridors so the figure emerges naturally out of fog
-        let att = 1.0 - smoothstep(ATT_IN, 21.0, d);
+        let att = 1.0 - smoothstep(ATT_IN, ATT_OUT, d);
         let wrap = clamp((-dot(n, L) + 0.18) / 1.18, 0.0, 1.0);
         beam = BEAMGAIN * cone * att * u.p1.y * (0.20 + 0.80 * wrap);
         spec = pow(max(ndv, 0.001), 14.0) * 0.34 * cone * att * u.p1.y;
     }
-    beam += evalPartnerBeam(v.wp, n, 21.0, 0.18);
+    beam += evalPartnerBeam(v.wp, n, ATT_OUT, 0.18);
     let scare = clamp(wu.rotMisc.w, 0.0, 1.0);
-    let darkAdapt = select(0.0, 0.075 * (1.0 - smoothstep(1.5, 5.5, d)), u.p1.x < 0.5);
+    let darkAdapt = select(0.0, 0.055 * (1.0 - smoothstep(1.2, 4.5, d)), u.p1.x < 0.5);
     let amb = (AMBIENT * 0.90 + darkAdapt) * (1.0 + 0.18 * n.y);
-    let brGlow = evalBreakerGlow(v.wp, n, true);
+    let brGlow = evalBreakerGlow(v.wp, n, true) + evalFloor1Emergency(v.wp, n, true);
     let fog = exp(-FOGD * d);
 
     // Keep natural human/flesh texture colors, or paler bleached corpse tint for Monster #2
@@ -839,7 +886,8 @@ fn fsM(v: WMOut) -> @location(0) vec4<f32> {
     let paleTex = mix(tex, vec3<f32>(luma * 1.18 + 0.11), 0.56);
     let wraithCol = mix(tex * vec3<f32>(0.88, 0.85, 0.84), paleTex * vec3<f32>(0.96, 1.00, 1.03), pale);
     let lit = wraithCol * ((vec3<f32>(amb + beam) + brGlow) * fog + vec3<f32>(scare * 0.95));
-    let c = lit + vec3<f32>(spec * fog);
+    let bri = select(1.0, clamp(u.eye.w, 0.50, 1.90), u.eye.w > 0.01);
+    let c = (lit + vec3<f32>(spec * fog)) * bri;
     return vec4<f32>(c, 1.0);
 }
 
@@ -863,9 +911,9 @@ fn fsP(v: WMOut) -> @location(0) vec4<f32> {
         spec = pow(max(ndv, 0.001), 16.0) * 0.14 * cone * att * u.p1.y;
     }
     beam += evalPartnerBeam(v.wp, n, ATT_OUT, 0.12);
-    let darkAdapt = select(0.0, 0.11 * (1.0 - smoothstep(1.5, 5.5, d)), u.p1.x < 0.5);
+    let darkAdapt = select(0.0, 0.095 * (1.0 - smoothstep(1.2, 4.8, d)), u.p1.x < 0.5);
     let amb = (AMBIENT * 0.95 + darkAdapt) * (1.0 + 0.18 * n.y);
-    let brGlow = evalBreakerGlow(v.wp, n, false);
+    let brGlow = evalBreakerGlow(v.wp, n, false) + evalFloor1Emergency(v.wp, n, false);
     let fog = exp(-FOGD * d);
 
     // Subtle foreground bounce light on hands/clothes near camera, especially when holding active flashlight
@@ -874,7 +922,8 @@ fn fsP(v: WMOut) -> @location(0) vec4<f32> {
     let fres = pow(max(1.0 - ndv, 0.001), 2.8) * 0.16;
     let fgAmt = select(0.14 * wrap + fres, (0.26 + 0.32 * wrap + fres) * u.p1.y, u.p1.x > 0.5) * nearFade;
     let lit = tex * ((vec3<f32>(amb + beam + fgAmt) + brGlow) * fog);
-    let c = lit + vec3<f32>(spec * fog);
+    let bri = select(1.0, clamp(u.eye.w, 0.50, 1.90), u.eye.w > 0.01);
+    let c = (lit + vec3<f32>(spec * fog)) * bri;
     return vec4<f32>(c, 1.0);
 }
 
@@ -927,5 +976,74 @@ fn fsS(v: ShroudOut) -> @location(0) vec4<f32> {
     let distDensity = mix(0.92, 0.48, smoothstep(9.0, 2.8, d));
     let alpha = clamp(radial * headClear * wisp * distDensity * (1.0 - clamp(scare, 0.0, 1.0)), 0.0, 0.94);
     return vec4<f32>(0.01, 0.008, 0.014, alpha);
+}
+
+// ---------------------------------------------------------------------------
+// Additive depth-tested volumetric flashlight shafts, dust motes & pipe spray
+// ---------------------------------------------------------------------------
+
+struct FXIn {
+    @location(0) pos_u: vec4<f32>, // xyz = world pos, w = u (-1..1 across width)
+    @location(1) misc: vec4<f32>,  // x = v (0..1 along shaft or -1..1), y = kind (0 beam, 1 dust, 2 spray, 3 glow-dust), z = alpha, w = seed
+};
+
+struct FXOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) info: vec4<f32>, // x = kind, y = alpha, z = worldDist, w = seed
+};
+
+@vertex
+fn vsFX(i: FXIn) -> FXOut {
+    var o: FXOut;
+    let rel = i.pos_u.xyz - u.eye.xyz;
+    let zc = dot(rel, u.fwd.xyz);
+    let xc = dot(rel, u.right.xyz);
+    let yc = dot(rel, u.up.xyz);
+    o.pos = vec4<f32>(xc * (2.0 * u.p0.x / u.p0.y), yc * (2.0 * u.p0.x / u.p0.z), PNA * zc + PNB, zc);
+    o.uv = vec2<f32>(i.pos_u.w, i.misc.x);
+    o.info = vec4<f32>(i.misc.y, i.misc.z, length(rel), i.misc.w);
+    return o;
+}
+
+@fragment
+fn fsFX(v: FXOut) -> @location(0) vec4<f32> {
+    let kind = i32(round(v.info.x));
+    let amp = v.info.y;
+    let d = v.info.z;
+    let seed = v.info.w;
+    let bri = select(1.0, clamp(u.eye.w, 0.50, 1.90), u.eye.w > 0.01);
+    let fog = exp(-FOGD * 0.72 * d);
+
+    if (kind == 0) {
+        // Volumetric beam ribbon: smooth across u (-1..1) and tapered downrange v (0..1)
+        let rEdge = max(0.0, 1.0 - abs(v.uv.x));
+        let coreProf = pow(rEdge, 2.1);
+        let nearFade = smoothstep(0.01, 0.11, v.uv.y);
+        let farFade = 1.0 - smoothstep(0.24, 1.0, v.uv.y);
+        let streak = 0.92 + 0.08 * sin(v.uv.y * 8.0 - u.p0.w * 1.1 + seed);
+        let a = coreProf * nearFade * farFade * amp * streak * fog;
+        let col = vec3<f32>(0.95, 0.93, 0.82) * bri;
+        return vec4<f32>(col, a);
+    }
+
+    if (kind == 2) {
+        // Leaking pipe water spray droplet / mist puff
+        let r2 = dot(v.uv, v.uv);
+        if (r2 > 1.0) { discard; }
+        let dropShape = exp(-r2 * mix(2.2, 3.6, seed));
+        let a = dropShape * amp * fog;
+        let col = mix(vec3<f32>(0.68, 0.84, 0.96), vec3<f32>(0.92, 0.97, 1.0), seed) * bri;
+        return vec4<f32>(col, a);
+    }
+
+    // kind == 1 (beam dust mote) or kind == 3 (emerald glowstick dust mote)
+    let r2 = dot(v.uv, v.uv);
+    if (r2 > 1.0) { discard; }
+    let mote = exp(-r2 * 3.0);
+    let twinkle = 0.72 + 0.28 * sin(u.p0.w * 3.1 + seed * 17.3);
+    let a = mote * amp * twinkle * fog;
+    let col = select(vec3<f32>(0.96, 0.93, 0.80), vec3<f32>(0.32, 0.98, 0.50), kind == 3) * bri;
+    return vec4<f32>(col, a);
 }
 
