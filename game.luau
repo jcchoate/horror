@@ -795,6 +795,7 @@ local COOP: any = {
     buildF12 = CoopMod.buildF12,
     bakeGridAndNav = CoopMod.bakeGridAndNav,
     stepPartner = CoopMod.stepPartner,
+    smoothGuestMonster = CoopMod.smoothGuestMonster,
     stepMonsterSurface = CoopMod.stepMonsterSurface,
     monsterPoseFrame = CoopMod.monsterPoseFrame,
     monsterEye = CoopMod.monsterEye,
@@ -803,6 +804,7 @@ local COOP: any = {
     clearMonsterSurface = CoopMod.clearMonsterSurface,
     isSurfaceCrawl = CoopMod.isSurfaceCrawl,
     applyLevelUnlocks = CoopMod.applyLevelUnlocks,
+    solvePeekPose = CoopMod.solvePeekPose,
 }
 
 local MAPH = 10
@@ -2493,8 +2495,11 @@ local function evalWraithPose(self: any, uboStagOpt: buffer?, worldOpt: { Mat4 }
         bf0, bf1, bAlpha = Anim.sampleClamped(bClip, 0.55 + self.deadT * 1.25)
     end
     local lf0, lf1, lAlpha = 0, 0, 0
+    local ryPeek, lxPeek, lzPeek = 0, 0, 0
     if hasLook and not dead and peeking and lClip ~= nil then
-        lf0, lf1, lAlpha = Anim.sampleClamped(lClip, clampN(1.1 + self.mstateT * 1.4, 0, lClip.dur))
+        local lt = clampN(1.1 + self.mstateT * 1.4, 0, 4.4)
+        lf0, lf1, lAlpha = Anim.sampleClamped(lClip, lt)
+        lxPeek, ryPeek, lzPeek = Anim.sampleRootClamped(lClip, lt)
     end
 
     local tmp = Mat4.identity()
@@ -2620,6 +2625,9 @@ local function evalWraithPose(self: any, uboStagOpt: buffer?, worldOpt: { Mat4 }
         end
         Mat4.multiplyAffine(skin[i], world[i], b.ibm)
         skin[i]:writeToBuffer(uboStag, 32 + (i - 1) * 64)
+    end
+    if not dead and peeking and c < 0.99 then
+        COOP.solvePeekPose(bones, world, skin, uboStag, self.mstateT, t, c, ryPeek, lxPeek, lzPeek)
     end
 end
 
@@ -3359,7 +3367,7 @@ local function drawScene(self: any, renderer: Renderer)
             local lClip = self.wraithLook
             if m.state == MSTATE.peek then
                 if lClip ~= nil and self.wraithBones ~= nil and lClip.bones == #self.wraithBones then
-                    local sxL, syL, szL = Anim.sampleRootClamped(lClip, clampN(1.1 + m.stateT * 1.4, 0, lClip.dur))
+                    local sxL, syL, szL = Anim.sampleRootClamped(lClip, clampN(1.1 + m.stateT * 1.4, 0, 4.4))
                     lxOff, runBob, lzOff = sxL, syL - 0.18, szL
                 else
                     runBob = -0.21
@@ -5311,7 +5319,7 @@ local function triggerDeath(self: Game, idxOpt: number?, victimOpt: number?)
 end
 
 -- Evaluate detection/chase against whichever player (1=Host or 2=Guest) is closest/visible/noisy
-function L3.updateSingleMonster(self: any, dt: number, m: Monster, idx: number)
+function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
     if m.pos.y < -5.0 then
         return
     end
@@ -6404,6 +6412,7 @@ function L3.advance(self: any, seconds: number): boolean
         else
             for _, m in self.monsters do
                 if m.pos.y > -5.0 then
+                    COOP.smoothGuestMonster(m, dt)
                     L3.syncActiveMonster(self, m)
                     self.mstateT += dt
                     updateWraithAnim(self, dt)
@@ -6721,13 +6730,14 @@ function L3.keyboardEvent(self: any, event: KeyboardEvent): boolean
                     L3.stepClosetDoors(self, 10)
                     local m1 = self.monsters[1]
                     if m1 ~= nil then
+                        COOP.clearMonsterSurface(1)
                         local sx, sz = COOP.lockerStandSpot(cl)
                         m1.pos = v3(sx, cl.pos.y, sz)
                         m1.target = v3(cl.pos.x, cl.pos.y, cl.pos.z)
                         m1.headYaw = math.atan2(cl.pos.x - sx, cl.pos.z - sz)
                         m1.state = MSTATE.peek
                         m1.stateT = 0
-                        m1.listenMax = 5.0
+                        m1.listenMax = 8.0
                         m1.watchSlot = cli
                         m1.watchHostile = false
                         m1.animCrawl = 0

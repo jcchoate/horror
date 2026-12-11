@@ -1133,12 +1133,19 @@ function CoopMod.applyIncoming(self: any, raw: string)
             if m ~= nil then
                 local mp = string.split(mStr, ",")
                 if #mp >= 8 then
-                    m.pos.x = tonumber(mp[1]) or m.pos.x
-                    m.pos.y = tonumber(mp[2]) or m.pos.y
-                    m.pos.z = tonumber(mp[3]) or m.pos.z
-                    m.headYaw = tonumber(mp[4]) or m.headYaw
+                    local tx = tonumber(mp[1]) or m.pos.x
+                    local ty = tonumber(mp[2]) or m.pos.y
+                    local tz = tonumber(mp[3]) or m.pos.z
+                    local tyaw = tonumber(mp[4]) or m.headYaw
                     local newState = math.floor(tonumber(mp[5]) or m.state)
                     local stateChanged = newState ~= m.state or startedPlay
+                    local jumpDist = OPS.dist2(m.pos.x, m.pos.z, tx, tz) + math.abs(m.pos.y - ty)
+                    local gt = CoopMod.getGuestNet(m.id)
+                    gt.x, gt.y, gt.z, gt.yaw, gt.ok = tx, ty, tz, tyaw, true
+                    if startedPlay or jumpDist > 3.5 then
+                        m.pos.x, m.pos.y, m.pos.z = tx, ty, tz
+                        m.headYaw = tyaw
+                    end
                     m.state = newState
                     local netCrawl = tonumber(mp[6]) or m.animCrawl
                     local netRunT = tonumber(mp[7]) or m.runTime
@@ -2455,18 +2462,97 @@ function CoopMod.stepPartner(self: any, dt: number)
     end
 end
 
+local GUEST_NET: { [number]: { x: number, y: number, z: number, yaw: number, ok: boolean } } = {}
+
+function CoopMod.getGuestNet(id: number)
+    local gt = GUEST_NET[id]
+    if gt == nil then
+        gt = { x = 0, y = -20, z = 0, yaw = 0, ok = false }
+        GUEST_NET[id] = gt
+    end
+    return gt
+end
+
+function CoopMod.smoothGuestMonster(m: any, dt: number)
+    local gt = GUEST_NET[m.id]
+    if gt ~= nil and gt.ok then
+        local mk = 1 - math.exp(-16 * dt)
+        m.pos.x = m.pos.x + (gt.x - m.pos.x) * mk
+        m.pos.y = m.pos.y + (gt.y - m.pos.y) * mk
+        m.pos.z = m.pos.z + (gt.z - m.pos.z) * mk
+        local da = ((gt.yaw - m.headYaw) % (2 * math.pi))
+        if da > math.pi then da -= 2 * math.pi end
+        m.headYaw += da * mk
+    end
+end
+
 local function inStairZone(self: any, x: number, z: number): boolean
     local c = self.cfg
     return x >= c.stairZoneXMin and z >= c.stairZoneZMin and z <= c.stairZoneZMax
 end
 
-local function roomSpotOpen(self: any, fl: number, x: number, z: number): boolean
-    if inStairZone(self, x, z) then
+local function ceilingBoxSolid(self: any, b: any, flBase: number): boolean
+    if not b.collide or b.sy < 2.2 then
         return false
     end
+    if flBase < 1.8 then
+        if b.floor ~= 0 and b.floor ~= 1 then return false end
+    else
+        if b.floor == 1 then return false end
+    end
+    if b.tag == "door" and self.doorOpen then return false end
+    if b.tag == "wsDoor" and self.puz.workshopUnlocked then return false end
+    if b.tag == "escapeDoor" and self.puz.escapeOpen then return false end
+    if b.tag == "l3VentDoor" and self.puz.l3VentOpen then return false end
+    if b.tag == "l3CageDoor" and self.puz.l3CageOpen then return false end
+    if b.tag == "l3UtilityDoor" and self.puz.l3UtilityOpen then return false end
+    if b.tag == "l3HatchDoor" and self.puz.l3HatchOpen then return false end
+    if b.tag == "l3ExitDoor" and self.puz.l3ExitOpen then return false end
+    return true
+end
+
+local function collideCeiling(self: any, x: number, z: number, r: number, flBase: number): (number, number)
+    local minX = math.floor((x - r - 2) / 4)
+    local maxX = math.floor((x + r + 2) / 4)
+    local minZ = math.floor((z - r - 2) / 4)
+    local maxZ = math.floor((z + r + 2) / 4)
+    for _pass = 1, 2 do
+        for gx = minX, maxX do
+            for gz = minZ, maxZ do
+                local list = self.grid[gx * 1000 + gz]
+                if list ~= nil then
+                    for _, i in list do
+                        local b = self.boxes[i]
+                        if b ~= nil and ceilingBoxSolid(self, b, flBase) then
+                            local hx, hz = b.sx * 0.5, b.sz * 0.5
+                            local dx, dz = x - b.x, z - b.z
+                            if math.abs(dx) < hx + r and math.abs(dz) < hz + r then
+                                local px = hx + r - math.abs(dx)
+                                local pz = hz + r + 0.001 - math.abs(dz)
+                                if px < pz then
+                                    x = b.x + (if dx >= 0 then (hx + r) else -(hx + r))
+                                else
+                                    z = b.z + (if dz >= 0 then (hz + r + 0.001) else -(hz + r + 0.001))
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    x = math.max(0.5, math.min(self.cfg.maxX, x))
+    z = math.max(0.5, math.min(self.cfg.maxZ, z))
+    return x, z
+end
+
+local function ceilSpotOpen(self: any, fl: number, x: number, z: number): boolean
+    if inStairZone(self, x, z) or x < 0.6 or x > self.cfg.maxX - 0.1 or z < 0.6 or z > self.cfg.maxZ - 0.1 then
+        return false
+    end
+    local flBase = if fl == 2 then FLOOR_H else 0
     for _, b in self.boxes do
-        local matchF = (b.floor == 0) or (fl == 1 and b.floor == 1) or (fl >= 2 and b.floor >= 2)
-        if b.collide and matchF and OPS.pointInBox(x, z, b, 0.36) then
+        if ceilingBoxSolid(self, b, flBase) and OPS.pointInBox(x, z, b, 0.36) then
             return false
         end
     end
@@ -2481,7 +2567,7 @@ function CoopMod.findWallFace(self: any, x: number, flBase: number, z: number, r
         if b.passable or b.sy < 2.4 or (b.tag ~= nil and b.tag ~= "") then
             continue
         end
-        if b.sx < 1.8 and b.sz < 1.8 then
+        if b.sx < 1.2 and b.sz < 1.2 then
             continue
         end
         local matchF = (b.floor == 0) or (fl == 1 and b.floor == 1) or (fl >= 2 and b.floor >= 2)
@@ -2489,26 +2575,26 @@ function CoopMod.findWallFace(self: any, x: number, flBase: number, z: number, r
             continue
         end
         local hx, hz = b.sx * 0.5, b.sz * 0.5
-        if b.sz >= 1.8 then
+        if b.sz >= 1.2 then
             local cz = math.max(b.z - hz + 0.36, math.min(b.z + hz - 0.36, z))
             for _, sgn in { -1, 1 } do
                 if not ((exNx ~= 0 or exNz ~= 0) and (sgn * exNx) > 0.7) then
                     local fx = b.x + sgn * hx
                     local d = OPS.dist2(x, z, fx, cz)
-                    if d < bestD and roomSpotOpen(self, fl, fx + sgn * 0.55, cz) then
+                    if d < bestD and ceilSpotOpen(self, fl, fx + sgn * 0.55, cz) then
                         bestD = d
                         hit, bx, bz, bnx, bnz = true, fx, cz, sgn, 0
                     end
                 end
             end
         end
-        if b.sx >= 1.8 then
+        if b.sx >= 1.2 then
             local cx = math.max(b.x - hx + 0.36, math.min(b.x + hx - 0.36, x))
             for _, sgn in { -1, 1 } do
                 if not ((exNx ~= 0 or exNz ~= 0) and (sgn * exNz) > 0.7) then
                     local fz = b.z + sgn * hz
                     local d = OPS.dist2(x, z, cx, fz)
-                    if d < bestD and roomSpotOpen(self, fl, cx, fz + sgn * 0.55) then
+                    if d < bestD and ceilSpotOpen(self, fl, cx, fz + sgn * 0.55) then
                         bestD = d
                         hit, bx, bz, bnx, bnz = true, cx, fz, 0, sgn
                     end
@@ -2525,7 +2611,7 @@ function CoopMod.getSurf(id: number): any
     local ms = SURF_BY_ID[id]
     if ms == nil then
         ms = {
-            mode = 0, nx = 0, ny = 1, nz = 0, snx = 0, sny = 1, snz = 0,
+            mode = 0, descend = false, nx = 0, ny = 1, nz = 0, snx = 0, sny = 1, snz = 0,
             fx = 0, fy = 0, fz = 1, sfx = 0, sfy = 0, sfz = 1,
             t = 0, cd = 3.5 + id * 1.5, ang = 0, spin = 0,
         }
@@ -2535,9 +2621,10 @@ function CoopMod.getSurf(id: number): any
 end
 
 function CoopMod.resetMonsterSurfaces()
+    GUEST_NET = {}
     for i = 1, 3 do
         SURF_BY_ID[i] = {
-            mode = 0, nx = 0, ny = 1, nz = 0, snx = 0, sny = 1, snz = 0,
+            mode = 0, descend = false, nx = 0, ny = 1, nz = 0, snx = 0, sny = 1, snz = 0,
             fx = 0, fy = 0, fz = 1, sfx = 0, sfy = 0, sfz = 1,
             t = 0, cd = 3.5 + math.random() * 4.0, ang = 0, spin = 0,
         }
@@ -2546,7 +2633,8 @@ end
 
 function CoopMod.clearMonsterSurface(id: number)
     local ms = CoopMod.getSurf(id)
-    ms.mode = 0; ms.nx, ms.ny, ms.nz = 0, 1, 0; ms.snx, ms.sny, ms.snz = 0, 1, 0
+    ms.mode = 0; ms.descend = false
+    ms.nx, ms.ny, ms.nz = 0, 1, 0; ms.snx, ms.sny, ms.snz = 0, 1, 0
     ms.t = 0; ms.cd = 8.0
 end
 
@@ -2555,15 +2643,25 @@ function CoopMod.isSurfaceCrawl(id: number): boolean
     return ms ~= nil and ms.mode ~= 0
 end
 
-local function dropMonsterToFloor(self: any, m: any, ms: any, flBase: number, x: number, z: number)
+local function normSurfVec(x: number, y: number, z: number): (number, number, number)
+    local l = math.sqrt(x * x + y * y + z * z)
+    if l < 1e-4 then return 0, 1, 0 end
+    return x / l, y / l, z / l
+end
+
+local function landOnFloorSmooth(self: any, m: any, ms: any, flBase: number, x: number, z: number, outNx: number, outNz: number)
     local cx, cz = OPS.collide(self, x, z, MON_R, flBase)
     ms.mode = 0
+    ms.descend = false
     ms.nx, ms.ny, ms.nz = 0, 1, 0
+    ms.sny = math.max(ms.sny, 0.08)
+    ms.snx, ms.sny, ms.snz = normSurfVec(ms.snx, ms.sny, ms.snz)
     ms.t = 0
     ms.cd = 7.5 + math.random() * 6.5
     m.pos.x, m.pos.y, m.pos.z = cx, flBase, cz
     self.mpos = m.pos
-    local fAng = ms.ang
+    local fAng = math.atan2(outNx, outNz)
+    if outNx == 0 and outNz == 0 then fAng = ms.ang end
     self.mheadYaw = fAng
     m.headYaw = fAng
     ms.fx, ms.fy, ms.fz = math.sin(fAng), 0, math.cos(fAng)
@@ -2576,35 +2674,41 @@ function CoopMod.stepMonsterSurface(self: any, dt: number, m: any, pd: number, n
     local ceilY = flBase + WALLH - 0.04
     local nmMult = if self.nightmare then 1.15 else 1.0
     local st = self.mstate
-
-    if st == OPS.MSTATE.peek or nmLockHunt or inStairZone(self, self.mpos.x, self.mpos.z) then
-        if ms.mode ~= 0 then
-            dropMonsterToFloor(self, m, ms, flBase, self.mpos.x, self.mpos.z)
-        end
-        return false
-    end
+    local wantDown = (st == OPS.MSTATE.peek) or nmLockHunt or inStairZone(self, self.mpos.x, self.mpos.z)
 
     if ms.mode == 0 then
+        if wantDown then
+            return false
+        end
         ms.fl = fl
+        ms.descend = false
         ms.nx, ms.ny, ms.nz = 0, 1, 0
         ms.fx, ms.fy, ms.fz = math.sin(self.mheadYaw), 0, math.cos(self.mheadYaw)
         ms.cd -= dt
         local canClimb = (st == OPS.MSTATE.patrol or st == OPS.MSTATE.search or st == OPS.MSTATE.investigate)
-            or (st == OPS.MSTATE.hunt and pd > 7.5 and math.random() < 0.28)
-        if ms.cd <= 0 and canClimb and math.abs(self.mpos.y - flBase) < 0.35 then
-            local ok, wx, wz, nx, nz = CoopMod.findWallFace(self, self.mpos.x, flBase, self.mpos.z, 2.25, 0, 0)
+            or (st == OPS.MSTATE.hunt and pd > 8.0 and math.random() < 0.25)
+        if ms.cd <= 0 and canClimb and math.abs(self.mpos.y - flBase) < 0.25 then
+            local ok, wx, wz, nx, nz = CoopMod.findWallFace(self, self.mpos.x, flBase, self.mpos.z, 0.72, 0, 0)
             if ok then
                 ms.mode = 1
+                ms.descend = false
                 ms.nx, ms.ny, ms.nz = nx, 0, nz
+                ms.snx, ms.sny, ms.snz = normSurfVec(ms.snx + nx * 0.08, ms.sny, ms.snz + nz * 0.08)
                 ms.t = 0
-                ms.cd = 6.5 + math.random() * 6.5
-                ms.ang = math.pi * 0.5 + (math.random() - 0.5) * 1.1
-                ms.spin = (math.random() - 0.5) * 1.8
-                m.pos = { x = wx + nx * 0.04, y = flBase + 0.48, z = wz + nz * 0.04 }
+                ms.cd = 6.5 + math.random() * 5.5
+                ms.ang = math.pi * 0.5 + (math.random() - 0.5) * 0.8
+                ms.spin = (math.random() - 0.5) * 1.4
+                local tx, tz = wx + nx * 0.06, wz + nz * 0.06
+                m.pos = {
+                    x = self.mpos.x + (tx - self.mpos.x) * 0.35,
+                    y = flBase + 0.06,
+                    z = self.mpos.z + (tz - self.mpos.z) * 0.35,
+                }
+                ms.fx, ms.fy, ms.fz = 0, 1, 0
                 self.mpos = m.pos
                 OPS.sfxAt(self, "monStepPatrol", m.pos.x, m.pos.z, 16, 0.45, m.pos.y)
             else
-                ms.cd = 0.35
+                ms.cd = 0.25
                 return false
             end
         else
@@ -2621,11 +2725,18 @@ function CoopMod.stepMonsterSurface(self: any, dt: number, m: any, pd: number, n
     ms.t += dt
 
     if ms.mode == 1 then
+        if wantDown or ms.t > ms.cd + 3.5 or (st == OPS.MSTATE.hunt and pd < 5.2 and ms.t > 1.2) then
+            ms.descend = true
+        end
         local nx, nz = ms.nx, ms.nz
         local hx, hz = -nz, nx
-        if math.random() < dt * 0.75 then ms.spin = (math.random() - 0.5) * 2.2 end
-        ms.ang += ms.spin * dt
-        if st == OPS.MSTATE.hunt or st == OPS.MSTATE.investigate then
+        if ms.descend then
+            local downAng = -math.pi * 0.5
+            local da = (downAng - ms.ang) % (2 * math.pi)
+            if da > math.pi then da -= 2 * math.pi end
+            ms.ang += da * math.min(1, dt * 6.0)
+            speed *= 1.15
+        elseif st == OPS.MSTATE.hunt or st == OPS.MSTATE.investigate then
             local hProj = (self.mtarget.x - self.mpos.x) * hx + (self.mtarget.z - self.mpos.z) * hz
             local desH = if hProj >= 0 then 1 else -1
             local weaveV = 0.72 * math.sin(self.time * 2.4 + m.id * 1.9)
@@ -2635,6 +2746,8 @@ function CoopMod.stepMonsterSurface(self: any, dt: number, m: any, pd: number, n
             if da > math.pi then da -= 2 * math.pi end
             ms.ang += da * math.min(1, dt * 2.4)
         else
+            if math.random() < dt * 0.75 then ms.spin = (math.random() - 0.5) * 2.0 end
+            ms.ang += ms.spin * dt
             if self.mpos.y > ceilY - 0.65 then ms.ang += dt * 0.8 end
             if self.mpos.y < flBase + 0.75 then ms.ang -= dt * 0.8 end
         end
@@ -2647,80 +2760,130 @@ function CoopMod.stepMonsterSurface(self: any, dt: number, m: any, pd: number, n
         local py = self.mpos.y + fy * speed * dt
         local pz = self.mpos.z + fz * speed * dt
 
-        if py >= ceilY - 0.26 and fy > 0.08 and ms.t > 0.65
-            and roomSpotOpen(self, fl, px + nx * 0.72, pz + nz * 0.72) then
-            ms.mode = 2; ms.nx, ms.ny, ms.nz = 0, -1, 0; ms.t = 0
-            ms.cd = 5.5 + math.random() * 5.5
-            ms.ang = math.atan2(nx, nz) + (math.random() - 0.5) * 0.8
-            ms.spin = (math.random() - 0.5) * 1.6
-            m.pos = { x = px + nx * 0.72, y = ceilY, z = pz + nz * 0.72 }
+        if not ms.descend and py >= ceilY - 0.14 and fy > 0.04 and ms.t > 0.55
+            and ceilSpotOpen(self, fl, px + nx * 0.55, pz + nz * 0.55) then
+            ms.mode = 2; ms.descend = false
+            ms.nx, ms.ny, ms.nz = 0, -1, 0
+            ms.sny = math.min(ms.sny, -0.08)
+            ms.snx, ms.sny, ms.snz = normSurfVec(ms.snx, ms.sny, ms.snz)
+            ms.t = 0; ms.cd = 6.0 + math.random() * 5.0
+            ms.ang = math.atan2(nx, nz) + (math.random() - 0.5) * 0.7
+            ms.spin = (math.random() - 0.5) * 1.5
+            ms.fx, ms.fy, ms.fz = nx, 0, nz
+            m.pos = { x = px + nx * 0.14, y = ceilY - 0.03, z = pz + nz * 0.14 }
             self.mpos = m.pos
-        elseif (py <= flBase + 0.38 and fy < -0.08 and ms.t > 0.75)
-            or (st == OPS.MSTATE.hunt and pd < 5.0 and ms.t > 1.8)
-            or ms.t > ms.cd + 4.0 then
-            dropMonsterToFloor(self, m, ms, flBase, px + nx * 0.68, pz + nz * 0.68)
+        elseif py <= flBase + 0.14 and (fy < -0.04 or ms.descend) and ms.t > 0.35 then
+            landOnFloorSmooth(self, m, ms, flBase, px + nx * 0.18, pz + nz * 0.18, nx, nz)
             return false
         else
-            py = math.max(flBase + 0.36, math.min(ceilY - 0.22, py))
-            local ok, wx, wz, cnx, cnz = CoopMod.findWallFace(self, px, flBase, pz, 0.75, 0, 0)
-            if ok and roomSpotOpen(self, fl, wx + cnx * 0.52, wz + cnz * 0.52) then
+            py = math.max(flBase + 0.08, math.min(ceilY - 0.08, py))
+            local ok, wx, wz, cnx, cnz = CoopMod.findWallFace(self, px, flBase, pz, 0.85, 0, 0)
+            if ok and ceilSpotOpen(self, fl, wx + cnx * 0.52, wz + cnz * 0.52) then
                 ms.nx, ms.ny, ms.nz = cnx, 0, cnz
-                m.pos = { x = wx + cnx * 0.04, y = py, z = wz + cnz * 0.04 }
-                self.mpos = m.pos
-            elseif py > flBase + 1.45 and roomSpotOpen(self, fl, self.mpos.x + nx * 0.72, self.mpos.z + nz * 0.72) then
-                ms.mode = 2; ms.nx, ms.ny, ms.nz = 0, -1, 0; ms.t = 0
-                ms.cd = 5.0 + math.random() * 5.0
-                ms.ang = math.atan2(nx, nz) + (math.random() - 0.5) * 0.9
-                m.pos = { x = self.mpos.x + nx * 0.72, y = ceilY, z = self.mpos.z + nz * 0.72 }
+                local pull = math.min(1, dt * 10.0)
+                local tx, tz = wx + cnx * 0.06, wz + cnz * 0.06
+                m.pos = {
+                    x = self.mpos.x + (tx - self.mpos.x) * pull,
+                    y = py,
+                    z = self.mpos.z + (tz - self.mpos.z) * pull,
+                }
                 self.mpos = m.pos
             else
-                dropMonsterToFloor(self, m, ms, flBase, self.mpos.x + nx * 0.68, self.mpos.z + nz * 0.68)
-                return false
+                -- Wall edge / doorway reached: stay cleanly on wall and turn horizontally back (or straight down if descending)
+                if ms.descend then
+                    ms.ang = -math.pi * 0.5
+                else
+                    ms.ang = math.atan2(sa, -ca)
+                    ms.spin = -ms.spin
+                end
+                m.pos = { x = self.mpos.x, y = py, z = self.mpos.z }
+                self.mpos = m.pos
             end
         end
         self.mheadYaw = math.atan2(ms.fx + ms.nx * 0.25, ms.fz + ms.nz * 0.25)
     elseif ms.mode == 2 then
         ms.nx, ms.ny, ms.nz = 0, -1, 0
-        if math.random() < dt * 0.65 then ms.spin = (math.random() - 0.5) * 1.9 end
-        if st == OPS.MSTATE.hunt or st == OPS.MSTATE.investigate then
-            local baseA = math.atan2(self.mtarget.x - self.mpos.x, self.mtarget.z - self.mpos.z)
-            local wantAng = baseA + 0.95 * math.sin(self.time * 2.3 + m.id * 1.7)
-            local da = (wantAng - ms.ang) % (2 * math.pi)
-            if da > math.pi then da -= 2 * math.pi end
-            ms.ang += da * math.min(1, dt * 2.2)
-        else
-            ms.ang += ms.spin * dt
+        if wantDown or ms.t > ms.cd or (st == OPS.MSTATE.hunt and pd < 5.5 and ms.t > 1.3) then
+            ms.descend = true
         end
-        local fx, fz = math.sin(ms.ang), math.cos(ms.ang)
-        ms.fx, ms.fy, ms.fz = fx, 0, fz
-        local cx, cz = OPS.collide(self, self.mpos.x + fx * speed * dt, self.mpos.z + fz * speed * dt, 0.55, flBase)
-        local moved = OPS.dist2(self.mpos.x, self.mpos.z, cx, cz)
-        if inStairZone(self, cx, cz) or (st == OPS.MSTATE.hunt and pd < 4.8 and ms.t > 1.8) or ms.t > ms.cd then
-            local ok, wx, wz, wnx, wnz = CoopMod.findWallFace(self, self.mpos.x, flBase, self.mpos.z, 1.35, 0, 0)
-            if ok and ms.t <= ms.cd and not (st == OPS.MSTATE.hunt and pd < 4.8) then
-                ms.mode = 1; ms.nx, ms.ny, ms.nz = wnx, 0, wnz; ms.t = 0
-                ms.ang = -math.pi * 0.5 + (math.random() - 0.5) * 0.85
-                m.pos = { x = wx + wnx * 0.04, y = ceilY - 0.36, z = wz + wnz * 0.04 }
+        local curY = self.mpos.y + (ceilY - self.mpos.y) * math.min(1, dt * 12.0)
+
+        if ms.descend then
+            local okW, wx, wz, wnx, wnz = CoopMod.findWallFace(self, self.mpos.x, flBase, self.mpos.z, 10.0, 0, 0)
+            if okW then
+                local tx, tz = wx + wnx * 0.10, wz + wnz * 0.10
+                local wantAng = math.atan2(tx - self.mpos.x, tz - self.mpos.z)
+                local da = (wantAng - ms.ang) % (2 * math.pi)
+                if da > math.pi then da -= 2 * math.pi end
+                ms.ang += da * math.min(1, dt * 7.0)
+                speed *= 1.18
+                local fx, fz = math.sin(ms.ang), math.cos(ms.ang)
+                ms.fx, ms.fy, ms.fz = fx, 0, fz
+                local cx, cz = collideCeiling(self, self.mpos.x + fx * speed * dt, self.mpos.z + fz * speed * dt, 0.48, flBase)
+                m.pos = { x = cx, y = curY, z = cz }
                 self.mpos = m.pos
+                local dWall = OPS.dist2(cx, cz, tx, tz)
+                local moved = OPS.dist2(self.mpos.x - fx * speed * dt, self.mpos.z - fz * speed * dt, cx, cz)
+                if dWall <= 0.52 and not inStairZone(self, cx, cz) then
+                    ms.mode = 1; ms.descend = true
+                    ms.nx, ms.ny, ms.nz = wnx, 0, wnz
+                    ms.snx, ms.sny, ms.snz = normSurfVec(ms.snx + wnx * 0.08, ms.sny, ms.snz + wnz * 0.08)
+                    ms.t = 0; ms.ang = -math.pi * 0.5
+                    ms.fx, ms.fy, ms.fz = 0, -1, 0
+                    m.pos = { x = cx + (wx + wnx * 0.06 - cx) * 0.35, y = ceilY - 0.08, z = cz + (wz + wnz * 0.06 - cz) * 0.35 }
+                    self.mpos = m.pos
+                elseif dWall < 1.25 and moved < 0.01 then
+                    ms.ang += math.pi * 0.35
+                end
             else
-                dropMonsterToFloor(self, m, ms, flBase, cx, cz)
-                return false
-            end
-        elseif moved < speed * dt * 0.42 then
-            local ok, wx, wz, wnx, wnz = CoopMod.findWallFace(self, self.mpos.x, flBase, self.mpos.z, 1.35, 0, 0)
-            if ok and math.random() < 0.72 then
-                ms.mode = 1; ms.nx, ms.ny, ms.nz = wnx, 0, wnz; ms.t = 0
-                ms.ang = -math.pi * 0.5 + (math.random() - 0.5) * 0.85
-                m.pos = { x = wx + wnx * 0.04, y = ceilY - 0.36, z = wz + wnz * 0.04 }
+                -- Open room with no nearby wall: descend smoothly instead of teleporting
+                curY = math.max(flBase, self.mpos.y - speed * dt)
+                m.pos.y = curY
                 self.mpos = m.pos
-            else
-                ms.ang += math.pi * (0.55 + math.random() * 0.5)
-                m.pos = { x = cx, y = ceilY, z = cz }
-                self.mpos = m.pos
+                if curY <= flBase + 0.08 then
+                    landOnFloorSmooth(self, m, ms, flBase, self.mpos.x, self.mpos.z, math.sin(ms.ang), math.cos(ms.ang))
+                    return false
+                end
             end
         else
-            m.pos = { x = cx, y = ceilY, z = cz }
-            self.mpos = m.pos
+            if math.random() < dt * 0.65 then ms.spin = (math.random() - 0.5) * 1.9 end
+            if st == OPS.MSTATE.hunt or st == OPS.MSTATE.investigate then
+                local baseA = math.atan2(self.mtarget.x - self.mpos.x, self.mtarget.z - self.mpos.z)
+                local wantAng = baseA + 0.95 * math.sin(self.time * 2.3 + m.id * 1.7)
+                local da = (wantAng - ms.ang) % (2 * math.pi)
+                if da > math.pi then da -= 2 * math.pi end
+                ms.ang += da * math.min(1, dt * 2.2)
+            else
+                ms.ang += ms.spin * dt
+            end
+            local fx, fz = math.sin(ms.ang), math.cos(ms.ang)
+            ms.fx, ms.fy, ms.fz = fx, 0, fz
+            local prevX, prevZ = self.mpos.x, self.mpos.z
+            local cx, cz = collideCeiling(self, prevX + fx * speed * dt, prevZ + fz * speed * dt, 0.55, flBase)
+            local moved = OPS.dist2(prevX, prevZ, cx, cz)
+            if inStairZone(self, cx, cz) then
+                ms.descend = true
+                m.pos = { x = prevX, y = curY, z = prevZ }
+                self.mpos = m.pos
+            elseif moved < speed * dt * 0.40 then
+                local okW, wx, wz, wnx, wnz = CoopMod.findWallFace(self, cx, flBase, cz, 0.95, 0, 0)
+                if okW and not inStairZone(self, cx, cz) and math.random() < 0.72 then
+                    ms.mode = 1; ms.descend = (math.random() < 0.45)
+                    ms.nx, ms.ny, ms.nz = wnx, 0, wnz
+                    ms.snx, ms.sny, ms.snz = normSurfVec(ms.snx + wnx * 0.08, ms.sny, ms.snz + wnz * 0.08)
+                    ms.t = 0; ms.ang = -math.pi * 0.5 + (math.random() - 0.5) * 0.65
+                    ms.fx, ms.fy, ms.fz = 0, -1, 0
+                    m.pos = { x = cx + (wx + wnx * 0.06 - cx) * 0.35, y = ceilY - 0.08, z = cz + (wz + wnz * 0.06 - cz) * 0.35 }
+                    self.mpos = m.pos
+                else
+                    ms.ang += math.pi * (0.55 + math.random() * 0.5)
+                    m.pos = { x = cx, y = curY, z = cz }
+                    self.mpos = m.pos
+                end
+            else
+                m.pos = { x = cx, y = curY, z = cz }
+                self.mpos = m.pos
+            end
         end
         self.mheadYaw = ms.ang
     end
@@ -2874,6 +3037,115 @@ function CoopMod.applyLevelUnlocks(self: any, level: number, openStairDoor: bool
             b.flag = 3
         elseif b.tag == "swEscLed1" or b.tag == "swEscLed2" then
             b.flag = 1
+        end
+    end
+end
+
+function CoopMod.solvePeekPose(bones: any, world: { Mat4 }, skin: { Mat4 }, uboStag: buffer,
+    stateT: number, t: number, animCrawl: number, ry: number, lxOff: number, lzOff: number)
+    local grabK = math.max(0, math.min(1, (stateT - 0.05) / 0.38)) * (1 - animCrawl)
+    if grabK <= 0.01 then
+        return
+    end
+    local s = 1.52
+    local bob = (ry - 0.18) * s
+    local function normV(x: number, y: number, z: number): (number, number, number)
+        local d = math.sqrt(x * x + y * y + z * z)
+        if d < 1e-5 then return 0, 1, 0 end
+        return x / d, y / d, z / d
+    end
+    local function basisMat(yx: number, yy: number, yz: number, rzx: number, rzy: number, rzz: number, px: number, py: number, pz: number): Mat4
+        local uyx, uyy, uyz = normV(yx, yy, yz)
+        local xx = uyy * rzz - uyz * rzy
+        local xy = uyz * rzx - uyx * rzz
+        local xz = uyx * rzy - uyy * rzx
+        local uxx, uxy, uxz = normV(xx, xy, xz)
+        local zx = uxy * uyz - uxz * uyy
+        local zy = uxz * uyx - uxx * uyz
+        local zz = uxx * uyy - uxy * uyx
+        return Mat4.values(
+            uxx, uxy, uxz, 0,
+            uyx, uyy, uyz, 0,
+            zx, zy, zz, 0,
+            px, py, pz, 1
+        )
+    end
+    local function blendRotMat(orig: Mat4, tgt: Mat4, alpha: number, px: number, py: number, pz: number): Mat4
+        if alpha >= 0.995 then
+            return Mat4.values(tgt.m11, tgt.m21, tgt.m31, 0, tgt.m12, tgt.m22, tgt.m32, 0, tgt.m13, tgt.m23, tgt.m33, 0, px, py, pz, 1)
+        end
+        local rx, ry2, rz = normV(orig.m11 + (tgt.m11 - orig.m11) * alpha, orig.m21 + (tgt.m21 - orig.m21) * alpha, orig.m31 + (tgt.m31 - orig.m31) * alpha)
+        local ux, uy, uz = normV(orig.m12 + (tgt.m12 - orig.m12) * alpha, orig.m22 + (tgt.m22 - orig.m22) * alpha, orig.m32 + (tgt.m32 - orig.m32) * alpha)
+        local fx, fy, fz = normV(ry2 * uz - rz * uy, rz * ux - rx * uz, rx * uy - ry2 * ux)
+        ux, uy, uz = normV(fy * rz - fz * ry2, fz * rx - fx * rz, fx * ry2 - fy * rx)
+        return Mat4.values(rx, ry2, rz, 0, ux, uy, uz, 0, fx, fy, fz, 0, px, py, pz, 1)
+    end
+    local function setBone(idx: number, m: Mat4)
+        world[idx] = m
+        Mat4.multiplyAffine(skin[idx], world[idx], bones[idx].ibm)
+        skin[idx]:writeToBuffer(uboStag, 32 + (idx - 1) * 64)
+    end
+
+    -- 1. Slow creepy head scan & tilt peering straight into locker slats
+    local hYaw = 0.30 * math.sin(t * 0.95)
+    local hRoll = 0.22 * math.sin(t * 0.65 + 0.5)
+    local hPitch = 0.12 + 0.05 * math.sin(t * 1.35)
+    local nRot = Mat4.fromRotationY(hYaw * 0.5) * Mat4.fromRotationX(0.36) * Mat4.fromRotationZ(hRoll * 0.45)
+    local hRot = Mat4.fromRotationY(hYaw) * Mat4.fromRotationX(hPitch) * Mat4.fromRotationZ(hRoll)
+    local nW = world[6]
+    setBone(6, blendRotMat(nW, nRot, grabK, nW.m14, nW.m24, nW.m34))
+    Mat4.multiplyAffine(world[7], world[6], bones[7].localRest)
+    local hW = world[7]
+    setBone(7, blendRotMat(hW, hRot, grabK, hW.m14, hW.m24, hW.m34))
+
+    -- 2. Two-bone arm IK: both hands reach out and grab the left & right edges of the locker vent frame
+    local L1, L2 = 0.259, 0.223
+    local armSpecs = {
+        { 10, 11, 12, 13, 32,  1 }, -- Left arm (+X)
+        { 34, 35, 36, 37, 56, -1 }, -- Right arm (-X)
+    }
+    for _, sp in armSpecs do
+        local uIdx, fIdx, hIdx, cLo, cHi, side = sp[1], sp[2], sp[3], sp[4], sp[5], sp[6]
+        local uW = world[uIdx]
+        local sx, sy, sz = uW.m14, uW.m24, uW.m34
+        local tx = side * (0.455 / s) - lxOff * (1 - animCrawl)
+        local ty = (1.49 - bob) / s
+        local tz = (0.855 / s) - lzOff * (1 - animCrawl)
+        local dx, dy, dz = tx - sx, ty - sy, tz - sz
+        local dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+        local clD = math.max(0.14, math.min(L1 + L2 - 0.014, dist))
+        local dirX, dirY, dirZ = dx / math.max(dist, 1e-4), dy / math.max(dist, 1e-4), dz / math.max(dist, 1e-4)
+        -- Pole vector pointing elbows outward & down
+        local px0, py0, pz0 = side * 0.85, -0.58, -0.22
+        local dotP = px0 * dirX + py0 * dirY + pz0 * dirZ
+        local ex0, ey0, ez0 = normV(px0 - dirX * dotP, py0 - dirY * dotP, pz0 - dirZ * dotP)
+        local cosA = math.max(-0.98, math.min(0.98, (L1 * L1 + clD * clD - L2 * L2) / (2 * L1 * clD)))
+        local sinA = math.sqrt(math.max(0, 1 - cosA * cosA))
+        local ex = sx + (dirX * cosA + ex0 * sinA) * L1
+        local ey = sy + (dirY * cosA + ey0 * sinA) * L1
+        local ez = sz + (dirZ * cosA + ez0 * sinA) * L1
+        local uTarget = basisMat(ex - sx, ey - sy, ez - sz, -side * 0.20, -0.82, -0.54, sx, sy, sz)
+        setBone(uIdx, blendRotMat(uW, uTarget, grabK, sx, sy, sz))
+
+        local uNow = world[uIdx]
+        local enx, eny, enz = uNow.m14 + uNow.m12 * L1, uNow.m24 + uNow.m22 * L1, uNow.m34 + uNow.m32 * L1
+        local fW = world[fIdx]
+        local fTarget = basisMat(tx - enx, ty - eny, tz - enz, -side * 0.45, -0.65, -0.60, enx, eny, enz)
+        setBone(fIdx, blendRotMat(fW, fTarget, grabK, enx, eny, enz))
+
+        local fNow = world[fIdx]
+        local hnx, hny, hnz = fNow.m14 + fNow.m12 * L2, fNow.m24 + fNow.m22 * L2, fNow.m34 + fNow.m32 * L2
+        local hW2 = world[hIdx]
+        local hTarget = basisMat(-side * 0.68, 0.14, 0.72, -side * 0.85, 0.0, -0.52, hnx, hny, hnz)
+        setBone(hIdx, blendRotMat(hW2, hTarget, grabK, hnx, hny, hnz))
+
+        for ci = cLo, cHi do
+            local cb = bones[ci]
+            if cb.parent > 0 then
+                Mat4.multiplyAffine(world[ci], world[cb.parent], cb.localRest)
+                Mat4.multiplyAffine(skin[ci], world[ci], cb.ibm)
+                skin[ci]:writeToBuffer(uboStag, 32 + (ci - 1) * 64)
+            end
         end
     end
 end
