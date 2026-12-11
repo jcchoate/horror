@@ -257,6 +257,9 @@
         flushNetCmd();
         flushNetOut();
         if (inQueue.length > 0 && netInProp && netSeqInProp) {
+          if (inQueue.length > 1) {
+            inQueue.splice(0, inQueue.length - 1);
+          }
           netInProp.value = inQueue.shift();
           seqInCounter += 1;
           netSeqInProp.value = seqInCounter;

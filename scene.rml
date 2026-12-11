@@ -28,11 +28,11 @@
             </StateMachineLayer>
         </StateMachine>
 
-        <LinearAnimation loopValue="oneShot" duration="1" name="HoldFocus" id="0:6">
+        <LinearAnimation loopValue="loop" fps="60" duration="60" name="HoldFocus" id="0:6">
             <KeyedObject objectId="0:12" id="0:137">
                 <KeyedProperty propertyKey="18" id="0:138">
                     <KeyFrameDouble value="1" interpolationType="linear" id="0:139"/>
-                    <KeyFrameDouble value="1" interpolationType="linear" frame="1" id="0:140"/>
+                    <KeyFrameDouble value="1" interpolationType="linear" frame="60" id="0:140"/>
                 </KeyedProperty>
             </KeyedObject>
         </LinearAnimation>

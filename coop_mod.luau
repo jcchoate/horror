@@ -686,9 +686,7 @@ function CoopMod.bakeGridAndNav(self: any)
             if r < cfg.f1MapH and c < cfg.f1MapW and CoopMod.isOpenCell1(self, c, r) then
                 local x, z = CoopMod.cellCenter(c, r)
                 local blocked = false
-                self.fuseScrewMask = if self.puz.fuseCoverOpen then 0 elseif self.fuseScrewMask == 0 then 15 else self.fuseScrewMask
-    self.ventScrewMask = if self.puz.l3VentOpen then 0 elseif self.ventScrewMask == 0 then 15 else self.ventScrewMask
-    for _, b in self.boxes do
+                for _, b in self.boxes do
                     if b.collide and b.floor == 1 and OPS.pointInBox(x, z, b, 0.5) then blocked = true; break end
                 end
                 if not blocked then self.waypoints[#self.waypoints + 1] = v3(x, 0, z) end
@@ -696,9 +694,7 @@ function CoopMod.bakeGridAndNav(self: any)
             if r < cfg.f1MapH and c < cfg.f1MapW and CoopMod.isOpenCell2(self, c, r) then
                 local x, z = CoopMod.cellCenter(c, r)
                 local blocked = false
-                self.fuseScrewMask = if self.puz.fuseCoverOpen then 0 elseif self.fuseScrewMask == 0 then 15 else self.fuseScrewMask
-    self.ventScrewMask = if self.puz.l3VentOpen then 0 elseif self.ventScrewMask == 0 then 15 else self.ventScrewMask
-    for _, b in self.boxes do
+                for _, b in self.boxes do
                     if b.collide and b.floor == 2 and OPS.pointInBox(x, z, b, 0.5) then blocked = true; break end
                 end
                 if not blocked then self.waypoints2[#self.waypoints2 + 1] = v3(x, FLOOR_H, z) end
@@ -706,9 +702,7 @@ function CoopMod.bakeGridAndNav(self: any)
             if r >= l3StartR and r < cfg.l3MaxR and L3.isOpenCell(self, c, r) then
                 local x, z = CoopMod.cellCenter(c, r)
                 local blocked = false
-                self.fuseScrewMask = if self.puz.fuseCoverOpen then 0 elseif self.fuseScrewMask == 0 then 15 else self.fuseScrewMask
-    self.ventScrewMask = if self.puz.l3VentOpen then 0 elseif self.ventScrewMask == 0 then 15 else self.ventScrewMask
-    for _, b in self.boxes do
+                for _, b in self.boxes do
                     if b.collide and b.floor >= 2 and OPS.pointInBox(x, z, b, 0.5) then blocked = true; break end
                 end
                 if not blocked then self.waypoints3[#self.waypoints3 + 1] = v3(x, FLOOR_H, z) end
@@ -718,9 +712,7 @@ function CoopMod.bakeGridAndNav(self: any)
 
     local function bakeStaticNavCell(fl: number, cx: number, cz: number): (boolean, number)
         local gate = 0
-        self.fuseScrewMask = if self.puz.fuseCoverOpen then 0 elseif self.fuseScrewMask == 0 then 15 else self.fuseScrewMask
-    self.ventScrewMask = if self.puz.l3VentOpen then 0 elseif self.ventScrewMask == 0 then 15 else self.ventScrewMask
-    for _, b in self.boxes do
+        for _, b in self.boxes do
             local matchFloor = (b.floor == 0) or (fl == 1 and b.floor == 1) or (fl >= 2 and b.floor >= 2)
             if b.collide and matchFloor and b.tag ~= "intDoor" then
                 local gid = GATE_TAG_ID[b.tag] or 0
@@ -781,16 +773,12 @@ function CoopMod.syncVisualsFromFlags(self: any)
     for i, br in self.breakers do
         if br.on then br.leverAnim = 1 end
         local ledTag = "brLed" .. tostring(i)
-        self.fuseScrewMask = if self.puz.fuseCoverOpen then 0 elseif self.fuseScrewMask == 0 then 15 else self.fuseScrewMask
-    self.ventScrewMask = if self.puz.l3VentOpen then 0 elseif self.ventScrewMask == 0 then 15 else self.ventScrewMask
-    for _, b in self.boxes do
+        for _, b in self.boxes do
             if b.tag == ledTag then b.flag = if br.on then 1 else 0 end
         end
     end
     local function setDoorOpen(tag: string, open: boolean, rx: number, ry: number, rz: number, sx: number, sy: number, sz: number)
-        self.fuseScrewMask = if self.puz.fuseCoverOpen then 0 elseif self.fuseScrewMask == 0 then 15 else self.fuseScrewMask
-    self.ventScrewMask = if self.puz.l3VentOpen then 0 elseif self.ventScrewMask == 0 then 15 else self.ventScrewMask
-    for _, b in self.boxes do
+        for _, b in self.boxes do
             if b.tag == tag then
                 if open then
                     b.sx, b.sy, b.sz = 0.01, 0.01, 0.01
@@ -935,10 +923,13 @@ function CoopMod.sendHostSnapshot(self: any)
     end
     local monParts: { string } = {}
     for _, m in self.monsters do
-        monParts[#monParts + 1] = string.format("%.2f,%.2f,%.2f,%.3f,%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f",
+        local ms = CoopMod.getSurf(m.id)
+        monParts[#monParts + 1] = string.format("%.2f,%.2f,%.2f,%.3f,%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f",
             m.pos.x :: number, m.pos.y :: number, m.pos.z :: number, m.headYaw :: number, m.state :: number,
             m.animCrawl :: number, m.runTime :: number, m.crawlTime :: number, m.stateT :: number,
-            m.target.x :: number, m.target.y :: number, m.target.z :: number)
+            m.target.x :: number, m.target.y :: number, m.target.z :: number,
+            ms.mode :: number, ms.nx :: number, ms.ny :: number, ms.nz :: number,
+            ms.fx :: number, ms.fy :: number, ms.fz :: number)
     end
     local glParts: { string } = {}
     for _, lg in self.liveGlows do
@@ -1060,7 +1051,7 @@ function CoopMod.applyIncoming(self: any, raw: string)
         self.signOn = self.doorUnlocked
         if not wasSignOn and self.signOn and self.breakersOn >= self.cfg.breakerGoal then
             self.powerSurgeT = 2.0
-            self.netWarnText = "POWER SURGE — FLOOR 1 LIGHTS ON (USE COVER!)"
+            self.netWarnText = "POWER SURGE — LIGHTS ON (FREEZE OR HIDE!)"
             self.netWarnT = 4.0
         end
         self.doorOpen = (tonumber(h[6]) or 0) > 0.5
@@ -1169,6 +1160,16 @@ function CoopMod.applyIncoming(self: any, raw: string)
                         m.target.y = tonumber(mp[11]) or m.target.y
                         m.target.z = tonumber(mp[12]) or m.target.z
                     end
+                    if #mp >= 19 then
+                        local ms = CoopMod.getSurf(m.id)
+                        ms.mode = math.floor(tonumber(mp[13]) or 0)
+                        ms.nx = tonumber(mp[14]) or 0
+                        ms.ny = tonumber(mp[15]) or 1
+                        ms.nz = tonumber(mp[16]) or 0
+                        ms.fx = tonumber(mp[17]) or 0
+                        ms.fy = tonumber(mp[18]) or 0
+                        ms.fz = tonumber(mp[19]) or 1
+                    end
                 end
             end
         end
@@ -1275,9 +1276,7 @@ function CoopMod.stepDualSwitches(self: any, _dt: number)
                 swArr[k] = 0
             end
             local tag = prefix .. tostring(k)
-            self.fuseScrewMask = if self.puz.fuseCoverOpen then 0 elseif self.fuseScrewMask == 0 then 15 else self.fuseScrewMask
-    self.ventScrewMask = if self.puz.l3VentOpen then 0 elseif self.ventScrewMask == 0 then 15 else self.ventScrewMask
-    for _, b in self.boxes do
+            for _, b in self.boxes do
                 if b.tag == tag then
                     b.flag = if active then 1 else 0
                 end
@@ -1624,9 +1623,7 @@ function CoopMod.stepToolAction(self: any, dt: number)
             self.actStepDone = 1
             OPS.sfxAt(self, "crunch", self.actPos.x, self.actPos.z, 16, 0.55, self.actPos.y)
             if self.actSub == 1 then
-                self.fuseScrewMask = if self.puz.fuseCoverOpen then 0 elseif self.fuseScrewMask == 0 then 15 else self.fuseScrewMask
-    self.ventScrewMask = if self.puz.l3VentOpen then 0 elseif self.ventScrewMask == 0 then 15 else self.ventScrewMask
-    for _, b in self.boxes do
+                for _, b in self.boxes do
                     if b.tag == "closetPlank" and b.flag >= 4 then
                         b.sx, b.sy, b.sz = 0.01, 0.01, 0.01
                         b.collide = false
@@ -1736,9 +1733,7 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
                         if it.id == 3 then it.heldBy = -1 end
                     end
                     OPS.setHeld(self, actorId, 0)
-                    self.fuseScrewMask = if self.puz.fuseCoverOpen then 0 elseif self.fuseScrewMask == 0 then 15 else self.fuseScrewMask
-    self.ventScrewMask = if self.puz.l3VentOpen then 0 elseif self.ventScrewMask == 0 then 15 else self.ventScrewMask
-    for _, b in self.boxes do
+                    for _, b in self.boxes do
                         if b.tag == "fuseCore" then
                             b.x, b.y, b.z = cfg.fuseCorePos.x, cfg.fuseCorePos.y, cfg.fuseCorePos.z
                             b.sx, b.sy, b.sz = 0.14, 0.22, 0.10
@@ -2457,6 +2452,429 @@ function CoopMod.stepPartner(self: any, dt: number)
         end
     else
         p2.stepT = 0.35
+    end
+end
+
+local function inStairZone(self: any, x: number, z: number): boolean
+    local c = self.cfg
+    return x >= c.stairZoneXMin and z >= c.stairZoneZMin and z <= c.stairZoneZMax
+end
+
+local function roomSpotOpen(self: any, fl: number, x: number, z: number): boolean
+    if inStairZone(self, x, z) then
+        return false
+    end
+    for _, b in self.boxes do
+        local matchF = (b.floor == 0) or (fl == 1 and b.floor == 1) or (fl >= 2 and b.floor >= 2)
+        if b.collide and matchF and OPS.pointInBox(x, z, b, 0.36) then
+            return false
+        end
+    end
+    return true
+end
+
+function CoopMod.findWallFace(self: any, x: number, flBase: number, z: number, rad: number, exNx: number, exNz: number): (boolean, number, number, number, number)
+    local fl = if flBase >= 1.8 then 2 else 1
+    local bestD = rad
+    local hit, bx, bz, bnx, bnz = false, x, z, 0, 0
+    for _, b in self.boxes do
+        if b.passable or b.sy < 2.4 or (b.tag ~= nil and b.tag ~= "") then
+            continue
+        end
+        if b.sx < 1.8 and b.sz < 1.8 then
+            continue
+        end
+        local matchF = (b.floor == 0) or (fl == 1 and b.floor == 1) or (fl >= 2 and b.floor >= 2)
+        if not matchF or inStairZone(self, b.x, b.z) then
+            continue
+        end
+        local hx, hz = b.sx * 0.5, b.sz * 0.5
+        if b.sz >= 1.8 then
+            local cz = math.max(b.z - hz + 0.36, math.min(b.z + hz - 0.36, z))
+            for _, sgn in { -1, 1 } do
+                if not ((exNx ~= 0 or exNz ~= 0) and (sgn * exNx) > 0.7) then
+                    local fx = b.x + sgn * hx
+                    local d = OPS.dist2(x, z, fx, cz)
+                    if d < bestD and roomSpotOpen(self, fl, fx + sgn * 0.55, cz) then
+                        bestD = d
+                        hit, bx, bz, bnx, bnz = true, fx, cz, sgn, 0
+                    end
+                end
+            end
+        end
+        if b.sx >= 1.8 then
+            local cx = math.max(b.x - hx + 0.36, math.min(b.x + hx - 0.36, x))
+            for _, sgn in { -1, 1 } do
+                if not ((exNx ~= 0 or exNz ~= 0) and (sgn * exNz) > 0.7) then
+                    local fz = b.z + sgn * hz
+                    local d = OPS.dist2(x, z, cx, fz)
+                    if d < bestD and roomSpotOpen(self, fl, cx, fz + sgn * 0.55) then
+                        bestD = d
+                        hit, bx, bz, bnx, bnz = true, cx, fz, 0, sgn
+                    end
+                end
+            end
+        end
+    end
+    return hit, bx, bz, bnx, bnz
+end
+
+local SURF_BY_ID: { [number]: any } = {}
+
+function CoopMod.getSurf(id: number): any
+    local ms = SURF_BY_ID[id]
+    if ms == nil then
+        ms = {
+            mode = 0, nx = 0, ny = 1, nz = 0, snx = 0, sny = 1, snz = 0,
+            fx = 0, fy = 0, fz = 1, sfx = 0, sfy = 0, sfz = 1,
+            t = 0, cd = 3.5 + id * 1.5, ang = 0, spin = 0,
+        }
+        SURF_BY_ID[id] = ms
+    end
+    return ms
+end
+
+function CoopMod.resetMonsterSurfaces()
+    for i = 1, 3 do
+        SURF_BY_ID[i] = {
+            mode = 0, nx = 0, ny = 1, nz = 0, snx = 0, sny = 1, snz = 0,
+            fx = 0, fy = 0, fz = 1, sfx = 0, sfy = 0, sfz = 1,
+            t = 0, cd = 3.5 + math.random() * 4.0, ang = 0, spin = 0,
+        }
+    end
+end
+
+function CoopMod.clearMonsterSurface(id: number)
+    local ms = CoopMod.getSurf(id)
+    ms.mode = 0; ms.nx, ms.ny, ms.nz = 0, 1, 0; ms.snx, ms.sny, ms.snz = 0, 1, 0
+    ms.t = 0; ms.cd = 8.0
+end
+
+function CoopMod.isSurfaceCrawl(id: number): boolean
+    local ms = SURF_BY_ID[id]
+    return ms ~= nil and ms.mode ~= 0
+end
+
+local function dropMonsterToFloor(self: any, m: any, ms: any, flBase: number, x: number, z: number)
+    local cx, cz = OPS.collide(self, x, z, MON_R, flBase)
+    ms.mode = 0
+    ms.nx, ms.ny, ms.nz = 0, 1, 0
+    ms.t = 0
+    ms.cd = 7.5 + math.random() * 6.5
+    m.pos.x, m.pos.y, m.pos.z = cx, flBase, cz
+    self.mpos = m.pos
+    local fAng = ms.ang
+    self.mheadYaw = fAng
+    m.headYaw = fAng
+    ms.fx, ms.fy, ms.fz = math.sin(fAng), 0, math.cos(fAng)
+end
+
+function CoopMod.stepMonsterSurface(self: any, dt: number, m: any, pd: number, nmLockHunt: boolean): boolean
+    local ms = CoopMod.getSurf(m.id)
+    local fl = if ms.mode == 0 then OPS.floorForY(self.mpos.y) else (ms.fl or OPS.floorForY(self.mpos.y))
+    local flBase = if fl == 2 then FLOOR_H else 0
+    local ceilY = flBase + WALLH - 0.04
+    local nmMult = if self.nightmare then 1.15 else 1.0
+    local st = self.mstate
+
+    if st == OPS.MSTATE.peek or nmLockHunt or inStairZone(self, self.mpos.x, self.mpos.z) then
+        if ms.mode ~= 0 then
+            dropMonsterToFloor(self, m, ms, flBase, self.mpos.x, self.mpos.z)
+        end
+        return false
+    end
+
+    if ms.mode == 0 then
+        ms.fl = fl
+        ms.nx, ms.ny, ms.nz = 0, 1, 0
+        ms.fx, ms.fy, ms.fz = math.sin(self.mheadYaw), 0, math.cos(self.mheadYaw)
+        ms.cd -= dt
+        local canClimb = (st == OPS.MSTATE.patrol or st == OPS.MSTATE.search or st == OPS.MSTATE.investigate)
+            or (st == OPS.MSTATE.hunt and pd > 7.5 and math.random() < 0.28)
+        if ms.cd <= 0 and canClimb and math.abs(self.mpos.y - flBase) < 0.35 then
+            local ok, wx, wz, nx, nz = CoopMod.findWallFace(self, self.mpos.x, flBase, self.mpos.z, 2.25, 0, 0)
+            if ok then
+                ms.mode = 1
+                ms.nx, ms.ny, ms.nz = nx, 0, nz
+                ms.t = 0
+                ms.cd = 6.5 + math.random() * 6.5
+                ms.ang = math.pi * 0.5 + (math.random() - 0.5) * 1.1
+                ms.spin = (math.random() - 0.5) * 1.8
+                m.pos = { x = wx + nx * 0.04, y = flBase + 0.48, z = wz + nz * 0.04 }
+                self.mpos = m.pos
+                OPS.sfxAt(self, "monStepPatrol", m.pos.x, m.pos.z, 16, 0.45, m.pos.y)
+            else
+                ms.cd = 0.35
+                return false
+            end
+        else
+            return false
+        end
+    end
+
+    local speed = if st == OPS.MSTATE.hunt then 4.60
+        elseif st == OPS.MSTATE.investigate then 3.35
+        elseif st == OPS.MSTATE.search then 2.45
+        else 2.20
+    if m.id == 2 and st ~= OPS.MSTATE.hunt then speed *= 0.92 end
+    speed *= nmMult
+    ms.t += dt
+
+    if ms.mode == 1 then
+        local nx, nz = ms.nx, ms.nz
+        local hx, hz = -nz, nx
+        if math.random() < dt * 0.75 then ms.spin = (math.random() - 0.5) * 2.2 end
+        ms.ang += ms.spin * dt
+        if st == OPS.MSTATE.hunt or st == OPS.MSTATE.investigate then
+            local hProj = (self.mtarget.x - self.mpos.x) * hx + (self.mtarget.z - self.mpos.z) * hz
+            local desH = if hProj >= 0 then 1 else -1
+            local weaveV = 0.72 * math.sin(self.time * 2.4 + m.id * 1.9)
+            if ms.t > 2.2 and (pd < 5.5 or ms.t > 7.5) then weaveV = -0.92 end
+            local wantAng = math.atan2(weaveV, desH * 0.85)
+            local da = (wantAng - ms.ang) % (2 * math.pi)
+            if da > math.pi then da -= 2 * math.pi end
+            ms.ang += da * math.min(1, dt * 2.4)
+        else
+            if self.mpos.y > ceilY - 0.65 then ms.ang += dt * 0.8 end
+            if self.mpos.y < flBase + 0.75 then ms.ang -= dt * 0.8 end
+        end
+        local ca, sa = math.cos(ms.ang), math.sin(ms.ang)
+        local fx, fy, fz = hx * ca, sa, hz * ca
+        local flen = math.sqrt(fx * fx + fy * fy + fz * fz)
+        if flen > 1e-4 then fx, fy, fz = fx / flen, fy / flen, fz / flen end
+        ms.fx, ms.fy, ms.fz = fx, fy, fz
+        local px = self.mpos.x + fx * speed * dt
+        local py = self.mpos.y + fy * speed * dt
+        local pz = self.mpos.z + fz * speed * dt
+
+        if py >= ceilY - 0.26 and fy > 0.08 and ms.t > 0.65
+            and roomSpotOpen(self, fl, px + nx * 0.72, pz + nz * 0.72) then
+            ms.mode = 2; ms.nx, ms.ny, ms.nz = 0, -1, 0; ms.t = 0
+            ms.cd = 5.5 + math.random() * 5.5
+            ms.ang = math.atan2(nx, nz) + (math.random() - 0.5) * 0.8
+            ms.spin = (math.random() - 0.5) * 1.6
+            m.pos = { x = px + nx * 0.72, y = ceilY, z = pz + nz * 0.72 }
+            self.mpos = m.pos
+        elseif (py <= flBase + 0.38 and fy < -0.08 and ms.t > 0.75)
+            or (st == OPS.MSTATE.hunt and pd < 5.0 and ms.t > 1.8)
+            or ms.t > ms.cd + 4.0 then
+            dropMonsterToFloor(self, m, ms, flBase, px + nx * 0.68, pz + nz * 0.68)
+            return false
+        else
+            py = math.max(flBase + 0.36, math.min(ceilY - 0.22, py))
+            local ok, wx, wz, cnx, cnz = CoopMod.findWallFace(self, px, flBase, pz, 0.75, 0, 0)
+            if ok and roomSpotOpen(self, fl, wx + cnx * 0.52, wz + cnz * 0.52) then
+                ms.nx, ms.ny, ms.nz = cnx, 0, cnz
+                m.pos = { x = wx + cnx * 0.04, y = py, z = wz + cnz * 0.04 }
+                self.mpos = m.pos
+            elseif py > flBase + 1.45 and roomSpotOpen(self, fl, self.mpos.x + nx * 0.72, self.mpos.z + nz * 0.72) then
+                ms.mode = 2; ms.nx, ms.ny, ms.nz = 0, -1, 0; ms.t = 0
+                ms.cd = 5.0 + math.random() * 5.0
+                ms.ang = math.atan2(nx, nz) + (math.random() - 0.5) * 0.9
+                m.pos = { x = self.mpos.x + nx * 0.72, y = ceilY, z = self.mpos.z + nz * 0.72 }
+                self.mpos = m.pos
+            else
+                dropMonsterToFloor(self, m, ms, flBase, self.mpos.x + nx * 0.68, self.mpos.z + nz * 0.68)
+                return false
+            end
+        end
+        self.mheadYaw = math.atan2(ms.fx + ms.nx * 0.25, ms.fz + ms.nz * 0.25)
+    elseif ms.mode == 2 then
+        ms.nx, ms.ny, ms.nz = 0, -1, 0
+        if math.random() < dt * 0.65 then ms.spin = (math.random() - 0.5) * 1.9 end
+        if st == OPS.MSTATE.hunt or st == OPS.MSTATE.investigate then
+            local baseA = math.atan2(self.mtarget.x - self.mpos.x, self.mtarget.z - self.mpos.z)
+            local wantAng = baseA + 0.95 * math.sin(self.time * 2.3 + m.id * 1.7)
+            local da = (wantAng - ms.ang) % (2 * math.pi)
+            if da > math.pi then da -= 2 * math.pi end
+            ms.ang += da * math.min(1, dt * 2.2)
+        else
+            ms.ang += ms.spin * dt
+        end
+        local fx, fz = math.sin(ms.ang), math.cos(ms.ang)
+        ms.fx, ms.fy, ms.fz = fx, 0, fz
+        local cx, cz = OPS.collide(self, self.mpos.x + fx * speed * dt, self.mpos.z + fz * speed * dt, 0.55, flBase)
+        local moved = OPS.dist2(self.mpos.x, self.mpos.z, cx, cz)
+        if inStairZone(self, cx, cz) or (st == OPS.MSTATE.hunt and pd < 4.8 and ms.t > 1.8) or ms.t > ms.cd then
+            local ok, wx, wz, wnx, wnz = CoopMod.findWallFace(self, self.mpos.x, flBase, self.mpos.z, 1.35, 0, 0)
+            if ok and ms.t <= ms.cd and not (st == OPS.MSTATE.hunt and pd < 4.8) then
+                ms.mode = 1; ms.nx, ms.ny, ms.nz = wnx, 0, wnz; ms.t = 0
+                ms.ang = -math.pi * 0.5 + (math.random() - 0.5) * 0.85
+                m.pos = { x = wx + wnx * 0.04, y = ceilY - 0.36, z = wz + wnz * 0.04 }
+                self.mpos = m.pos
+            else
+                dropMonsterToFloor(self, m, ms, flBase, cx, cz)
+                return false
+            end
+        elseif moved < speed * dt * 0.42 then
+            local ok, wx, wz, wnx, wnz = CoopMod.findWallFace(self, self.mpos.x, flBase, self.mpos.z, 1.35, 0, 0)
+            if ok and math.random() < 0.72 then
+                ms.mode = 1; ms.nx, ms.ny, ms.nz = wnx, 0, wnz; ms.t = 0
+                ms.ang = -math.pi * 0.5 + (math.random() - 0.5) * 0.85
+                m.pos = { x = wx + wnx * 0.04, y = ceilY - 0.36, z = wz + wnz * 0.04 }
+                self.mpos = m.pos
+            else
+                ms.ang += math.pi * (0.55 + math.random() * 0.5)
+                m.pos = { x = cx, y = ceilY, z = cz }
+                self.mpos = m.pos
+            end
+        else
+            m.pos = { x = cx, y = ceilY, z = cz }
+            self.mpos = m.pos
+        end
+        self.mheadYaw = ms.ang
+    end
+
+    self.mNoProgT = 0
+    self.mStepPhase += speed * dt
+    local stride = if st == OPS.MSTATE.hunt then 1.30 else 1.05
+    if self.mStepPhase > stride then
+        self.mStepPhase = 0
+        local ld = OPS.dist2(self.mpos.x, self.mpos.z, self.pos.x, self.pos.z) + math.abs(self.mpos.y - self.pos.y) * 1.6
+        local maxR = if st == OPS.MSTATE.hunt then 15.5 else 10.5
+        if ld < maxR then
+            local amt = (1 - ld / maxR) * (if st == OPS.MSTATE.hunt then 0.65 else 0.34)
+            self.stepShake = math.min(1.0, math.max(self.stepShake or 0, amt))
+            self.stepShakeDir = -(self.stepShakeDir or 1)
+        end
+        OPS.sfxAt(self, if st == OPS.MSTATE.hunt then "monStepFast" else "monStepPatrol", self.mpos.x, self.mpos.z, 24, 0.85, self.mpos.y)
+    end
+    return true
+end
+
+function CoopMod.monsterPoseFrame(self: any, m: any, dt: number): (Mat4?, number, number, number, number, number, number)
+    local ms = CoopMod.getSurf(m.id)
+    local k = 1 - math.exp(-10.0 * dt)
+    local tnx = if self.phase == OPS.PHASE.dead then 0 else (ms.nx :: number)
+    local tny = if self.phase == OPS.PHASE.dead then 1 else (ms.ny :: number)
+    local tnz = if self.phase == OPS.PHASE.dead then 0 else (ms.nz :: number)
+    local tfx = if self.phase == OPS.PHASE.dead then 0 else (ms.fx :: number)
+    local tfy = if self.phase == OPS.PHASE.dead then 0 else (ms.fy :: number)
+    local tfz = if self.phase == OPS.PHASE.dead then 1 else (ms.fz :: number)
+    ms.snx = ms.snx + (tnx - ms.snx) * k
+    ms.sny = ms.sny + (tny - ms.sny) * k
+    ms.snz = ms.snz + (tnz - ms.snz) * k
+    local nl = math.sqrt(ms.snx * ms.snx + ms.sny * ms.sny + ms.snz * ms.snz)
+    if nl > 1e-4 then ms.snx, ms.sny, ms.snz = ms.snx / nl, ms.sny / nl, ms.snz / nl else ms.snx, ms.sny, ms.snz = 0, 1, 0 end
+    ms.sfx = ms.sfx + (tfx - ms.sfx) * k
+    ms.sfy = ms.sfy + (tfy - ms.sfy) * k
+    ms.sfz = ms.sfz + (tfz - ms.sfz) * k
+    local fl = math.sqrt(ms.sfx * ms.sfx + ms.sfy * ms.sfy + ms.sfz * ms.sfz)
+    if fl > 1e-4 then ms.sfx, ms.sfy, ms.sfz = ms.sfx / fl, ms.sfy / fl, ms.sfz / fl else ms.sfx, ms.sfy, ms.sfz = 0, 0, 1 end
+
+    if self.phase == OPS.PHASE.dead or (ms.mode == 0 and ms.sny > 0.998) then
+        return nil, 0, 1, 0, 0, 0, 0
+    end
+    local dotFN = ms.sfx * ms.snx + ms.sfy * ms.sny + ms.sfz * ms.snz
+    local fx, fy, fz = ms.sfx - ms.snx * dotFN, ms.sfy - ms.sny * dotFN, ms.sfz - ms.snz * dotFN
+    local fn = math.sqrt(fx * fx + fy * fy + fz * fz)
+    if fn < 1e-3 then
+        if math.abs(ms.sny) < 0.9 then fx, fy, fz = 0, 1, 0 else fx, fy, fz = 0, 0, 1 end
+        local d2 = fx * ms.snx + fy * ms.sny + fz * ms.snz
+        fx, fy, fz = fx - ms.snx * d2, fy - ms.sny * d2, fz - ms.snz * d2
+        fn = math.sqrt(fx * fx + fy * fy + fz * fz)
+    end
+    fx, fy, fz = fx / fn, fy / fn, fz / fn
+    local rx = ms.sny * fz - ms.snz * fy
+    local ry = ms.snz * fx - ms.snx * fz
+    local rz = ms.snx * fy - ms.sny * fx
+    local rn = math.sqrt(rx * rx + ry * ry + rz * rz)
+    if rn > 1e-4 then rx, ry, rz = rx / rn, ry / rn, rz / rn else rx, ry, rz = 1, 0, 0 end
+    local frame = Mat4.values(
+        rx, ry, rz, 0,
+        ms.snx, ms.sny, ms.snz, 0,
+        fx, fy, fz, 0,
+        0, 0, 0, 1
+    )
+    return frame, ms.snx, ms.sny, ms.snz, rx, ry, rz
+end
+
+function CoopMod.monsterEye(self: any): (number, number, number, number)
+    local ms = CoopMod.getSurf(OPS.L3.activeMonId or 1)
+    local onSurf = ms.mode ~= 0
+    local mxC = self.mpos.x + (if onSurf then ms.nx * 0.45 else 0)
+    local myC = if onSurf then (self.mpos.y + ms.ny * 0.45) else (self.mpos.y + 1.0)
+    local mzC = self.mpos.z + (if onSurf then ms.nz * 0.45 else 0)
+    local mFl = if OPS.floorForY(self.mpos.y) == 2 then FLOOR_H else 0
+    local losY = if onSurf then math.max(mFl - 1.1, math.min(mFl + WALLH - 1.65, myC - 1.45)) else self.mpos.y
+    return mxC, myC, mzC, losY
+end
+
+function CoopMod.monsterSightRate(self: any, mxC: number, losY: number, mzC: number, px: number, py: number, pz: number, pd: number, los: boolean, activelyMoving: boolean): number
+    if not self.signOn or not activelyMoving or not los
+        or OPS.floorForY(py) ~= 1 or OPS.floorForY(self.mpos.y) ~= 1 or pd >= 18.0 then
+        return 0
+    end
+    local ms = CoopMod.getSurf(OPS.L3.activeMonId or 1)
+    local fx, fy, fz = math.sin(self.mheadYaw), 0, math.cos(self.mheadYaw)
+    if ms.mode ~= 0 then
+        fx, fy, fz = ms.fx * 0.82 + ms.nx * 0.57, ms.fy * 0.82 + ms.ny * 0.57, ms.fz * 0.82 + ms.nz * 0.57
+    end
+    local dtx, dty, dtz = px - mxC, (py + 1.2) - (losY + 1.45), pz - mzC
+    local pd3 = math.max(0.01, math.sqrt(dtx * dtx + dty * dty + dtz * dtz))
+    local dotF = (dtx * fx + dty * fy + dtz * fz) / pd3
+    if dotF >= 0.36 or pd3 < 5.0 then
+        return 1.65 + 1.85 * (1 - pd / 18.0)
+    end
+    return 0
+end
+
+function CoopMod.applyLevelUnlocks(self: any, level: number, openStairDoor: boolean)
+    if level < 2 then return end
+    for i, br in self.breakers do
+        br.on = true
+        br.leverAnim = 1
+        local ledTag = "brLed" .. tostring(i)
+        for _, b in self.boxes do
+            if b.tag == ledTag then b.flag = 1 end
+        end
+    end
+    self.breakersOn = #self.breakers
+    self.signOn = true
+    self.doorUnlocked = true
+    if self.cfg.coop and self.monsters[2] ~= nil and self.monsters[2].pos.y < -1.0 then
+        self.monsters[2].pos = { x = 40.5, y = 0, z = 7.5 }
+        self.monsters[2].progPos = { x = 40.5, y = 0, z = 7.5 }
+        self.monsters[2].target = { x = 31.5, y = 0, z = 7.5 }
+    end
+    if openStairDoor or level >= 3 then
+        self.puz.swStairDone = true
+        self.doorOpen = true
+        OPS.shrinkTagged(self, "door", false)
+        for _, b in self.boxes do
+            if b.tag == "swStairLed1" or b.tag == "swStairLed2" then b.flag = 1 end
+        end
+    end
+    if level < 3 then return end
+    self.fuseScrewMask = 0
+    self.puz.fuseCoverOpen = true
+    self.puz.fuseInserted = true
+    self.puz.workshopUnlocked = true
+    self.puz.closetOpen = true
+    self.puz.safeOpen = true
+    self.puz.escapeChainCut = true
+    self.puz.escapePlanksRemoved = true
+    self.puz.deadboltUnlocked = true
+    self.puz.swEscapeDone = true
+    self.puz.escapeOpen = true
+    OPS.shrinkTagged(self, "fuseCover", false)
+    OPS.shrinkTagged(self, "wsChain", false)
+    OPS.shrinkTagged(self, "wsDoor", false)
+    OPS.shrinkTagged(self, "closetPlank", true)
+    OPS.shrinkTagged(self, "safeDoor", true)
+    OPS.shrinkTagged(self, "escapeChain", false)
+    OPS.shrinkTagged(self, "escapePlank", false)
+    OPS.shrinkTagged(self, "escapeDeadbolt", false)
+    OPS.shrinkTagged(self, "escapeDoor", false)
+    for _, b in self.boxes do
+        if b.tag == "fuseCore" then
+            b.x, b.y, b.z = self.cfg.fuseCorePos.x, self.cfg.fuseCorePos.y, self.cfg.fuseCorePos.z
+            b.sx, b.sy, b.sz = 0.14, 0.22, 0.10
+        elseif b.tag == "escapeSign" then
+            b.flag = 3
+        elseif b.tag == "swEscLed1" or b.tag == "swEscLed2" then
+            b.flag = 1
+        end
     end
 end
 
