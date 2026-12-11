@@ -334,8 +334,8 @@ function UiMod.menuButtons(self: any): { MenuBtn }
         local modeLabel = if self.nightmare then "MODE: NIGHTMARE" else "MODE: NORMAL"
         return {
             { id = "solo",      label = "SOLO",          x = sx,                  y = by,      w = bw,  h = bh, enabled = true, ready = false, danger = false },
-            { id = "host",      label = "HOST 2P CO-OP", x = sx + bw + gap,      y = by,      w = bw,  h = bh, enabled = true, ready = false, danger = false },
-            { id = "join",      label = "JOIN 2P CO-OP", x = sx + (bw + gap) * 2, y = by,      w = bw,  h = bh, enabled = true, ready = false, danger = false },
+            { id = "host",      label = "HOST CO-OP",    x = sx + bw + gap,      y = by,      w = bw,  h = bh, enabled = true, ready = false, danger = false },
+            { id = "join",      label = "JOIN CO-OP",    x = sx + (bw + gap) * 2, y = by,      w = bw,  h = bh, enabled = true, ready = false, danger = false },
             { id = "nightmare", label = modeLabel,       x = w * 0.5 - 265,       y = by + 68, w = 270, h = 46, enabled = true, ready = false, danger = self.nightmare == true },
             { id = "settings",  label = "SETTINGS",      x = w * 0.5 + 25,        y = by + 68, w = 230, h = 46, enabled = true, ready = false, danger = false },
         }
@@ -490,11 +490,11 @@ function UiMod.drawMenu(self: any, renderer: Renderer)
         if self.lobbySub == "host" then
             lineA = "JOIN CODE:   " .. self.netRoom
             if self.netStatus == "connected" then
-                lineB = "PARTNER CONNECTED!"
+                lineB = "PARTNER CONNECTED! (" .. tostring(OPS.netCount(self)) .. "/4 PLAYERS)"
             elseif not netOk then
                 lineB = "HOSTING OFFLINE (OPEN ON GITHUB PAGES FOR P2P JOIN CODE)"
             else
-                lineB = "WAITING FOR PARTNER TO JOIN (" .. self.netStatus .. ")..."
+                lineB = "WAITING FOR PARTNERS (1/4  " .. self.netStatus .. ")..."
             end
             drawTextCentered(makeText(self, lineA, 38, Color.rgb(235, 220, 150)), renderer, w * 0.5 - 75, h * 0.49)
         else
@@ -524,7 +524,7 @@ function UiMod.drawDead(self: any, renderer: Renderer)
     local drawScene, rect, oval, addOval, clampN = OPS.drawScene, OPS.rect, OPS.oval, OPS.addOval, OPS.clampN
     local makeText, drawTextCentered = OPS.makeText, OPS.drawTextCentered
     local w, h = self.size.x, self.size.y
-    local myId = if self.netRole == "guest" then 2 else 1
+    local myId = OPS.myId(self)
     local iDied = self.deathVictim == 0 or self.deathVictim == myId
     if self.deadT < 2.85 and iDied then
         drawScene(self, renderer)

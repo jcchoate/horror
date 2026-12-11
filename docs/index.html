@@ -119,11 +119,13 @@
       let sigPollTimer = null;
       let sigRetryTimer = null;
       let peerRole = "";
+      let myGuestSlot = 2;
       let sessionGen = 0;
       let lastSeqOut = 0;
       let seqInCounter = 0;
       let copyToastUntil = 0;
       const inQueue = [];
+      const hostGuests = new Map();
       const RTC_CFG = {
         iceServers: [
           { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
@@ -136,6 +138,25 @@
       };
 
       const randId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+
+      const enqueueIn = (msg) => {
+        const s = String(msg);
+        // Coalesce latest snapshot per sender slot without ever dropping control msgs (ID;/CNT;/LEFT;)
+        let key = "";
+        if (s.startsWith("S|")) key = "S|";
+        else if (s.startsWith("G2;") || s.startsWith("G3;") || s.startsWith("G4;")) key = s.slice(0, 3);
+        else if (s.startsWith("G;")) key = "G;";
+        if (key) {
+          for (let i = inQueue.length - 1; i >= 0; i--) {
+            if (inQueue[i].startsWith(key)) {
+              inQueue[i] = s;
+              return;
+            }
+          }
+        }
+        if (inQueue.length > 64) inQueue.shift();
+        inQueue.push(s);
+      };
 
       const stopSignaling = () => {
         if (sigEs) {
@@ -152,11 +173,34 @@
         }
       };
 
+      const openGuestCount = () => {
+        let n = 0;
+        for (const g of hostGuests.values()) {
+          if (g.conn && g.conn.readyState === "open") n += 1;
+        }
+        return n;
+      };
+
+      const freeHostSlot = () => {
+        const used = new Set();
+        for (const g of hostGuests.values()) used.add(g.slot);
+        for (let s = 2; s <= 4; s++) {
+          if (!used.has(s)) return s;
+        }
+        return 0;
+      };
+
       const closePeer = () => {
         sessionGen += 1;
         stopSignaling();
         inQueue.length = 0;
         peerRole = "";
+        myGuestSlot = 2;
+        for (const g of hostGuests.values()) {
+          if (g.conn) { try { g.conn.close(); } catch (_) {} }
+          if (g.pc) { try { g.pc.close(); } catch (_) {} }
+        }
+        hostGuests.clear();
         if (conn) {
           try { conn.close(); } catch (_) {}
           conn = null;
@@ -168,20 +212,32 @@
         setNetStatus("offline");
       };
 
-      const bindConn = (c, gen) => {
+      const bindGuestConn = (c, gen) => {
         if (conn && conn !== c) {
           try { conn.close(); } catch (_) {}
         }
         conn = c;
+        const markReady = () => {
+          stopSignaling();
+          enqueueIn("ID;" + myGuestSlot);
+          setNetStatus("connected");
+        };
         c.onopen = () => {
           if (gen !== sessionGen) return;
-          stopSignaling();
-          setNetStatus("connected");
+          markReady();
         };
         c.onmessage = (ev) => {
           if (gen !== sessionGen || ev == null || ev.data == null) return;
-          if (inQueue.length > 64) inQueue.shift();
-          inQueue.push(String(ev.data));
+          const s = String(ev.data);
+          if (s.startsWith("W;")) {
+            const parsed = parseInt(s.slice(2), 10);
+            if (parsed >= 2 && parsed <= 4) {
+              myGuestSlot = parsed;
+              enqueueIn("ID;" + myGuestSlot);
+            }
+            return;
+          }
+          enqueueIn(s);
         };
         c.onclose = () => {
           if (gen !== sessionGen) return;
@@ -195,8 +251,7 @@
           setNetStatus("err:conn");
         };
         if (c.readyState === "open") {
-          stopSignaling();
-          setNetStatus("connected");
+          markReady();
         }
       };
 
@@ -292,46 +347,84 @@
         if (netRoomProp) netRoomProp.value = code;
         setNetStatus("waiting");
 
-        let activeGuestSid = "";
-        let lastAnswer = null;
+        const dropHostGuest = (sid) => {
+          const g = hostGuests.get(sid);
+          if (!g) return;
+          hostGuests.delete(sid);
+          if (g.conn) { try { g.conn.close(); } catch (_) {} }
+          if (g.pc) { try { g.pc.close(); } catch (_) {} }
+          enqueueIn("LEFT;" + g.slot);
+          const n = openGuestCount();
+          enqueueIn("CNT;" + n);
+          if (n === 0) {
+            const ph = phaseProp ? phaseProp.value : "menu";
+            setNetStatus(ph === "play" ? "offline" : "waiting");
+          }
+        };
+
+        const bindHostGuestDc = (g, c) => {
+          g.conn = c;
+          const onOpen = () => {
+            if (gen !== sessionGen || !hostGuests.has(g.sid)) return;
+            try { c.send("W;" + g.slot); } catch (_) {}
+            enqueueIn("CNT;" + openGuestCount());
+            setNetStatus("connected");
+          };
+          c.onopen = onOpen;
+          c.onmessage = (ev) => {
+            if (gen !== sessionGen || ev == null || ev.data == null) return;
+            const raw = String(ev.data);
+            if (raw.startsWith("G;")) {
+              enqueueIn("G" + g.slot + ";" + raw.slice(2));
+            } else {
+              enqueueIn(raw);
+            }
+          };
+          c.onclose = () => {
+            if (gen !== sessionGen) return;
+            dropHostGuest(g.sid);
+          };
+          c.onerror = () => {
+            if (gen !== sessionGen) return;
+            dropHostGuest(g.sid);
+          };
+          if (c.readyState === "open") onOpen();
+        };
+
         listenSignals(hostTopic, gen, async (msg) => {
           if (gen !== sessionGen || !msg || msg.type !== "offer" || !msg.sid || !msg.sdp) return;
-          if (conn && conn.readyState === "open") return;
-          if (activeGuestSid === msg.sid && lastAnswer) {
-            try { await postSignal(guestTopic, lastAnswer); } catch (_) {}
+          const existing = hostGuests.get(msg.sid);
+          if (existing) {
+            if (existing.lastAnswer) {
+              try { await postSignal(guestTopic, existing.lastAnswer); } catch (_) {}
+            }
             return;
           }
-          if (activeGuestSid && pc && pc.connectionState !== "failed" && pc.connectionState !== "closed") return;
-          activeGuestSid = msg.sid;
-          if (pc) {
-            try { pc.close(); } catch (_) {}
-            pc = null;
-          }
+          const slot = freeHostSlot();
+          if (slot === 0) return; // Cap at 3 guests (4 players max)
+          const p = new RTCPeerConnection(RTC_CFG);
+          const g = { sid: msg.sid, slot, pc: p, conn: null, lastAnswer: null };
+          hostGuests.set(msg.sid, g);
+          p.ondatachannel = (ev) => bindHostGuestDc(g, ev.channel);
+          p.oniceconnectionstatechange = () => {
+            if (gen !== sessionGen || hostGuests.get(msg.sid) !== g) return;
+            if (p.iceConnectionState === "failed" || p.iceConnectionState === "closed") {
+              dropHostGuest(msg.sid);
+            }
+          };
           try {
-            const p = new RTCPeerConnection(RTC_CFG);
-            pc = p;
-            p.ondatachannel = (ev) => bindConn(ev.channel, gen);
-            p.oniceconnectionstatechange = () => {
-              if (gen !== sessionGen || pc !== p) return;
-              if (p.iceConnectionState === "failed" || p.iceConnectionState === "closed") {
-                if (conn && conn.readyState === "open") setNetStatus("offline");
-                activeGuestSid = "";
-                lastAnswer = null;
-              }
-            };
             await p.setRemoteDescription(msg.sdp);
-            if (gen !== sessionGen) return;
+            if (gen !== sessionGen || hostGuests.get(msg.sid) !== g) return;
             const ans = await p.createAnswer();
             await p.setLocalDescription(ans);
             await waitIceComplete(p, 1800);
-            if (gen !== sessionGen) return;
-            lastAnswer = { type: "answer", sid: msg.sid, sdp: p.localDescription };
-            await postSignal(guestTopic, lastAnswer);
+            if (gen !== sessionGen || hostGuests.get(msg.sid) !== g) return;
+            g.lastAnswer = { type: "answer", sid: msg.sid, slot, sdp: p.localDescription };
+            await postSignal(guestTopic, g.lastAnswer);
           } catch (_) {
             if (gen === sessionGen) {
-              activeGuestSid = "";
-              lastAnswer = null;
-              setNetStatus("err:network");
+              dropHostGuest(msg.sid);
+              if (openGuestCount() === 0) setNetStatus("err:network");
             }
           }
         });
@@ -356,7 +449,7 @@
           const p = new RTCPeerConnection(RTC_CFG);
           pc = p;
           const dc = p.createDataChannel("ktl", { ordered: true });
-          bindConn(dc, gen);
+          bindGuestConn(dc, gen);
           p.oniceconnectionstatechange = () => {
             if (gen !== sessionGen || pc !== p) return;
             if (p.iceConnectionState === "failed") {
@@ -365,6 +458,9 @@
           };
           const listenReady = listenSignals(guestTopic, gen, async (msg) => {
             if (gen !== sessionGen || !msg || msg.type !== "answer" || msg.sid !== sid || !msg.sdp) return;
+            if (msg.slot >= 2 && msg.slot <= 4) {
+              myGuestSlot = msg.slot;
+            }
             if (!p.currentRemoteDescription) {
               try {
                 await p.setRemoteDescription(msg.sdp);
@@ -399,9 +495,16 @@
         const sq = netSeqOutProp.value;
         if (sq !== lastSeqOut) {
           lastSeqOut = sq;
-          if (conn && conn.readyState === "open" && conn.bufferedAmount < 65536) {
+          const payload = netOutProp.value;
+          if (peerRole === "host") {
+            for (const g of hostGuests.values()) {
+              if (g.conn && g.conn.readyState === "open" && g.conn.bufferedAmount < 65536) {
+                try { g.conn.send(payload); } catch (_) {}
+              }
+            }
+          } else if (conn && conn.readyState === "open" && conn.bufferedAmount < 65536) {
             try {
-              conn.send(netOutProp.value);
+              conn.send(payload);
             } catch (_) {}
           }
         }
@@ -432,10 +535,8 @@
         flushNetCmd();
         flushNetOut();
         if (inQueue.length > 0 && netInProp && netSeqInProp) {
-          if (inQueue.length > 1) {
-            inQueue.splice(0, inQueue.length - 1);
-          }
-          netInProp.value = inQueue.shift();
+          const batch = inQueue.splice(0, 6);
+          netInProp.value = batch.length === 1 ? batch[0] : batch.join("\n");
           seqInCounter += 1;
           netSeqInProp.value = seqInCounter;
         }
@@ -485,6 +586,7 @@
         autoBind: true,
         enableGPUCanvas: true,
         useOffscreenRenderer: false,
+        enableSettling: false,
         onLoad: () => {
           r.resizeDrawingSurfaceToCanvas();
           canvas.focus();

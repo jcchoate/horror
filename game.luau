@@ -795,6 +795,19 @@ local COOP: any = {
     buildF12 = CoopMod.buildF12,
     bakeGridAndNav = CoopMod.bakeGridAndNav,
     stepPartner = CoopMod.stepPartner,
+    myId = CoopMod.myId,
+    netCount = CoopMod.netCount,
+    getPartner = CoopMod.getPartner,
+    remotePlayers = CoopMod.remotePlayers,
+    resetPartners = CoopMod.resetPartners,
+    stepRemoteHazardsAndExit = CoopMod.stepRemoteHazardsAndExit,
+    evalRemoteStimAll = CoopMod.evalRemoteStimAll,
+    bestRemoteGlow = CoopMod.bestRemoteGlow,
+    bestRemoteFlash = CoopMod.bestRemoteFlash,
+    prepareRemoteMeshes = CoopMod.prepareRemoteMeshes,
+    clearPathMemo = CoopMod.clearPathMemo,
+    steerAroundProps = CoopMod.steerAroundProps,
+    nextMazeStep = CoopMod.nextMazeStep,
     smoothGuestMonster = CoopMod.smoothGuestMonster,
     stepMonsterSurface = CoopMod.stepMonsterSurface,
     monsterPoseFrame = CoopMod.monsterPoseFrame,
@@ -843,9 +856,6 @@ end
 local PLAYER_R = 0.42
 local CAM_R = 0.36
 local MON_R = 0.45
-local NAV_STEP = 0.5
-local NAV_W, NAV_H = 132, 250
-local NAV_CELLS = NAV_W * NAV_H -- 33000 nodes per floor plane (sample points at ix*0.5, iz*0.5)
 
 local function boxSolidForY(self: Game, b: Box, y: number, isLos: boolean): boolean
     if not b.collide or not boxActiveForY(b, y) then
@@ -3122,8 +3132,7 @@ local function drawScene(self: any, renderer: Renderer)
             Vector.xyz(0, 0, 0):writeVec4(uboStag, 96 + (i - 1) * 16, 0)
         end
     end
-    -- Slots 0..5 (192..272): 4 thrown active glowsticks + local held glowstick + partner held glowstick
-    local p2 = self.partner
+    -- Slots 0..5 (192..272): 4 thrown active glowsticks + local held glowstick + nearest partner held glowstick
     for i = 1, 6 do
         local off = 192 + (i - 1) * 16
         if i <= 4 then
@@ -3143,9 +3152,10 @@ local function drawScene(self: any, renderer: Renderer)
                 Vector.xyz(0, 0, 0):writeVec4(uboStag, off, 0)
             end
         else
-            if self.coopMode and p2.connected and p2.glowHolding and not p2.hidden and self.phase == PHASE.play then
-                local p2f = camBasis(p2.smoothYaw, p2.smoothPitch)
-                Vector.xyz(p2.smoothPos.x + p2f.x * 0.32, p2.smoothPos.y + 1.32, p2.smoothPos.z + p2f.z * 0.32):writeVec4(uboStag, off, 0.72)
+            local rg = if self.phase == PHASE.play then COOP.bestRemoteGlow(self, eye) else nil
+            if rg ~= nil then
+                local rgf = camBasis(rg.smoothYaw, rg.smoothPitch)
+                Vector.xyz(rg.smoothPos.x + rgf.x * 0.32, rg.smoothPos.y + 1.32, rg.smoothPos.z + rgf.z * 0.32):writeVec4(uboStag, off, 0.72)
             else
                 Vector.xyz(0, 0, 0):writeVec4(uboStag, off, 0)
             end
@@ -3174,10 +3184,11 @@ local function drawScene(self: any, renderer: Renderer)
         then rayFn(self, eye.x, eye.y, eye.z, fwd.x, fwd.y, fwd.z, ATT_OUT + 1.0)
         else (ATT_OUT + 1.0)
 
-    -- Partner flashlight cone uniforms (352..384)
-    local p2ShowFlash = self.coopMode and p2.connected and p2.flashOn and not p2.hidden and self.phase == PHASE.play
-    local p2EyeVec = v3(p2.smoothPos.x, p2.smoothPos.y + 1.48, p2.smoothPos.z)
-    local p2FwdVec = camBasis(p2.smoothYaw, p2.smoothPitch)
+    -- Nearest remote partner flashlight cone uniforms (352..384)
+    local rf = if self.phase == PHASE.play then COOP.bestRemoteFlash(self, eye) else nil
+    local p2ShowFlash = rf ~= nil
+    local p2EyeVec = if rf ~= nil then v3(rf.smoothPos.x, rf.smoothPos.y + 1.48, rf.smoothPos.z) else v3(0, 0, 0)
+    local p2FwdVec = if rf ~= nil then camBasis(rf.smoothYaw, rf.smoothPitch) else v3(0, 0, 1)
     local p2FlickVal = 0.90 + 0.10 * math.sin(self.time * 27 + 1.1)
     local p2HitDist = if p2ShowFlash and rayFn ~= nil
         then rayFn(self, p2EyeVec.x, p2EyeVec.y, p2EyeVec.z, p2FwdVec.x, p2FwdVec.y, p2FwdVec.z, ATT_OUT + 1.0)
@@ -3252,61 +3263,7 @@ local function drawScene(self: any, renderer: Renderer)
         self.armsUbo:write(self.armsUboStag, 0, 0, WRAITH_UBO_SIZE)
     end
     addViewModel(self, eye, fwd, right, up, yaw)
-    -- Remote full-body third-person Partner Remy + held flashlight/glowstick/item props (visible under tables, hidden in closed lockers)
-    local p2Spot = if p2.hidden and p2.hiddenSlot > 0 then self.closets[p2.hiddenSlot] else nil
-    local p2InLocker = p2Spot ~= nil and p2Spot.kind ~= "bench"
-    local usePartnerMesh = self.coopMode and p2.connected and not p2InLocker
-        and (self.phase == PHASE.play or self.phase == PHASE.paused or self.phase == PHASE.dead)
-        and self.pipeP ~= nil and self.partnerVBuf ~= nil and self.partnerIBuf ~= nil and self.partnerIdxCount > 0
-        and L3.showFloor(self, floorForY(p2.smoothPos.y), p2.smoothPos.z)
-    if usePartnerMesh and self.partnerUbo ~= nil and self.playerBones ~= nil then
-        local rSy, rCy = math.sin(p2.smoothYaw), math.cos(p2.smoothYaw)
-        local crouchK = L3.p2CrouchT
-        local rRootY = 0
-        if L3.playerWalk ~= nil and p2.walkAmp > 0.01 and crouchK < 0.99 then
-            local _, ry = Anim.sampleRoot(L3.playerWalk, p2.walkT)
-            rRootY = ry * clampN(p2.walkAmp, 0, 1) * (1 - crouchK)
-        end
-        rRootY = lerp(rRootY, -0.588, crouchK)
-        local rbx = p2.smoothPos.x - rSy * 0.12 * crouchK
-        local rby = p2.smoothPos.y + rRootY
-        local rbz = p2.smoothPos.z - rCy * 0.12 * crouchK
-        Vector.xyz(rbx, rby, rbz):writeVec4(self.partnerUboStag, 0, 1.0)
-        Vector.xyz(rSy, rCy, self.time):writeVec4(self.partnerUboStag, 16, 0)
-        Anim.evalRemotePlayer(self.playerBones, self.partnerWorld, self.partnerSkin, self.partnerUboStag,
-            L3.playerWalk :: AnimClip?, p2.walkT, p2.smoothPitch, p2.walkAmp * (1 - crouchK), p2.walkBobPhase,
-            p2.flashRaise, p2.itemRaise, crouchK)
-        self.partnerUbo:write(self.partnerUboStag, 0, 0, WRAITH_UBO_SIZE)
-        local meshes = self.viewMeshes
-        if meshes ~= nil and #self.partnerWorld >= 56 then
-            if p2.glowHolding then
-                local gm = meshes["leftGlow"]
-                if gm ~= nil then
-                    emitGripTransformed(self, gm, self.partnerWorld, rbx, rby, rbz, rCy, rSy, 26, 21, 19, 20, 24, 13, 0.004, -0.007)
-                end
-            elseif p2.flashOn then
-                local lm = meshes["leftFlash"]
-                if lm ~= nil then
-                    emitGripTransformed(self, lm, self.partnerWorld, rbx, rby, rbz, rCy, rSy, 26, 21, 19, 20, 24, 13, 0.004, -0.007)
-                end
-            end
-            if p2.heldItem > 0 then
-                local im = meshes["item" .. tostring(p2.heldItem)]
-                if im ~= nil then
-                    emitGripTransformed(self, im, self.partnerWorld, rbx, rby, rbz, rCy, rSy, 48, 56, 40, 41, 42, 45, 0.004, -0.007)
-                end
-            end
-        end
-    end
-    if usePartnerMesh and self.partnerBG == nil and self.partnerUbo ~= nil and self.playerImg ~= nil and self.playerImg.width > 0
-        and self.wraithLayout ~= nil and self.wraithSampler ~= nil then
-        self.partnerBG = GPUBindGroup.new({
-            layout = self.wraithLayout,
-            ubos = {{slot = 0, buffer = self.partnerUbo}},
-            textures = {{slot = 1, view = self.playerImg:view()}},
-            samplers = {{slot = 2, sampler = self.wraithSampler}},
-        })
-    end
+    local drawRemotes: { GPUBindGroup } = COOP.prepareRemoteMeshes(self, Anim, emitGripTransformed, WRAITH_UBO_SIZE)
     local useWraithMesh = self.pipeM ~= nil and self.wraithVBuf ~= nil and self.wraithIBuf ~= nil and self.wraithIdxCount > 0
     if useWraithMesh and self.wraithImg ~= nil and self.wraithImg.width > 0
         and self.wraithLayout ~= nil and self.wraithSampler ~= nil then
@@ -3456,12 +3413,14 @@ local function drawScene(self: any, renderer: Renderer)
         pass:setIndexBuffer(self.armsIBuf, 'uint16')
         pass:drawIndexed(self.armsIdxCount)
     end
-    if usePartnerMesh and self.pipeP ~= nil and self.partnerBG ~= nil and self.partnerVBuf ~= nil and self.partnerIBuf ~= nil then
+    if #drawRemotes > 0 and self.pipeP ~= nil and self.partnerVBuf ~= nil and self.partnerIBuf ~= nil then
         pass:setPipeline(self.pipeP)
-        pass:setBindGroup(1, self.partnerBG)
         pass:setVertexBuffer(0, self.partnerVBuf)
         pass:setIndexBuffer(self.partnerIBuf, 'uint16')
-        pass:drawIndexed(self.partnerIdxCount)
+        for _, rbg in drawRemotes do
+            pass:setBindGroup(1, rbg)
+            pass:drawIndexed(self.partnerIdxCount)
+        end
     end
     pass:setPipeline(pipeE)
     pass:setVertexBuffer(0, vbufE)
@@ -3927,9 +3886,13 @@ local function resetGame(self: any, keepCheckpoint: boolean?)
         keepCheckpoint = false
     end
     COOP.rebuildMaze(self, self.coopMode)
+    COOP.clearPathMemo()
     local cfg = self.cfg
-    local sp = if self.netRole == "guest" then cfg.spawn2 else cfg.spawn1
-    self.pos = v3(sp.x, sp.y, sp.z)
+    local myId = COOP.myId(self)
+    local offs = { { 0, 0 }, { 0, 0 }, { -1.1, 0.2 }, { 1.1, 0.2 } }
+    local off = offs[myId] or { 0, 0 }
+    local sp = if myId == 1 then cfg.spawn1 else (cfg.spawn2 or cfg.spawn1)
+    self.pos = v3(sp.x + off[1], sp.y, sp.z + off[2])
     self.yaw = 0
     self.pitch = 0
     self.vel = v3(0, 0, 0)
@@ -3986,21 +3949,7 @@ local function resetGame(self: any, keepCheckpoint: boolean?)
     self.liveGlows = {}
     self.netWarnT = 0
     self.netWarnText = ""
-    local p2Sp = if self.netRole == "guest" then cfg.spawn1 else cfg.spawn2
-    self.partner.pos = v3(p2Sp.x, p2Sp.y, p2Sp.z)
-    self.partner.smoothPos = v3(p2Sp.x, p2Sp.y, p2Sp.z)
-    self.partner.yaw = 0
-    self.partner.smoothYaw = 0
-    self.partner.pitch = 0
-    self.partner.smoothPitch = 0
-    self.partner.flashOn = false
-    self.partner.glowHolding = false
-    self.partner.hidden = false
-    self.partner.hiddenSlot = -1
-    self.partner.heldItem = 0
-    self.partner.walkAmp = 0
-    self.partner.flashRaise = 0
-    self.partner.itemRaise = 0
+    COOP.resetPartners(self, keepCheckpoint == true)
 
     local function resetMon(m: Monster?, mx: number, my: number, mz: number, tx: number, ty: number, tz: number)
         if m == nil then return end
@@ -4478,218 +4427,8 @@ function L3.rayDist3D(self: Game, ox: number, oy: number, oz: number, dx: number
     return clampN(hitD, 0.25, maxD)
 end
 
-local function navNodeForWorld(self: Game, x: number, y: number, z: number): (number, number, number)
-    local ix = clampN(math.floor(x / NAV_STEP + 0.5), 0, NAV_W - 1)
-    local iz = clampN(math.floor(z / NAV_STEP + 0.5), 0, NAV_H - 1)
-    local f: number
-    if self.cfg.coop then
-        f = if ix >= 114 and iz >= 18 and iz <= 35 then 1
-            elseif ix >= 114 and iz >= 12 and iz <= 17 then 0
-            elseif y >= 3.25 then 1
-            else 0
-    else
-        f = if ix >= 90 and iz >= 30 and iz <= 41 then 1
-            elseif ix >= 90 and iz >= 42 and iz <= 48 then 0
-            elseif y >= 3.25 then 1
-            else 0
-    end
-    return f, ix, iz
-end
-
-local function gateOpenById(self: Game, gid: number): boolean
-    if gid == 1 then return self.doorOpen
-    elseif gid == 2 then return self.puz.workshopUnlocked
-    elseif gid == 3 then return self.puz.escapeOpen
-    elseif gid == 4 then return self.puz.l3UtilityOpen
-    elseif gid == 5 then return self.puz.l3CageOpen
-    elseif gid == 6 then return self.puz.l3VentOpen
-    elseif gid == 7 then return self.puz.l3HatchOpen
-    elseif gid == 8 then return self.puz.l3ExitOpen
-    end
-    return true
-end
-
-local function isNavWalkable(self: Game, f: number, ix: number, iz: number): boolean
-    if ix < 0 or ix >= NAV_W or iz < 0 or iz >= NAV_H then
-        return false
-    end
-    local idx = f * NAV_CELLS + iz * NAV_W + ix + 1
-    if self.navBlocked[idx] then
-        return false
-    end
-    local gid = self.navGate[idx] or 0
-    if gid > 0 and not gateOpenById(self, gid) then
-        return false
-    end
-    return true
-end
-
-local function snapToWalkable(self: Game, f: number, ix: number, iz: number, wx: number, wz: number): (number, number)
-    if isNavWalkable(self, f, ix, iz) then
-        return ix, iz
-    end
-    local bestD = math.huge
-    local bx, bz = ix, iz
-    for rad = 1, 3 do
-        for dz = -rad, rad do
-            for dx = -rad, rad do
-                local nx, nz = ix + dx, iz + dz
-                if isNavWalkable(self, f, nx, nz) then
-                    local d = dist2(wx, wz, nx * NAV_STEP, nz * NAV_STEP)
-                    if d < bestD then
-                        bestD = d
-                        bx, bz = nx, nz
-                    end
-                end
-            end
-        end
-        if bestD < math.huge then
-            return bx, bz
-        end
-    end
-    return ix, iz
-end
-
-local DIRS8 = {
-    { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 },
-    { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 },
-}
-
-local STEER_ANGLES = { 0.45, -0.45, 0.85, -0.85, 1.30, -1.30, 1.75, -1.75, 2.25, -2.25 }
-
--- Local fallback ray-fan avoidance around dynamic close-range props
-local function steerAroundProps(self: Game, sx: number, sz: number, tx: number, tz: number, y: number): (number, number)
-    local pad = MON_R - 0.04
-    if segmentBlocked(self, sx, sz, tx, tz, pad, y) == nil then
-        return tx, tz
-    end
-    local dx, dz = tx - sx, tz - sz
-    local d = math.sqrt(dx * dx + dz * dz)
-    if d < 0.05 then
-        return tx, tz
-    end
-    local base = math.atan2(dz, dx)
-    local probeD = math.min(2.2, math.max(1.1, d))
-    local flip = if self.mangle < 0 then -1 else 1
-    local bestFrac = -1.0
-    local bestX, bestZ = tx, tz
-    for _, rawOff in STEER_ANGLES do
-        local ang = base + rawOff * flip
-        local px = sx + math.cos(ang) * probeD
-        local pz = sz + math.sin(ang) * probeD
-        local hit = segmentBlocked(self, sx, sz, px, pz, pad - 0.02, y)
-        if hit == nil then
-            return px, pz
-        end
-        if hit > bestFrac then
-            bestFrac = hit
-            bestX, bestZ = px, pz
-        end
-    end
-    return bestX, bestZ
-end
-
--- 0.5m x 0.5m 8-way BFS across both floors (with 8-step string-pulling) so the
--- Wraith routes smoothly around benches, desks, lockers, shelves, pillars, and stairs
-local function nextMazeStep(self: Game, sx: number, sy: number, sz: number, tx: number, ty: number, tz: number): (number, number)
-    local sf, sRawX, sRawZ = navNodeForWorld(self, sx, sy, sz)
-    local tf, tRawX, tRawZ = navNodeForWorld(self, tx, ty, tz)
-    if sf == tf and math.abs(sy - ty) < 1.2 and segmentBlocked(self, sx, sz, tx, tz, MON_R - 0.02, sy) == nil then
-        return tx, tz
-    end
-    local sxCell, szCell = snapToWalkable(self, sf, sRawX, sRawZ, sx, sz)
-    local txCell, tzCell = snapToWalkable(self, tf, tRawX, tRawZ, tx, tz)
-    if sf == tf and sxCell == txCell and szCell == tzCell then
-        return steerAroundProps(self, sx, sz, tx, tz, sy)
-    end
-    local total = NAV_CELLS * 2
-    local parent = table.create(total, 0)
-    local queue = table.create(total, 0)
-    local tIdx = tf * NAV_CELLS + tzCell * NAV_W + txCell + 1
-    local sIdx = sf * NAV_CELLS + szCell * NAV_W + sxCell + 1
-    parent[tIdx] = tIdx
-    local head, tail = 1, 1
-    queue[1] = tIdx
-    local found = false
-    while head <= tail do
-        local cur = queue[head]
-        head += 1
-        if cur == sIdx then
-            found = true
-            break
-        end
-        local rem = cur - 1
-        local cf = math.floor(rem / NAV_CELLS)
-        local rem2 = rem % NAV_CELLS
-        local cz = math.floor(rem2 / NAV_W)
-        local cx = rem2 % NAV_W
-        for _, d in DIRS8 do
-            local dx, dz = d[1], d[2]
-            local nx, nz = cx + dx, cz + dz
-            if isNavWalkable(self, cf, nx, nz) then
-                -- Prevent corner cutting on diagonal steps
-                if dx == 0 or dz == 0 or (isNavWalkable(self, cf, cx + dx, cz) and isNavWalkable(self, cf, cx, cz + dz)) then
-                    local nIdx = cf * NAV_CELLS + nz * NAV_W + nx + 1
-                    if parent[nIdx] == 0 then
-                        parent[nIdx] = cur
-                        tail += 1
-                        queue[tail] = nIdx
-                    end
-                end
-            end
-        end
-        -- Stairwell bridge: connect Floor 1 lower landing seam <-> Stair ramp across walkable width
-        if self.doorOpen then
-            local c = self.cfg
-            local loZ, hiZ, xMin, xMax = c.stairBridgeLowZ, c.stairBridgeHiZ, c.stairBridgeXMin, c.stairBridgeXMax
-            if cf == 0 and cz == loZ and cx >= xMin and cx <= xMax and isNavWalkable(self, 1, cx, hiZ) then
-                local nIdx = NAV_CELLS + hiZ * NAV_W + cx + 1
-                if parent[nIdx] == 0 then
-                    parent[nIdx] = cur
-                    tail += 1
-                    queue[tail] = nIdx
-                end
-            elseif cf == 1 and cz == hiZ and cx >= xMin and cx <= xMax and isNavWalkable(self, 0, cx, loZ) then
-                local nIdx = loZ * NAV_W + cx + 1
-                if parent[nIdx] == 0 then
-                    parent[nIdx] = cur
-                    tail += 1
-                    queue[tail] = nIdx
-                end
-            end
-        end
-    end
-    if not found or parent[sIdx] == 0 or parent[sIdx] == sIdx then
-        return steerAroundProps(self, sx, sz, tx, tz, sy)
-    end
-    -- String-pull up to 8 steps (4.0m) ahead for smooth paths around furniture & pillars
-    local cur = parent[sIdx]
-    local bestX, bestZ = 0, 0
-    local haveBest = false
-    for step = 1, 8 do
-        local remN = cur - 1
-        local nf = math.floor(remN / NAV_CELLS)
-        local remN2 = remN % NAV_CELLS
-        local ncz = math.floor(remN2 / NAV_W)
-        local ncx = remN2 % NAV_W
-        local wx, wz = ncx * NAV_STEP, ncz * NAV_STEP
-        if step == 1 then
-            bestX, bestZ, haveBest = wx, wz, true
-        elseif nf == sf and segmentBlocked(self, sx, sz, wx, wz, MON_R - 0.02, sy) == nil then
-            bestX, bestZ = wx, wz
-        else
-            break
-        end
-        if cur == tIdx or parent[cur] == 0 or parent[cur] == cur then
-            break
-        end
-        cur = parent[cur]
-    end
-    if haveBest then
-        return bestX, bestZ
-    end
-    return steerAroundProps(self, sx, sz, tx, tz, sy)
-end
+local steerAroundProps: (Game, number, number, number, number, number) -> (number, number) = COOP.steerAroundProps
+local nextMazeStep: (Game, number, number, number, number, number, number) -> (number, number) = COOP.nextMazeStep
 
 -- a loud one-shot in the world: draws monsters across floors once accessible
 local function loudSound(self: Game, wx: number, wz: number, radius: number, wyOpt: number?, listenDurOpt: number?)
@@ -4747,8 +4486,15 @@ function L3.attractGlowstick(self: Game, gx: number, gy: number, gz: number)
         -- Only attract a monster that is fairly nearby (<= 19m); investigate & linger ~5 seconds
         if d <= 19.0 then
             local pNear = dist2(self.pos.x, self.pos.z, m.pos.x, m.pos.z) <= 6.5
-            local p2Near = self.coopMode and self.partner.connected and not self.partner.hidden
-                and dist2(self.partner.pos.x, self.partner.pos.z, m.pos.x, m.pos.z) <= 6.5
+            local p2Near = false
+            if self.coopMode then
+                for _, rp in COOP.remotePlayers(self) do
+                    if not rp.hidden and dist2(rp.pos.x, rp.pos.z, m.pos.x, m.pos.z) <= 6.5 then
+                        p2Near = true
+                        break
+                    end
+                end
+            end
             if m.state ~= MSTATE.hunt or (not pNear and not p2Near) then
                 local off = if m.id == 2 then 0.9 elseif m.id == 3 then -0.9 else 0
                 local tx, tz = collide(self, gx + off, gz - off, MON_R, gy)
@@ -5031,50 +4777,8 @@ local NOISE_DECAY = 1.0           -- seconds to quiet back down when walking/sti
     end
 
     if self.netRole ~= "guest" then
-        -- Floor hazards checked by authoritative host for Host AND connected Guest
-        for _, hz in self.hazards do
-            local hitHost = math.abs(hz.pos.y - self.pos.y) < 1.2 and dist2(self.pos.x, self.pos.z, hz.pos.x, hz.pos.z) < 0.6
-            local p2 = self.partner
-            local hitGuest = self.coopMode and p2.connected and not p2.hidden
-                and math.abs(hz.pos.y - p2.pos.y) < 1.2 and dist2(p2.pos.x, p2.pos.z, hz.pos.x, hz.pos.z) < 0.6
-            local dMin = dist2(self.pos.x, self.pos.z, hz.pos.x, hz.pos.z)
-            if self.coopMode and p2.connected then
-                dMin = math.min(dMin, dist2(p2.pos.x, p2.pos.z, hz.pos.x, hz.pos.z))
-            end
-            if hz.armed and (hitHost or hitGuest) then
-                hz.armed = false
-                local sndName = if hz.kind == 0 then "splash" else "crunch"
-                COOP.playWorldSfx(self, sndName, hz.pos.x, hz.pos.y, hz.pos.z, 16, 0.9)
-                local wasPatrol = self.mstate ~= MSTATE.hunt
-                loudSound(self, hz.pos.x, hz.pos.z, 100, hz.pos.y)
-                if wasPatrol then
-                    COOP.playWorldSfx(self, "huntCue", self.mpos.x, self.mpos.y, self.mpos.z, 60, 0.55)
-                end
-            elseif not hz.armed and dMin > 2.0 then
-                hz.armed = true
-            end
-        end
-        -- Guest water splashing alerts nearby monsters authoritatively on Host
-        if self.coopMode and self.partner.connected and not self.partner.hidden then
-            local p2 = self.partner
-            local p2Water = floorForY(p2.pos.y) == 2 and COOP.isL3Z(self, p2.pos.z) and not L3.isOnDrySpot(self, p2.pos.x, p2.pos.z)
-            if p2.walkAmp > 0.25 and p2Water then
-                p2.wadeT += dt
-                local iv = if p2.sprinting then 0.29 else 0.48
-                if p2.wadeT >= iv then
-                    p2.wadeT = 0
-                    loudSound(self, p2.pos.x, p2.pos.z, 5.75, p2.pos.y)
-                end
-            else
-                p2.wadeT = 0
-            end
-        end
-        -- Stepping into unlocked Level 3 Final Exit Airlock wins the run (Co-op requires BOTH alive players inside!)
-        local winZ = self.cfg.l3ExitWinZ
-        local p1AtExit = self.puz.l3ExitOpen and floorForY(self.pos.y) == 2 and self.pos.z > winZ
-        local p2AtExit = not self.coopMode or not self.partner.connected
-            or (self.puz.l3ExitOpen and floorForY(self.partner.pos.y) == 2 and self.partner.pos.z > winZ)
-        if p1AtExit and p2AtExit then
+        -- Floor hazards, partner wading audio, and shared exit check across all connected players (1..4)
+        if COOP.stepRemoteHazardsAndExit(self, dt) then
             self.phase = PHASE.won
             self.winTime = self.time
             self.wonT = 0
@@ -5358,29 +5062,21 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
         return
     end
 
-    local tPos = self.pos
-    local pd = pd1
-    local hearingFast = hear1
-    local lightRate, ltx, ltz, directAggro = lr1, lx1, lz1, dir1
+    local tPos: Vec3 = self.pos
+    local pd: number = pd1
+    local hearingFast: boolean = hear1
+    local lightRate: number, ltx: number, ltz: number, directAggro: boolean = lr1, lx1, lz1, dir1
 
-    if self.coopMode and self.partner.connected then
-        local p2 = self.partner
-        local p2Moving = not p2.hidden and p2.walkAmp > 0.15
-        local c2, pd2, hear2, lr2, lx2, lz2, pen2, dir2 = evalPlayerStim(p2.pos.x, p2.pos.y, p2.pos.z,
-            p2.yaw, p2.pitch, p2.flashOn, p2.hidden, p2.noiseLevel, p2Moving)
-        if c2 then
+    if self.coopMode then
+        local score1 = if hear1 or lr1 > 0 then (30 - pd1 - pen1) else -100
+        local fnEval: (any, any, Vec3, number, boolean, number, number, number, boolean, number) -> (number, Vec3, number, boolean, number, number, number, boolean) = COOP.evalRemoteStimAll
+        local cVic: number
+        cVic, tPos, pd, hearingFast, lightRate, ltx, ltz, directAggro = fnEval(
+            self, evalPlayerStim, tPos, pd, hearingFast, lightRate, ltx, ltz, directAggro, score1)
+        if cVic > 0 then
             L3.saveActiveMonster(self, m)
-            triggerDeath(self, idx, 2)
+            triggerDeath(self, idx, cVic)
             return
-        end
-        local score1 = (if hear1 or lr1 > 0 then (30 - pd1 - pen1) else -100)
-        local score2 = (if hear2 or lr2 > 0 then (30 - pd2 - pen2) else -100)
-        -- Anti-kiting: allow switching to Partner if closer/active or after long decoy chase
-        if score2 > score1 or (self.mstate == MSTATE.hunt and self.mstateT > 8.0 and pd2 < pd1 * 0.85 and (hear2 or lr2 > 0)) then
-            tPos = p2.pos
-            pd = pd2
-            hearingFast = hear2
-            lightRate, ltx, ltz, directAggro = lr2, lx2, lz2, dir2
         end
     end
 
@@ -5708,16 +5404,16 @@ function L3.applyLevelUnlocks(self: Game, level: number, openStairDoor: boolean)
 end
 
 function COOP.getHeld(self: Game, actorId: number): number
-    local myId = if self.netRole == "guest" then 2 else 1
-    return if actorId == myId then self.heldItem else self.partner.heldItem
+    local myId = COOP.myId(self)
+    return if actorId == myId then self.heldItem else COOP.getPartner(self, actorId).heldItem
 end
 
 function COOP.setHeld(self: Game, actorId: number, itemId: number)
-    local myId = if self.netRole == "guest" then 2 else 1
+    local myId = COOP.myId(self)
     if actorId == myId then
         self.heldItem = itemId
     else
-        self.partner.heldItem = itemId
+        COOP.getPartner(self, actorId).heldItem = itemId
     end
 end
 
@@ -5825,7 +5521,7 @@ end
 local function doHide(self: Game, slot: number)
     local cl = self.closets[slot]
     if cl == nil then return end
-    local myId = if self.netRole == "guest" then 2 else 1
+    local myId = COOP.myId(self)
     if self.coopMode and cl.occupiedBy ~= 0 and cl.occupiedBy ~= myId then
         sfxAt(self, "breakerClunk", cl.pos.x, cl.pos.z, 8, 0.35, cl.pos.y)
         self.netWarnText = "OCCUPIED! SPOT TAKEN"
@@ -5882,7 +5578,7 @@ local function doHide(self: Game, slot: number)
 end
 
 local function doLeave(self: Game)
-    local myId = if self.netRole == "guest" then 2 else 1
+    local myId = COOP.myId(self)
     local cl = self.closets[self.hiddenSlot]
     if cl ~= nil and cl.occupiedBy == myId then
         cl.occupiedBy = 0
@@ -5986,16 +5682,17 @@ local function interactOrPrompt(self: Game, act: boolean): (string, string)
         if act then doLeave(self) end
         return "[E] LEAVE", "grey"
     end
+    local myId: number = COOP.myId(self)
     if act and self.netRole == "guest" then
         for i, cl in self.closets do
             if nearHideSpot(self.pos.x, self.pos.y, self.pos.z, cl) then
-                if cl.occupiedBy ~= 0 and cl.occupiedBy ~= 2 then
+                if cl.occupiedBy ~= 0 and cl.occupiedBy ~= myId then
                     sfxAt(self, "breakerClunk", cl.pos.x, cl.pos.z, 8, 0.35, cl.pos.y)
                     self.netWarnText = "OCCUPIED! SPOT TAKEN"
                     self.netWarnT = 1.6
                     return "OCCUPIED! (SPOT TAKEN)", "red"
                 end
-                local msg, tone = COOP.interactPlayer(self, 2, self.pos.x, self.pos.y, self.pos.z, self.yaw, false)
+                local msg: string, tone: string = COOP.interactPlayer(self, myId, self.pos.x, self.pos.y, self.pos.z, self.yaw, false)
                 if msg == "[E] HIDE UNDER" or msg == "[E] HIDE IN LOCKER" then
                     doHide(self, i)
                     return msg, tone
@@ -6006,8 +5703,8 @@ local function interactOrPrompt(self: Game, act: boolean): (string, string)
         self.guestActSeq += 1
         return "", ""
     end
-    local myId = if self.netRole == "guest" then 2 else 1
-    return COOP.interactPlayer(self, myId, self.pos.x, self.pos.y, self.pos.z, self.yaw, act)
+    local rMsg: string, rTone: string = COOP.interactPlayer(self, myId, self.pos.x, self.pos.y, self.pos.z, self.yaw, act)
+    return rMsg, rTone
 end
 
 local function interact(self: Game)
@@ -6376,6 +6073,7 @@ CoopMod.bind({
     shrinkTagged = shrinkTagged,
     getHeld = COOP.getHeld, setHeld = COOP.setHeld, pickUpItemFor = COOP.pickUpItemFor,
     playWorldSfx = COOP.playWorldSfx, isL3Z = COOP.isL3Z, triggerGrab = L3.triggerGrab,
+    myId = COOP.myId, netCount = COOP.netCount, segmentBlocked = segmentBlocked,
 })
 UiMod.bind({
     PHASE = PHASE,
@@ -6384,6 +6082,7 @@ UiMod.bind({
     makeText = makeText, drawTextLeft = drawTextLeft,
     drawTextCentered = drawTextCentered, drawTextRight = drawTextRight,
     escapeLocksCleared = escapeLocksCleared, interactOrPrompt = interactOrPrompt,
+    myId = COOP.myId, netCount = COOP.netCount,
 })
 
 function L3.advance(self: any, seconds: number): boolean
@@ -6550,6 +6249,10 @@ function L3.draw(self: Game, renderer: Renderer)
 end
 
 local function setNetCmd(self: Game, cmd: string, room: string)
+    if cmd == "leave" then
+        CoopMod.myPlayerId = 1
+        CoopMod.connectedGuests = 0
+    end
     self.netRoom = room
     if self.vmNetRoom ~= nil then self.vmNetRoom.value = room end
     if self.vmNetCmd ~= nil then self.vmNetCmd.value = cmd end
