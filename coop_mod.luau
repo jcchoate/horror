@@ -236,9 +236,9 @@ function CoopMod.makeCfg(coop: boolean): any
         l3VentPos = v3(10.5, FLOOR_H + 1.3, 73.5), l3VentHoriz = false,
         l3HatchPos = v3(10.5, FLOOR_H + 1.3, 100.5), l3HatchHoriz = false,
         l3ExitPos = v3(28.5, FLOOR_H + 1.3, 117.0), l3ExitWinZ = 117.2,
-        swStair = { v3(40.0, 1.25, 4.2), v3(52.8, 1.25, 13.8) },
-        swEscape = { v3(21.6, FLOOR_H + 1.25, 30.5), v3(35.4, FLOOR_H + 1.25, 30.5) },
-        swExit = { v3(24.4, FLOOR_H + 1.25, 115.0), v3(32.6, FLOOR_H + 1.25, 115.0) },
+        swStair = { v3(34.5, 1.25, 11.92), v3(49.5, 1.25, 14.92) },
+        swEscape = { v3(22.5, FLOOR_H + 1.25, 32.92), v3(34.5, FLOOR_H + 1.25, 32.92) },
+        swExit = { v3(25.5, FLOOR_H + 1.25, 116.92), v3(31.5, FLOOR_H + 1.25, 116.92) },
     }
 end
 
@@ -594,22 +594,29 @@ function CoopMod.buildF12(self: any)
     CoopMod.addPipeLeak(self, 46.5, FLOOR_H, 16.5, true, 2, -0.08, -0.10)
     CoopMod.addPipeLeak(self, 28.5, FLOOR_H, 22.5, true, 2, 0.10, -0.06)
 
-    OPS.addLocker(self, 3.6, 27.0, 1, 0, 1)
-    OPS.addLocker(self, 16.5, 3.6, 3, 0, 1)
-    OPS.addLocker(self, 30.0, 15.6, 3, 0, 1)
-    OPS.addLocker(self, 39.6, 21.0, 1, 0, 1)
-    OPS.addLocker(self, 53.4, 13.5, 0, 0, 1)
-    OPS.addLocker(self, 22.5, 30.0, 2, 0, 1)
+    OPS.addLocker(self, 3.6, 27.0, 1, 0, 1)    -- SW Spawn Hall
+    OPS.addLocker(self, 16.5, 3.6, 3, 0, 1)    -- NW Archive north-east
+    OPS.addLocker(self, 3.6, 6.0, 1, 0, 1)     -- NW Archive west
+    OPS.addLocker(self, 21.6, 10.5, 1, 0, 1)   -- N Lab west
+    OPS.addLocker(self, 30.0, 15.6, 3, 0, 1)   -- Central Atrium
+    OPS.addLocker(self, 39.6, 24.0, 1, 0, 1)   -- SE Storage west (clear of doorway)
+    OPS.addLocker(self, 52.0, 29.4, 2, 0, 1)   -- SE Storage south-east
+    OPS.addLocker(self, 53.4, 13.5, 0, 0, 1)   -- NE Power Hall east (clear of swStair2)
+    OPS.addLocker(self, 51.0, 3.6, 3, 0, 1)    -- NE Power Hall north-east
+    OPS.addLocker(self, 22.5, 32.4, 2, 0, 1)   -- S Gallery south wall
     OPS.addLocker(self, 53.4, 19.5, 0, FLOOR_H, 2)
     OPS.addLocker(self, 34.5, 3.6, 3, FLOOR_H, 2)
     OPS.addLocker(self, 3.6, 9.0, 1, FLOOR_H, 2)
     OPS.addLocker(self, 21.6, 22.5, 1, FLOOR_H, 2)
     OPS.addLocker(self, 16.5, 27.0, 0, FLOOR_H, 2)
 
-    OPS.addBench(self, 10.5, 21.0, true, 0, 1, false)
-    OPS.addBench(self, 25.5, 19.5, true, 0, 1, false)
-    OPS.addBench(self, 46.5, 7.5, true, 0, 1, false)
-    OPS.addBench(self, 10.5, 9.5, true, 0, 1, false)
+    OPS.addBench(self, 10.5, 21.0, true, 0, 1, false)  -- SW Spawn
+    OPS.addBench(self, 25.5, 19.5, true, 0, 1, false)  -- Central Atrium
+    OPS.addBench(self, 34.5, 4.8, true, 0, 1, false)   -- N Lab
+    OPS.addBench(self, 46.5, 7.5, true, 0, 1, false)   -- NE Power Hall
+    OPS.addBench(self, 46.5, 19.8, true, 0, 1, false)  -- SE Storage Bay
+    OPS.addBench(self, 34.5, 29.0, true, 0, 1, false)  -- S Gallery Loop
+    OPS.addBench(self, 10.5, 9.5, true, 0, 1, false)   -- NW Archive
     OPS.addBench(self, 43.5, 19.5, true, FLOOR_H, 2, false)
     OPS.addBench(self, 28.5, 6.2, true, FLOOR_H, 2, true)
     OPS.addBench(self, 10.5, 22.5, true, FLOOR_H, 2, false)
@@ -679,7 +686,9 @@ function CoopMod.bakeGridAndNav(self: any)
             if r < cfg.f1MapH and c < cfg.f1MapW and CoopMod.isOpenCell1(self, c, r) then
                 local x, z = CoopMod.cellCenter(c, r)
                 local blocked = false
-                for _, b in self.boxes do
+                self.fuseScrewMask = if self.puz.fuseCoverOpen then 0 elseif self.fuseScrewMask == 0 then 15 else self.fuseScrewMask
+    self.ventScrewMask = if self.puz.l3VentOpen then 0 elseif self.ventScrewMask == 0 then 15 else self.ventScrewMask
+    for _, b in self.boxes do
                     if b.collide and b.floor == 1 and OPS.pointInBox(x, z, b, 0.5) then blocked = true; break end
                 end
                 if not blocked then self.waypoints[#self.waypoints + 1] = v3(x, 0, z) end
@@ -687,7 +696,9 @@ function CoopMod.bakeGridAndNav(self: any)
             if r < cfg.f1MapH and c < cfg.f1MapW and CoopMod.isOpenCell2(self, c, r) then
                 local x, z = CoopMod.cellCenter(c, r)
                 local blocked = false
-                for _, b in self.boxes do
+                self.fuseScrewMask = if self.puz.fuseCoverOpen then 0 elseif self.fuseScrewMask == 0 then 15 else self.fuseScrewMask
+    self.ventScrewMask = if self.puz.l3VentOpen then 0 elseif self.ventScrewMask == 0 then 15 else self.ventScrewMask
+    for _, b in self.boxes do
                     if b.collide and b.floor == 2 and OPS.pointInBox(x, z, b, 0.5) then blocked = true; break end
                 end
                 if not blocked then self.waypoints2[#self.waypoints2 + 1] = v3(x, FLOOR_H, z) end
@@ -695,7 +706,9 @@ function CoopMod.bakeGridAndNav(self: any)
             if r >= l3StartR and r < cfg.l3MaxR and L3.isOpenCell(self, c, r) then
                 local x, z = CoopMod.cellCenter(c, r)
                 local blocked = false
-                for _, b in self.boxes do
+                self.fuseScrewMask = if self.puz.fuseCoverOpen then 0 elseif self.fuseScrewMask == 0 then 15 else self.fuseScrewMask
+    self.ventScrewMask = if self.puz.l3VentOpen then 0 elseif self.ventScrewMask == 0 then 15 else self.ventScrewMask
+    for _, b in self.boxes do
                     if b.collide and b.floor >= 2 and OPS.pointInBox(x, z, b, 0.5) then blocked = true; break end
                 end
                 if not blocked then self.waypoints3[#self.waypoints3 + 1] = v3(x, FLOOR_H, z) end
@@ -705,7 +718,9 @@ function CoopMod.bakeGridAndNav(self: any)
 
     local function bakeStaticNavCell(fl: number, cx: number, cz: number): (boolean, number)
         local gate = 0
-        for _, b in self.boxes do
+        self.fuseScrewMask = if self.puz.fuseCoverOpen then 0 elseif self.fuseScrewMask == 0 then 15 else self.fuseScrewMask
+    self.ventScrewMask = if self.puz.l3VentOpen then 0 elseif self.ventScrewMask == 0 then 15 else self.ventScrewMask
+    for _, b in self.boxes do
             local matchFloor = (b.floor == 0) or (fl == 1 and b.floor == 1) or (fl >= 2 and b.floor >= 2)
             if b.collide and matchFloor and b.tag ~= "intDoor" then
                 local gid = GATE_TAG_ID[b.tag] or 0
@@ -766,12 +781,16 @@ function CoopMod.syncVisualsFromFlags(self: any)
     for i, br in self.breakers do
         if br.on then br.leverAnim = 1 end
         local ledTag = "brLed" .. tostring(i)
-        for _, b in self.boxes do
+        self.fuseScrewMask = if self.puz.fuseCoverOpen then 0 elseif self.fuseScrewMask == 0 then 15 else self.fuseScrewMask
+    self.ventScrewMask = if self.puz.l3VentOpen then 0 elseif self.ventScrewMask == 0 then 15 else self.ventScrewMask
+    for _, b in self.boxes do
             if b.tag == ledTag then b.flag = if br.on then 1 else 0 end
         end
     end
     local function setDoorOpen(tag: string, open: boolean, rx: number, ry: number, rz: number, sx: number, sy: number, sz: number)
-        for _, b in self.boxes do
+        self.fuseScrewMask = if self.puz.fuseCoverOpen then 0 elseif self.fuseScrewMask == 0 then 15 else self.fuseScrewMask
+    self.ventScrewMask = if self.puz.l3VentOpen then 0 elseif self.ventScrewMask == 0 then 15 else self.ventScrewMask
+    for _, b in self.boxes do
             if b.tag == tag then
                 if open then
                     b.sx, b.sy, b.sz = 0.01, 0.01, 0.01
@@ -793,6 +812,8 @@ function CoopMod.syncVisualsFromFlags(self: any)
     setDoorOpen("l3VentDoor", self.puz.l3VentOpen, cfg.l3VentPos.x, cfg.l3VentPos.y, cfg.l3VentPos.z, 0.18, 2.6, 3.0)
     setDoorOpen("l3HatchDoor", self.puz.l3HatchOpen, cfg.l3HatchPos.x, cfg.l3HatchPos.y, cfg.l3HatchPos.z, 0.18, 2.6, 3.0)
     setDoorOpen("l3ExitDoor", self.puz.l3ExitOpen, cfg.l3ExitPos.x, cfg.l3ExitPos.y, cfg.l3ExitPos.z, 3.0, 2.6, 0.18)
+    self.fuseScrewMask = if self.puz.fuseCoverOpen then 0 elseif self.fuseScrewMask == 0 then 15 else self.fuseScrewMask
+    self.ventScrewMask = if self.puz.l3VentOpen then 0 elseif self.ventScrewMask == 0 then 15 else self.ventScrewMask
     for _, b in self.boxes do
         if b.tag == "fuseCover" then
             if self.puz.fuseCoverOpen then b.sx, b.sy, b.sz = 0.01, 0.01, 0.01
@@ -914,8 +935,10 @@ function CoopMod.sendHostSnapshot(self: any)
     end
     local monParts: { string } = {}
     for _, m in self.monsters do
-        monParts[#monParts + 1] = string.format("%.2f,%.2f,%.2f,%.3f,%d,%.2f,%.2f,%.2f",
-            m.pos.x :: number, m.pos.y :: number, m.pos.z :: number, m.headYaw :: number, m.state :: number, m.animCrawl :: number, m.runTime :: number, m.crawlTime :: number)
+        monParts[#monParts + 1] = string.format("%.2f,%.2f,%.2f,%.3f,%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f",
+            m.pos.x :: number, m.pos.y :: number, m.pos.z :: number, m.headYaw :: number, m.state :: number,
+            m.animCrawl :: number, m.runTime :: number, m.crawlTime :: number, m.stateT :: number,
+            m.target.x :: number, m.target.y :: number, m.target.z :: number)
     end
     local glParts: { string } = {}
     for _, lg in self.liveGlows do
@@ -964,7 +987,10 @@ function CoopMod.applyIncoming(self: any, raw: string)
         p2.hidden = (tonumber(f[9]) or 0) > 0.5
         p2.hiddenSlot = math.floor(tonumber(f[10]) or -1)
         p2.walkAmp = tonumber(f[11]) or 0
-        p2.walkT = tonumber(f[12]) or 0
+        local netWalkT = tonumber(f[12]) or 0
+        if math.abs(netWalkT - p2.walkT) > 0.25 or p2.walkAmp <= 0.05 then
+            p2.walkT = netWalkT
+        end
         p2.sprinting = (tonumber(f[13]) or 0) > 0.5
         p2.noiseLevel = tonumber(f[14]) or 0
         for i, cl in self.closets do
@@ -975,7 +1001,13 @@ function CoopMod.applyIncoming(self: any, raw: string)
             end
         end
         if not wasP2Hidden and p2.hidden and p2.hiddenSlot > 0 then
-            CoopMod.onPlayerEnteredHideSpot(self, p2.hiddenSlot, 2, p2.pos.x, p2.pos.y, p2.pos.z)
+            local cl = self.closets[p2.hiddenSlot]
+            local hx, hy, hz = p2.pos.x, p2.pos.y, p2.pos.z
+            if cl ~= nil then
+                local ex = if cl.kind == "bench" then cl.exitPos else cl.prompt
+                hx, hy, hz = ex.x, cl.pos.y, ex.z
+            end
+            CoopMod.onPlayerEnteredHideSpot(self, p2.hiddenSlot, 2, hx, hy, hz)
         end
         local aSeq = math.floor(tonumber(f[15]) or 0)
         if aSeq ~= self.lastGuestActSeq then
@@ -1065,7 +1097,10 @@ function CoopMod.applyIncoming(self: any, raw: string)
         p2.hidden = (tonumber(h[28]) or 0) > 0.5
         p2.hiddenSlot = math.floor(tonumber(h[29]) or -1)
         p2.walkAmp = tonumber(h[30]) or 0
-        p2.walkT = tonumber(h[31]) or 0
+        local netWalkT = tonumber(h[31]) or 0
+        if startedPlay or math.abs(netWalkT - p2.walkT) > 0.25 or p2.walkAmp <= 0.05 then
+            p2.walkT = netWalkT
+        end
         self.heldItem = math.floor(tonumber(h[33]) or 0)
         if #h >= 34 then
             self.nightmare = (tonumber(h[34]) or 0) > 0.5
@@ -1111,10 +1146,29 @@ function CoopMod.applyIncoming(self: any, raw: string)
                     m.pos.y = tonumber(mp[2]) or m.pos.y
                     m.pos.z = tonumber(mp[3]) or m.pos.z
                     m.headYaw = tonumber(mp[4]) or m.headYaw
-                    m.state = math.floor(tonumber(mp[5]) or m.state)
-                    m.animCrawl = tonumber(mp[6]) or m.animCrawl
-                    m.runTime = tonumber(mp[7]) or m.runTime
-                    m.crawlTime = tonumber(mp[8]) or m.crawlTime
+                    local newState = math.floor(tonumber(mp[5]) or m.state)
+                    local stateChanged = newState ~= m.state or startedPlay
+                    m.state = newState
+                    local netCrawl = tonumber(mp[6]) or m.animCrawl
+                    local netRunT = tonumber(mp[7]) or m.runTime
+                    local netCrawlT = tonumber(mp[8]) or m.crawlTime
+                    local netStateT = tonumber(mp[9]) or m.stateT
+                    if stateChanged then
+                        m.animCrawl = netCrawl
+                        m.runTime = netRunT
+                        m.crawlTime = netCrawlT
+                        m.stateT = netStateT
+                    else
+                        if math.abs(netCrawl - m.animCrawl) > 0.25 then m.animCrawl = netCrawl end
+                        if math.abs(netRunT - m.runTime) > 0.22 then m.runTime = netRunT end
+                        if math.abs(netCrawlT - m.crawlTime) > 0.22 then m.crawlTime = netCrawlT end
+                        if math.abs(netStateT - m.stateT) > 0.22 then m.stateT = netStateT end
+                    end
+                    if #mp >= 12 then
+                        m.target.x = tonumber(mp[10]) or m.target.x
+                        m.target.y = tonumber(mp[11]) or m.target.y
+                        m.target.z = tonumber(mp[12]) or m.target.z
+                    end
                 end
             end
         end
@@ -1221,7 +1275,9 @@ function CoopMod.stepDualSwitches(self: any, _dt: number)
                 swArr[k] = 0
             end
             local tag = prefix .. tostring(k)
-            for _, b in self.boxes do
+            self.fuseScrewMask = if self.puz.fuseCoverOpen then 0 elseif self.fuseScrewMask == 0 then 15 else self.fuseScrewMask
+    self.ventScrewMask = if self.puz.l3VentOpen then 0 elseif self.ventScrewMask == 0 then 15 else self.ventScrewMask
+    for _, b in self.boxes do
                 if b.tag == tag then
                     b.flag = if active then 1 else 0
                 end
@@ -1568,7 +1624,9 @@ function CoopMod.stepToolAction(self: any, dt: number)
             self.actStepDone = 1
             OPS.sfxAt(self, "crunch", self.actPos.x, self.actPos.z, 16, 0.55, self.actPos.y)
             if self.actSub == 1 then
-                for _, b in self.boxes do
+                self.fuseScrewMask = if self.puz.fuseCoverOpen then 0 elseif self.fuseScrewMask == 0 then 15 else self.fuseScrewMask
+    self.ventScrewMask = if self.puz.l3VentOpen then 0 elseif self.ventScrewMask == 0 then 15 else self.ventScrewMask
+    for _, b in self.boxes do
                     if b.tag == "closetPlank" and b.flag >= 4 then
                         b.sx, b.sy, b.sz = 0.01, 0.01, 0.01
                         b.collide = false
@@ -1678,7 +1736,9 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
                         if it.id == 3 then it.heldBy = -1 end
                     end
                     OPS.setHeld(self, actorId, 0)
-                    for _, b in self.boxes do
+                    self.fuseScrewMask = if self.puz.fuseCoverOpen then 0 elseif self.fuseScrewMask == 0 then 15 else self.fuseScrewMask
+    self.ventScrewMask = if self.puz.l3VentOpen then 0 elseif self.ventScrewMask == 0 then 15 else self.ventScrewMask
+    for _, b in self.boxes do
                         if b.tag == "fuseCore" then
                             b.x, b.y, b.z = cfg.fuseCorePos.x, cfg.fuseCorePos.y, cfg.fuseCorePos.z
                             b.sx, b.sy, b.sz = 0.14, 0.22, 0.10
@@ -2204,6 +2264,200 @@ function CoopMod.emitSceneFX(self: any, eye: any, fwd: any, right: any, up: any,
         end
     end
     self.fxVerts = nVerts
+end
+
+function CoopMod.pickWaypoint(self: any, minDistOpt: number?, monIdOpt: number?): any
+    local floorForY, dist2 = OPS.floorForY, OPS.dist2
+    local minD = minDistOpt or 5.0
+    local monId = monIdOpt or 1
+    local function zoneOf(y: number, z: number): number
+        return if floorForY(y) == 1 then 1 elseif OPS.isL3Z(self, z) then 3 else 2
+    end
+    local function sectorOf(zNum: number, x: number, z: number): number
+        return zNum * 10000 + math.floor(x / 11.0) * 100 + math.floor(z / 11.0)
+    end
+    local pZone = zoneOf(self.pos.y, self.pos.z)
+    if self.coopMode and self.partner.connected then
+        local p2Zone = zoneOf(self.partner.pos.y, self.partner.pos.z)
+        if monId >= 2 and p2Zone ~= pZone then
+            pZone = p2Zone
+        end
+    end
+    local mZone = zoneOf(self.mpos.y, self.mpos.z)
+
+    local others: { any } = {}
+    for _, om in self.monsters do
+        if om.id ~= monId and om.pos.y > -5.0 then
+            others[#others + 1] = om
+        end
+    end
+    local otherZone = if #others > 0 then zoneOf(others[1].pos.y, others[1].pos.z) else 0
+
+    local zoneA, zoneB = 1, 2
+    if self.cfg.coop then
+        -- Co-op Monster #3 is strictly the Level 3 / Floor 2 threat and NEVER drops into Level 1
+        if monId == 3 then
+            if not self.puz.escapeOpen or pZone == 1 then
+                zoneA, zoneB = 3, 3
+            else
+                zoneA, zoneB = 3, 2
+            end
+        elseif not self.doorOpen then
+            zoneA, zoneB = 1, 1
+        elseif pZone == 3 and self.puz.escapeOpen then
+            zoneA, zoneB = 3, 2
+        else
+            zoneA, zoneB = 1, 2
+        end
+    else
+        if monId == 2 and not self.puz.escapeOpen then
+            zoneA, zoneB = 3, 3
+        elseif monId == 1 and not self.doorOpen then
+            zoneA, zoneB = 1, 1
+        elseif pZone == 3 and self.puz.escapeOpen then
+            zoneA, zoneB = 3, 2
+        elseif self.doorOpen then
+            zoneA, zoneB = 1, 2
+        else
+            zoneA, zoneB = 1, 1
+        end
+    end
+
+    local function zoneWps(z: number): { any }
+        if z == 3 and #self.waypoints3 > 0 then
+            return self.waypoints3
+        elseif z == 2 and #self.waypoints2 > 0 then
+            return self.waypoints2
+        end
+        return self.waypoints
+    end
+
+    local targetZone = zoneA
+    if zoneA ~= zoneB then
+        if mZone == zoneA or mZone == zoneB then
+            local altZone = if mZone == zoneA then zoneB else zoneA
+            local altBusy = 0
+            for _, om in others do
+                if zoneOf(om.pos.y, om.pos.z) == mZone then
+                    altBusy += 1
+                end
+            end
+            local crossChance = if altBusy > 0 then 0.44 else 0.28
+            targetZone = if math.random() < crossChance then altZone else mZone
+        else
+            if otherZone == zoneA then
+                targetZone = zoneB
+            elseif otherZone == zoneB then
+                targetZone = zoneA
+            else
+                targetZone = if math.random() < 0.62 then zoneA else zoneB
+            end
+        end
+    end
+
+    local wp = zoneWps(targetZone)
+    if #wp == 0 then
+        return self.mpos
+    end
+
+    local curM = self.monsters[monId]
+    local curSec = sectorOf(targetZone, self.mpos.x, self.mpos.z)
+    local crossZone = targetZone ~= mZone
+    local maxD = if crossZone then 95 elseif wp == self.waypoints3 then 42 else 30
+
+    local bestW = wp[math.random(1, #wp)]
+    local bestScore = -1e9
+    local samples = math.min(#wp, 32)
+    for _ = 1, samples do
+        local w = wp[math.random(1, #wp)]
+        local d = dist2(self.mpos.x, self.mpos.z, w.x, w.z)
+        local score = math.random() * 3.0
+        if d < minD then
+            score -= 45.0
+        elseif d > maxD then
+            score -= 22.0
+        else
+            score += math.min(d, 22.0) * 0.45
+        end
+        local wSec = sectorOf(targetZone, w.x, w.z)
+        if wSec == curSec then
+            score -= 28.0
+        end
+        if curM ~= nil then
+            local rec = curM.lastSectors
+            for ri = 1, #rec do
+                if rec[ri] == wSec then
+                    score -= (32.0 - (#rec - ri) * 5.0)
+                end
+            end
+        end
+        for _, om in others do
+            local od = dist2(om.pos.x, om.pos.z, w.x, w.z)
+            local otd = dist2(om.target.x, om.target.z, w.x, w.z)
+            if od < 12.5 then
+                score -= (12.5 - od) * 3.4
+            elseif od > 18.0 then
+                score += 10.0
+            end
+            if otd < 11.0 then
+                score -= (11.0 - otd) * 3.2
+            end
+            if sectorOf(targetZone, om.target.x, om.target.z) == wSec then
+                score -= 24.0
+            end
+        end
+        if score > bestScore then
+            bestScore = score
+            bestW = w
+        end
+    end
+
+    if curM ~= nil then
+        local chosenSec = sectorOf(targetZone, bestW.x, bestW.z)
+        curM.lastSectors[#curM.lastSectors + 1] = chosenSec
+        if #curM.lastSectors > 4 then
+            table.remove(curM.lastSectors, 1)
+        end
+    end
+    return bestW
+end
+
+function CoopMod.stepPartner(self: any, dt: number)
+    local p2 = self.partner
+    if not self.coopMode or not p2.connected then
+        return
+    end
+    local L3 = OPS.L3
+    local sm = 1 - math.exp(-16 * dt)
+    p2.smoothPos.x = p2.smoothPos.x + (p2.pos.x - p2.smoothPos.x) * sm
+    p2.smoothPos.y = p2.smoothPos.y + (p2.pos.y - p2.smoothPos.y) * sm
+    p2.smoothPos.z = p2.smoothPos.z + (p2.pos.z - p2.smoothPos.z) * sm
+    local dy = (p2.yaw - p2.smoothYaw) % (2 * math.pi)
+    if dy > math.pi then dy -= 2 * math.pi end
+    p2.smoothYaw = p2.smoothYaw + dy * sm
+    p2.smoothPitch = p2.smoothPitch + (p2.pitch - p2.smoothPitch) * sm
+    p2.flashRaise = p2.flashRaise + ((if (p2.flashOn or p2.glowHolding) then 1 else 0) - p2.flashRaise) * sm
+    p2.itemRaise = p2.itemRaise + ((if p2.heldItem > 0 then 1 else 0) - p2.itemRaise) * sm
+    local p2Spot = if p2.hidden and p2.hiddenSlot > 0 then self.closets[p2.hiddenSlot] else nil
+    local p2UnderBench = p2Spot ~= nil and p2Spot.kind == "bench"
+    local ck = 1 - math.exp(-11 * dt)
+    L3.p2CrouchT = L3.p2CrouchT + ((if p2UnderBench then 1 else 0) - L3.p2CrouchT) * ck
+    if p2.walkAmp > 0.02 and not p2.hidden and self.phase == OPS.PHASE.play then
+        p2.walkT += p2.walkAmp * dt * 0.85
+    end
+    if p2.walkAmp > 0.25 and not p2.hidden and self.phase == OPS.PHASE.play then
+        local bobR = if p2.sprinting then 13.5 else 7.6
+        p2.walkBobPhase += bobR * dt
+        p2.stepT += dt
+        local p2Water = OPS.floorForY(p2.smoothPos.y) == 2 and CoopMod.isL3Z(self, p2.smoothPos.z) and not L3.isOnDrySpot(self, p2.smoothPos.x, p2.smoothPos.z)
+        local stepIv = if p2.sprinting then 0.32 else 0.50
+        if p2.stepT >= stepIv then
+            p2.stepT = 0
+            OPS.sfxAt(self, if p2Water then "waterStep" else "monStepPatrol", p2.smoothPos.x, p2.smoothPos.z, 12, if p2Water then 0.45 else 0.16, p2.smoothPos.y)
+        end
+    else
+        p2.stepT = 0.35
+    end
 end
 
 return CoopMod

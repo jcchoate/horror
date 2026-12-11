@@ -211,9 +211,10 @@ Anim.playerRig = {
 -- Shared Remy armature evaluator: local FPS (pitch torso lean, legs only) or remote 3P (full body + head + raised hands)
 local function evalRemyArmature(bones: { AnimBone }, world: { Mat4 }, skin: { Mat4 }, uboStag: buffer,
     wClip: AnimClip?, walkT: number, pitch: number, walkBobAmp: number, walkBobPhase: number,
-    isRemote: boolean, flashRaise: number, itemRaise: number)
+    isRemote: boolean, flashRaise: number, itemRaise: number, crouchKOpt: number?)
     local rig = Anim.playerRig
     local pb = rig.PB
+    local crouchK = clampN(crouchKOpt or 0, 0, 1)
     local downK = if isRemote then 0 else clampN((-pitch - 0.55) / 0.75, 0, 1)
     local wAmp = clampN(walkBobAmp, 0, 1)
     local sPh, cPh = math.sin(walkBobPhase), math.cos(walkBobPhase)
@@ -258,6 +259,9 @@ local function evalRemyArmature(bones: { AnimBone }, world: { Mat4 }, skin: { Ma
             elseif math.abs(hipYaw) > 1e-4 then
                 delta = Anim.axisAngleMat4(b.axY, hipYaw)
             end
+            if crouchK > 0.005 then
+                delta = Anim.blendDelta(delta or Mat4.identity(), Anim.axisAngleMat4(b.axX, 0.18), crouchK)
+            end
         elseif i == pb.spine then
             local comp = if math.abs(hipYaw) > 1e-4 or downK > 0.005
                 then Anim.axisAngleMat4(b.axX, -0.16 * downK) * Anim.axisAngleMat4(b.axY, -hipYaw * 0.45)
@@ -267,12 +271,21 @@ local function evalRemyArmature(bones: { AnimBone }, world: { Mat4 }, skin: { Ma
             elseif math.abs(hipYaw) > 1e-4 or downK > 0.005 then
                 delta = comp
             end
+            if crouchK > 0.005 then
+                delta = Anim.blendDelta(delta or Mat4.identity(), Anim.axisAngleMat4(b.axX, 0.36), crouchK)
+            end
         elseif i == pb.spine1 then
             if math.abs(hipYaw) > 1e-4 or downK > 0.005 then
                 delta = Anim.axisAngleMat4(b.axX, -0.14 * downK) * Anim.axisAngleMat4(b.axY, -hipYaw * 0.45)
             end
+            if crouchK > 0.005 then
+                delta = Anim.blendDelta(delta or Mat4.identity(), Anim.axisAngleMat4(b.axX, 0.34), crouchK)
+            end
+        elseif i == pb.spine2 and crouchK > 0.005 then
+            delta = Anim.axisAngleMat4(b.axX, 0.28 * crouchK)
         elseif isRemote and (i == pb.neck or i == pb.head) then
-            delta = Anim.axisAngleMat4(b.axX, -pitchAim * 0.35)
+            local neckCrouch = if i == pb.neck then -0.58 * crouchK else 0
+            delta = Anim.axisAngleMat4(b.axX, neckCrouch - pitchAim * (0.35 * (1 - 0.3 * crouchK)))
         elseif isRemote and (i == pb.lShoulder or i == pb.lUpperArm or i == pb.lForearm or i == pb.lHand) then
             local role = if i == pb.lShoulder then 1 elseif i == pb.lUpperArm then 2 elseif i == pb.lForearm then 3 else 4
             if fR > 0.02 then
@@ -285,9 +298,11 @@ local function evalRemyArmature(bones: { AnimBone }, world: { Mat4 }, skin: { Ma
                     delta = Anim.armEuler(b, -0.05, 0, 0.14)
                 elseif role == 2 then
                     local rest = Anim.armEuler(b, -0.10 + 0.22 * wAmp * sPh, 0.10, 1.18)
-                    delta = if hangWalk ~= nil then Anim.blendDelta(rest, hangWalk, 0.35 * wAmp) else rest
+                    local baseA = if hangWalk ~= nil then Anim.blendDelta(rest, hangWalk, 0.35 * wAmp) else rest
+                    delta = if crouchK > 0.005 then Anim.blendDelta(baseA, Anim.armEuler(b, -0.42, 0.24, 1.02), crouchK) else baseA
                 elseif role == 3 then
-                    delta = Anim.armEuler(b, 0.08, 0.18, -0.18)
+                    local restF = Anim.armEuler(b, 0.08, 0.18, -0.18)
+                    delta = if crouchK > 0.005 then Anim.blendDelta(restF, Anim.armEuler(b, 0.16, 0.42, -0.82), crouchK) else restF
                 else
                     delta = Anim.armEuler(b, 0.0, 0.0, 0.08)
                 end
@@ -302,9 +317,11 @@ local function evalRemyArmature(bones: { AnimBone }, world: { Mat4 }, skin: { Ma
                     delta = Anim.armEuler(b, -0.05, 0, -0.14)
                 elseif role == 2 then
                     local rest = Anim.armEuler(b, -0.10 - 0.22 * wAmp * sPh, -0.10, -1.18)
-                    delta = if hangWalk ~= nil then Anim.blendDelta(rest, hangWalk, 0.35 * wAmp) else rest
+                    local baseA = if hangWalk ~= nil then Anim.blendDelta(rest, hangWalk, 0.35 * wAmp) else rest
+                    delta = if crouchK > 0.005 then Anim.blendDelta(baseA, Anim.armEuler(b, -0.42, -0.24, -1.02), crouchK) else baseA
                 elseif role == 3 then
-                    delta = Anim.armEuler(b, 0.08, -0.18, 0.18)
+                    local restF = Anim.armEuler(b, 0.08, -0.18, 0.18)
+                    delta = if crouchK > 0.005 then Anim.blendDelta(restF, Anim.armEuler(b, 0.16, -0.42, 0.82), crouchK) else restF
                 else
                     delta = Anim.armEuler(b, 0.0, 0.0, -0.08)
                 end
@@ -324,6 +341,15 @@ local function evalRemyArmature(bones: { AnimBone }, world: { Mat4 }, skin: { Ma
             elseif i == pb.lFoot then delta = Anim.axisAngleMat4(b.axX, lFoot)
             elseif i == pb.rFoot then delta = Anim.axisAngleMat4(b.axX, rFoot)
             end
+            if crouchK > 0.005 then
+                local cAng = if i == pb.lThigh or i == pb.rThigh then -2.05
+                    elseif i == pb.lShin or i == pb.rShin then 2.40
+                    elseif i == pb.lFoot or i == pb.rFoot then -0.55
+                    else 0
+                if cAng ~= 0 then
+                    delta = Anim.blendDelta(delta or Mat4.identity(), Anim.axisAngleMat4(b.axX, cAng), crouchK)
+                end
+            end
         end
 
         local lmat = if delta ~= nil then Mat4.multiplyAffine(tmp, b.localRest, delta) else b.localRest
@@ -340,14 +366,14 @@ end
 -- First-person Remy full-body pose (armless): Walking.fbx lower body & subtle downward pitch lean
 function Anim.evalPlayer(bones: { AnimBone }, world: { Mat4 }, skin: { Mat4 }, uboStag: buffer,
     wClip: AnimClip?, walkT: number, pitch: number, walkBobAmp: number, walkBobPhase: number)
-    evalRemyArmature(bones, world, skin, uboStag, wClip, walkT, pitch, walkBobAmp, walkBobPhase, false, 0, 0)
+    evalRemyArmature(bones, world, skin, uboStag, wClip, walkT, pitch, walkBobAmp, walkBobPhase, false, 0, 0, 0)
 end
 
--- Third-person partner Remy pose: complete connected head, arms, torso & legs with light/item raises
+-- Third-person partner Remy pose: complete connected head, arms, torso & legs with light/item raises & table crouch
 function Anim.evalRemotePlayer(bones: { AnimBone }, world: { Mat4 }, skin: { Mat4 }, uboStag: buffer,
     wClip: AnimClip?, walkT: number, pitch: number, walkBobAmp: number, walkBobPhase: number,
-    flashRaise: number, itemRaise: number)
-    evalRemyArmature(bones, world, skin, uboStag, wClip, walkT, pitch, walkBobAmp, walkBobPhase, true, flashRaise, itemRaise)
+    flashRaise: number, itemRaise: number, crouchKOpt: number?)
+    evalRemyArmature(bones, world, skin, uboStag, wClip, walkT, pitch, walkBobAmp, walkBobPhase, true, flashRaise, itemRaise, crouchKOpt)
 end
 
 function Anim.armEuler(b: AnimBone, x: number, y: number, z: number): Mat4
