@@ -84,7 +84,6 @@
   </div>
 
   <script src="https://unpkg.com/@rive-app/webgl2@latest"></script>
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script>
     (() => {
       const canvas = document.getElementById("rive-canvas");
@@ -104,7 +103,7 @@
       let rightClickProp = null;
       let phaseProp = null;
 
-      // Co-op PeerJS WebRTC ViewModel bridge
+      // Co-op WebRTC DataChannel + ntfy.sh signaling ViewModel bridge
       let netAvailProp = null;
       let netCmdProp = null;
       let netStatusProp = null;
@@ -114,109 +113,285 @@
       let netSeqOutProp = null;
       let netSeqInProp = null;
 
-      let peer = null;
+      let pc = null;
       let conn = null;
+      let sigEs = null;
+      let sigPollTimer = null;
+      let sigRetryTimer = null;
       let peerRole = "";
+      let sessionGen = 0;
       let lastSeqOut = 0;
       let seqInCounter = 0;
       let copyToastUntil = 0;
       const inQueue = [];
+      const RTC_CFG = {
+        iceServers: [
+          { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
+          { urls: "stun:stun.cloudflare.com:3478" },
+        ],
+      };
 
       const setNetStatus = (status) => {
         if (netStatusProp) netStatusProp.value = status;
       };
 
+      const randId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+
+      const stopSignaling = () => {
+        if (sigEs) {
+          try { sigEs.close(); } catch (_) {}
+          sigEs = null;
+        }
+        if (sigPollTimer) {
+          clearInterval(sigPollTimer);
+          sigPollTimer = null;
+        }
+        if (sigRetryTimer) {
+          clearTimeout(sigRetryTimer);
+          sigRetryTimer = null;
+        }
+      };
+
       const closePeer = () => {
+        sessionGen += 1;
+        stopSignaling();
         inQueue.length = 0;
         peerRole = "";
         if (conn) {
           try { conn.close(); } catch (_) {}
           conn = null;
         }
-        if (peer) {
-          try { peer.destroy(); } catch (_) {}
-          peer = null;
+        if (pc) {
+          try { pc.close(); } catch (_) {}
+          pc = null;
         }
         setNetStatus("offline");
       };
 
-      const bindConn = (c) => {
+      const bindConn = (c, gen) => {
         if (conn && conn !== c) {
           try { conn.close(); } catch (_) {}
         }
         conn = c;
-        c.on("open", () => {
+        c.onopen = () => {
+          if (gen !== sessionGen) return;
+          stopSignaling();
           setNetStatus("connected");
-        });
-        c.on("data", (data) => {
-          if (data == null) return;
+        };
+        c.onmessage = (ev) => {
+          if (gen !== sessionGen || ev == null || ev.data == null) return;
           if (inQueue.length > 64) inQueue.shift();
-          inQueue.push(String(data));
-        });
-        c.on("close", () => {
+          inQueue.push(String(ev.data));
+        };
+        c.onclose = () => {
+          if (gen !== sessionGen) return;
           if (conn === c) {
             conn = null;
             setNetStatus("offline");
           }
+        };
+        c.onerror = () => {
+          if (gen !== sessionGen) return;
+          setNetStatus("err:conn");
+        };
+        if (c.readyState === "open") {
+          stopSignaling();
+          setNetStatus("connected");
+        }
+      };
+
+      const waitIceComplete = (peerConn, maxMs = 1800) => new Promise((resolve) => {
+        if (peerConn.iceGatheringState === "complete") {
+          resolve();
+          return;
+        }
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          clearTimeout(tm);
+          peerConn.removeEventListener("icegatheringstatechange", onState);
+          peerConn.removeEventListener("icecandidate", onCand);
+          resolve();
+        };
+        const onState = () => {
+          if (peerConn.iceGatheringState === "complete") finish();
+        };
+        const onCand = (ev) => {
+          if (!ev.candidate) finish();
+        };
+        const tm = setTimeout(finish, maxMs);
+        peerConn.addEventListener("icegatheringstatechange", onState);
+        peerConn.addEventListener("icecandidate", onCand);
+      });
+
+      const postSignal = async (topic, payload) => {
+        const res = await fetch("https://ntfy.sh/" + topic, {
+          method: "POST",
+          body: JSON.stringify(payload),
         });
-        c.on("error", (err) => {
-          const msg = err && err.type ? err.type : "conn";
-          setNetStatus("err:" + msg);
-        });
+        if (!res.ok) {
+          throw new Error("HTTP " + res.status);
+        }
+      };
+
+      const listenSignals = (topic, gen, onMsg) => {
+        stopSignaling();
+        const seen = new Set();
+        const handleLine = (raw) => {
+          if (gen !== sessionGen || !raw) return;
+          let pkt;
+          try { pkt = JSON.parse(raw); } catch (_) { return; }
+          if (!pkt || pkt.event !== "message" || !pkt.id || seen.has(pkt.id)) return;
+          seen.add(pkt.id);
+          if (!pkt.message) return;
+          let msg;
+          try { msg = JSON.parse(pkt.message); } catch (_) { return; }
+          onMsg(msg);
+        };
+        let openedResolve = null;
+        const opened = new Promise((res) => { openedResolve = res; });
+        setTimeout(() => { if (openedResolve) { openedResolve(); openedResolve = null; } }, 900);
+
+        if (typeof EventSource === "function") {
+          const es = new EventSource("https://ntfy.sh/" + topic + "/sse?since=10s");
+          sigEs = es;
+          es.onopen = () => {
+            if (openedResolve) { openedResolve(); openedResolve = null; }
+          };
+          es.onmessage = (ev) => handleLine(ev.data);
+          es.onerror = () => {
+            if (openedResolve) { openedResolve(); openedResolve = null; }
+          };
+        }
+        sigPollTimer = setInterval(async () => {
+          if (gen !== sessionGen) return;
+          try {
+            const res = await fetch("https://ntfy.sh/" + topic + "/json?poll=1&since=10s", { cache: "no-store" });
+            if (!res.ok) return;
+            const txt = await res.text();
+            for (const line of txt.split("\n")) {
+              if (line.trim()) handleLine(line);
+            }
+          } catch (_) {}
+        }, 1400);
+        return opened;
       };
 
       const startHost = (code) => {
         closePeer();
-        if (typeof Peer !== "function") {
-          setNetStatus("err:nopeer");
+        if (typeof RTCPeerConnection !== "function") {
+          setNetStatus("err:nowebrtc");
           return;
         }
+        const gen = sessionGen;
+        const clean = code.toLowerCase().replace(/[^a-z0-9]/g, "");
+        const hostTopic = "ktl2-room-" + clean + "-h";
+        const guestTopic = "ktl2-room-" + clean + "-g";
         peerRole = "host";
         if (netRoomProp) netRoomProp.value = code;
         setNetStatus("waiting");
-        const p = new Peer("ktl-v1-" + code);
-        peer = p;
-        p.on("open", () => {
-          if (peer === p && !conn) setNetStatus("waiting");
-        });
-        p.on("connection", (c) => {
-          if (peer !== p) return;
-          if (conn && conn.open) {
-            // Strictly 2 players: reject extra joiners.
-            try { c.close(); } catch (_) {}
+
+        let activeGuestSid = "";
+        let lastAnswer = null;
+        listenSignals(hostTopic, gen, async (msg) => {
+          if (gen !== sessionGen || !msg || msg.type !== "offer" || !msg.sid || !msg.sdp) return;
+          if (conn && conn.readyState === "open") return;
+          if (activeGuestSid === msg.sid && lastAnswer) {
+            try { await postSignal(guestTopic, lastAnswer); } catch (_) {}
             return;
           }
-          bindConn(c);
-          if (c.open) setNetStatus("connected");
-        });
-        p.on("error", (err) => {
-          if (peer !== p) return;
-          const msg = err && err.type ? err.type : "host";
-          setNetStatus("err:" + msg);
+          if (activeGuestSid && pc && pc.connectionState !== "failed" && pc.connectionState !== "closed") return;
+          activeGuestSid = msg.sid;
+          if (pc) {
+            try { pc.close(); } catch (_) {}
+            pc = null;
+          }
+          try {
+            const p = new RTCPeerConnection(RTC_CFG);
+            pc = p;
+            p.ondatachannel = (ev) => bindConn(ev.channel, gen);
+            p.oniceconnectionstatechange = () => {
+              if (gen !== sessionGen || pc !== p) return;
+              if (p.iceConnectionState === "failed" || p.iceConnectionState === "closed") {
+                if (conn && conn.readyState === "open") setNetStatus("offline");
+                activeGuestSid = "";
+                lastAnswer = null;
+              }
+            };
+            await p.setRemoteDescription(msg.sdp);
+            if (gen !== sessionGen) return;
+            const ans = await p.createAnswer();
+            await p.setLocalDescription(ans);
+            await waitIceComplete(p, 1800);
+            if (gen !== sessionGen) return;
+            lastAnswer = { type: "answer", sid: msg.sid, sdp: p.localDescription };
+            await postSignal(guestTopic, lastAnswer);
+          } catch (_) {
+            if (gen === sessionGen) {
+              activeGuestSid = "";
+              lastAnswer = null;
+              setNetStatus("err:network");
+            }
+          }
         });
       };
 
-      const startJoin = (code) => {
+      const startJoin = async (code) => {
         closePeer();
-        if (typeof Peer !== "function") {
-          setNetStatus("err:nopeer");
+        if (typeof RTCPeerConnection !== "function") {
+          setNetStatus("err:nowebrtc");
           return;
         }
+        const gen = sessionGen;
+        const clean = code.toLowerCase().replace(/[^a-z0-9]/g, "");
+        const hostTopic = "ktl2-room-" + clean + "-h";
+        const guestTopic = "ktl2-room-" + clean + "-g";
+        const sid = randId();
         peerRole = "guest";
         if (netRoomProp) netRoomProp.value = code;
         setNetStatus("connecting");
-        const p = new Peer();
-        peer = p;
-        p.on("open", () => {
-          if (peer !== p) return;
-          const c = p.connect("ktl-v1-" + code, { reliable: true });
-          bindConn(c);
-        });
-        p.on("error", (err) => {
-          if (peer !== p) return;
-          const msg = err && err.type ? err.type : "join";
-          setNetStatus("err:" + msg);
-        });
+
+        try {
+          const p = new RTCPeerConnection(RTC_CFG);
+          pc = p;
+          const dc = p.createDataChannel("ktl", { ordered: true });
+          bindConn(dc, gen);
+          p.oniceconnectionstatechange = () => {
+            if (gen !== sessionGen || pc !== p) return;
+            if (p.iceConnectionState === "failed") {
+              setNetStatus("err:network");
+            }
+          };
+          const listenReady = listenSignals(guestTopic, gen, async (msg) => {
+            if (gen !== sessionGen || !msg || msg.type !== "answer" || msg.sid !== sid || !msg.sdp) return;
+            if (!p.currentRemoteDescription) {
+              try {
+                await p.setRemoteDescription(msg.sdp);
+              } catch (_) {
+                if (gen === sessionGen) setNetStatus("err:network");
+              }
+            }
+          });
+          const offer = await p.createOffer();
+          await p.setLocalDescription(offer);
+          await waitIceComplete(p, 1800);
+          await listenReady;
+          if (gen !== sessionGen) return;
+          const offerPayload = { type: "offer", sid, sdp: p.localDescription };
+          await postSignal(hostTopic, offerPayload);
+          sigRetryTimer = setTimeout(async () => {
+            if (gen !== sessionGen || (conn && conn.readyState === "open")) return;
+            try { await postSignal(hostTopic, offerPayload); } catch (_) {}
+            sigRetryTimer = setTimeout(() => {
+              if (gen === sessionGen && (!conn || conn.readyState !== "open")) {
+                setNetStatus("err:timeout");
+              }
+            }, 12000);
+          }, 3500);
+        } catch (_) {
+          if (gen === sessionGen) setNetStatus("err:network");
+        }
       };
 
       const flushNetOut = () => {
@@ -224,7 +399,7 @@
         const sq = netSeqOutProp.value;
         if (sq !== lastSeqOut) {
           lastSeqOut = sq;
-          if (conn && conn.open) {
+          if (conn && conn.readyState === "open" && conn.bufferedAmount < 65536) {
             try {
               conn.send(netOutProp.value);
             } catch (_) {}
@@ -331,7 +506,7 @@
             netInProp = vmi.string("netIn");
             netSeqOutProp = vmi.number("netSeqOut");
             netSeqInProp = vmi.number("netSeqIn");
-            if (netAvailProp) netAvailProp.value = typeof Peer === "function";
+            if (netAvailProp) netAvailProp.value = typeof RTCPeerConnection === "function";
             if (netStatusProp) netStatusProp.value = "offline";
             if (netSeqOutProp) {
               lastSeqOut = netSeqOutProp.value;
