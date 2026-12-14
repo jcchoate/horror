@@ -255,16 +255,18 @@
         }
       };
 
-      const waitIceComplete = (peerConn, maxMs = 1800) => new Promise((resolve) => {
+      const waitIceComplete = (peerConn, maxMs = 3200) => new Promise((resolve) => {
         if (peerConn.iceGatheringState === "complete") {
           resolve();
           return;
         }
         let done = false;
+        let srflxTm = null;
         const finish = () => {
           if (done) return;
           done = true;
           clearTimeout(tm);
+          if (srflxTm) clearTimeout(srflxTm);
           peerConn.removeEventListener("icegatheringstatechange", onState);
           peerConn.removeEventListener("icecandidate", onCand);
           resolve();
@@ -273,20 +275,35 @@
           if (peerConn.iceGatheringState === "complete") finish();
         };
         const onCand = (ev) => {
-          if (!ev.candidate) finish();
+          if (!ev.candidate) {
+            finish();
+          } else if ((ev.candidate.candidate || "").includes("typ srflx") || (ev.candidate.candidate || "").includes("typ relay")) {
+            if (!srflxTm) srflxTm = setTimeout(finish, 500);
+          }
         };
         const tm = setTimeout(finish, maxMs);
         peerConn.addEventListener("icegatheringstatechange", onState);
         peerConn.addEventListener("icecandidate", onCand);
       });
 
+      const sigErrCode = (err) => (err && err.code) ? err.code : "err:sig";
+
       const postSignal = async (topic, payload) => {
-        const res = await fetch("https://ntfy.sh/" + topic, {
-          method: "POST",
-          body: JSON.stringify(payload),
-        });
+        let res;
+        try {
+          res = await fetch("https://ntfy.sh/" + topic, {
+            method: "POST",
+            body: JSON.stringify(payload),
+          });
+        } catch (_) {
+          const e = new Error("network");
+          e.code = "err:sig";
+          throw e;
+        }
         if (!res.ok) {
-          throw new Error("HTTP " + res.status);
+          const e = new Error("HTTP " + res.status);
+          e.code = res.status === 429 ? "err:ratelimit" : "err:sig";
+          throw e;
         }
       };
 
@@ -304,32 +321,50 @@
           try { msg = JSON.parse(pkt.message); } catch (_) { return; }
           onMsg(msg);
         };
-        let openedResolve = null;
-        const opened = new Promise((res) => { openedResolve = res; });
-        setTimeout(() => { if (openedResolve) { openedResolve(); openedResolve = null; } }, 900);
-
-        if (typeof EventSource === "function") {
-          const es = new EventSource("https://ntfy.sh/" + topic + "/sse?since=10s");
-          sigEs = es;
-          es.onopen = () => {
-            if (openedResolve) { openedResolve(); openedResolve = null; }
-          };
-          es.onmessage = (ev) => handleLine(ev.data);
-          es.onerror = () => {
-            if (openedResolve) { openedResolve(); openedResolve = null; }
-          };
-        }
-        sigPollTimer = setInterval(async () => {
+        const pollOnce = async () => {
           if (gen !== sessionGen) return;
           try {
-            const res = await fetch("https://ntfy.sh/" + topic + "/json?poll=1&since=10s", { cache: "no-store" });
+            const res = await fetch("https://ntfy.sh/" + topic + "/json?poll=1&since=30s", { cache: "no-store" });
+            if (res.status === 429) {
+              if (sigPollTimer) { clearInterval(sigPollTimer); sigPollTimer = null; }
+              return;
+            }
             if (!res.ok) return;
             const txt = await res.text();
             for (const line of txt.split("\n")) {
               if (line.trim()) handleLine(line);
             }
           } catch (_) {}
-        }, 1400);
+        };
+        let openedResolve = null;
+        const opened = new Promise((res) => { openedResolve = res; });
+        setTimeout(() => { if (openedResolve) { openedResolve(); openedResolve = null; } }, 900);
+
+        let sseHealthy = false;
+        if (typeof EventSource === "function") {
+          const es = new EventSource("https://ntfy.sh/" + topic + "/sse?since=30s");
+          sigEs = es;
+          es.onopen = () => {
+            sseHealthy = true;
+            if (openedResolve) { openedResolve(); openedResolve = null; }
+          };
+          es.onmessage = (ev) => {
+            sseHealthy = true;
+            handleLine(ev.data);
+          };
+          es.onerror = () => {
+            if (es.readyState === 2) sseHealthy = false;
+            if (openedResolve) { openedResolve(); openedResolve = null; }
+          };
+        }
+        // Single catch-up poll only; avoid polling ntfy's 60 req/5min bucket while SSE is open
+        setTimeout(pollOnce, 500);
+        sigPollTimer = setInterval(() => {
+          if (gen !== sessionGen) return;
+          if (!sseHealthy || (sigEs && sigEs.readyState === 2)) {
+            pollOnce();
+          }
+        }, 8000);
         return opened;
       };
 
@@ -367,8 +402,10 @@
           const onOpen = () => {
             if (gen !== sessionGen || !hostGuests.has(g.sid)) return;
             try { c.send("W;" + g.slot); } catch (_) {}
-            enqueueIn("CNT;" + openGuestCount());
+            const n = openGuestCount();
+            enqueueIn("CNT;" + n);
             setNetStatus("connected");
+            if (n >= 3) stopSignaling();
           };
           c.onopen = onOpen;
           c.onmessage = (ev) => {
@@ -417,14 +454,14 @@
             if (gen !== sessionGen || hostGuests.get(msg.sid) !== g) return;
             const ans = await p.createAnswer();
             await p.setLocalDescription(ans);
-            await waitIceComplete(p, 1800);
+            await waitIceComplete(p, 3200);
             if (gen !== sessionGen || hostGuests.get(msg.sid) !== g) return;
             g.lastAnswer = { type: "answer", sid: msg.sid, slot, sdp: p.localDescription };
             await postSignal(guestTopic, g.lastAnswer);
-          } catch (_) {
+          } catch (err) {
             if (gen === sessionGen) {
               dropHostGuest(msg.sid);
-              if (openGuestCount() === 0) setNetStatus("err:network");
+              if (openGuestCount() === 0) setNetStatus(sigErrCode(err));
             }
           }
         });
@@ -453,7 +490,7 @@
           p.oniceconnectionstatechange = () => {
             if (gen !== sessionGen || pc !== p) return;
             if (p.iceConnectionState === "failed") {
-              setNetStatus("err:network");
+              setNetStatus("err:ice");
             }
           };
           const listenReady = listenSignals(guestTopic, gen, async (msg) => {
@@ -465,13 +502,13 @@
               try {
                 await p.setRemoteDescription(msg.sdp);
               } catch (_) {
-                if (gen === sessionGen) setNetStatus("err:network");
+                if (gen === sessionGen) setNetStatus("err:sig");
               }
             }
           });
           const offer = await p.createOffer();
           await p.setLocalDescription(offer);
-          await waitIceComplete(p, 1800);
+          await waitIceComplete(p, 3200);
           await listenReady;
           if (gen !== sessionGen) return;
           const offerPayload = { type: "offer", sid, sdp: p.localDescription };
@@ -485,8 +522,8 @@
               }
             }, 12000);
           }, 3500);
-        } catch (_) {
-          if (gen === sessionGen) setNetStatus("err:network");
+        } catch (err) {
+          if (gen === sessionGen) setNetStatus(sigErrCode(err));
         }
       };
 
@@ -598,7 +635,12 @@
             rightClickProp = vmi.number("rightClick");
             phaseProp = vmi.enum("phase");
             if (phaseProp && typeof phaseProp.on === "function") {
-              phaseProp.on(() => syncLockState());
+              phaseProp.on(() => {
+                syncLockState();
+                if (phaseProp.value === "play" && peerRole === "host") {
+                  stopSignaling();
+                }
+              });
             }
             netAvailProp = vmi.boolean("netAvailable");
             netCmdProp = vmi.string("netCmd");

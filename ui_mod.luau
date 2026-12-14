@@ -491,6 +491,8 @@ function UiMod.drawMenu(self: any, renderer: Renderer)
             lineA = "JOIN CODE:   " .. self.netRoom
             if self.netStatus == "connected" then
                 lineB = "PARTNER CONNECTED! (" .. tostring(OPS.netCount(self)) .. "/4 PLAYERS)"
+            elseif string.sub(self.netStatus, 1, 3) == "err" then
+                lineB = "CONNECTION FAILED (" .. self.netStatus .. ") — TRY AGAIN"
             elseif not netOk then
                 lineB = "HOSTING OFFLINE (OPEN ON GITHUB PAGES FOR P2P JOIN CODE)"
             else
