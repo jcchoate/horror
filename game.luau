@@ -2352,17 +2352,17 @@ local function updateWraithAnim(self: Game, dt: number)
     self.animTilt = lerp(self.animTilt, targetTilt, k)
     self.animFreq = lerp(self.animFreq, targetFreq, k)
     self.animCrawl = lerp(self.animCrawl, targetCrawl, k)
-    local crawlRate = 0.55 * nmRate
+    local crawlRate = 0.95 * nmRate
     if self.phase == PHASE.dead or self.mstate == MSTATE.peek then
         crawlRate = 0.0
     elseif self.mstate == MSTATE.hunt then
-        crawlRate = if onSurface then (1.33 * nmRate) else 0.0
+        crawlRate = if onSurface then (1.70 * nmRate) else 0.0
     elseif self.mstate == MSTATE.investigate then
-        crawlRate = 0.96 * nmRate
+        crawlRate = 1.30 * nmRate
     elseif self.mstate == MSTATE.search then
-        crawlRate = 0.62 * nmRate
+        crawlRate = 1.05 * nmRate
     elseif isPatrolIdle then
-        crawlRate = 0.06
+        crawlRate = 0.08
     end
     self.crawlTime += crawlRate * dt
     local runRate = if self.mstate == MSTATE.hunt and self.phase == PHASE.play and not onSurface then (0.85 * nmRate) else 0.0
