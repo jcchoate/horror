@@ -140,6 +140,7 @@
     <BlobAsset file="assets/player_idx.bin" name="playerIdx" id="0:122"/>
     <BlobAsset file="assets/player_skel.bin" name="playerSkel" id="0:123"/>
     <BlobAsset file="assets/player_walk.bin" name="playerWalk" id="0:124"/>
+    <BlobAsset file="assets/player_dying.bin" name="playerDying" id="0:205"/>
     <BlobAsset file="assets/player_arms_verts.bin" name="playerArmsVerts" id="0:125"/>
     <BlobAsset file="assets/player_arms_idx.bin" name="playerArmsIdx" id="0:126"/>
     <BlobAsset file="assets/player_full_verts.bin" name="playerFullVerts" id="0:127"/>

@@ -602,4 +602,30 @@ function Anim.evalActionLeftArm(self: any): (number, number, number, number, num
     return lReach :: number, lPush :: number, lLift :: number, lYaw :: number, lPitch :: number, lRoll :: number
 end
 
+-- Downed Remy full-body pose: plays Dying Backwards once and stays laying down on the final frame
+function Anim.evalDyingPlayer(bones: { AnimBone }, world: { Mat4 }, skin: { Mat4 }, uboStag: buffer,
+    dClip: AnimClip?, downT: number)
+    local hasClip = dClip ~= nil and dClip.bones == #bones and dClip.frames > 0
+    local f0, f1, alpha = 0, 0, 0
+    if hasClip and dClip ~= nil then
+        f0, f1, alpha = Anim.sampleClamped(dClip, downT)
+    end
+    local tmp = Mat4.identity()
+    for i = 1, #bones do
+        local b = bones[i]
+        local lmat = b.localRest
+        if hasClip and dClip ~= nil then
+            local qx, qy, qz, qw = Anim.sampleQuat(dClip :: AnimClip, f0, f1, alpha, i)
+            lmat = Mat4.multiplyAffine(tmp, b.localRest, Anim.quatMat4(qx, qy, qz, qw))
+        end
+        if b.parent > 0 then
+            Mat4.multiplyAffine(world[i], world[b.parent], lmat)
+        else
+            Mat4.multiplyAffine(world[i], Mat4.identity(), lmat)
+        end
+        Mat4.multiplyAffine(skin[i], world[i], b.ibm)
+        skin[i]:writeToBuffer(uboStag, 32 + (i - 1) * 64)
+    end
+end
+
 return Anim

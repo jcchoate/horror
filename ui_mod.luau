@@ -184,7 +184,30 @@ function UiMod.drawPlay(self: any, renderer: Renderer)
     end
 
     -- heartbeat vignette + directional edge pulse when it is close
-    if pd < 10 and not self.hidden then
+    if self.downed then
+        local pulse = 0.25 + 0.14 * math.sin(self.time * 3.2)
+        local R = math.max(w, h) * 0.80
+        self.vign2.gradientTransform = Mat2D.withTranslation(w / 2, h / 2) * Mat2D.withScale(R, R)
+        renderer:save()
+        rect(self.vign2Rect, -8, -8, w + 16, h + 16)
+        renderer:modulateOpacity(pulse)
+        renderer:drawPath(self.vign2Rect, self.vign2)
+        renderer:restore()
+        renderer:save()
+        rect(self.blackRect, w * 0.5 - 320, h * 0.37, 640, 175)
+        renderer:modulateOpacity(0.62)
+        renderer:drawPath(self.blackRect, self.overlay)
+        renderer:restore()
+        drawTextCentered(makeText(self, "YOU ARE DOWNED", 46, Color.rgb(235, 76, 62)), renderer, w * 0.5, h * 0.42)
+        drawTextCentered(makeText(self, "WAIT FOR A TEAMMATE TO FIND YOU & PRESS [E]", 24, Color.rgb(235, 228, 212)), renderer, w * 0.5, h * 0.51)
+        local alive = OPS.countAlivePlayers(self)
+        drawTextCentered(makeText(self, "TEAMMATES ALIVE: " .. tostring(alive), 22, Color.rgb(155, 225, 165)), renderer, w * 0.5, h * 0.57)
+    elseif self.coopMode and (self.netWarnT or 0) <= 0 and OPS.countAlivePlayers(self) < OPS.netCount(self) then
+        local downCnt = OPS.netCount(self) - OPS.countAlivePlayers(self)
+        local dLabel = if downCnt == 1 then "1 TEAMMATE DOWN — FIND & PRESS [E] TO REVIVE" else string.format("%d TEAMMATES DOWN — FIND & PRESS [E] TO REVIVE", downCnt)
+        drawTextCentered(makeText(self, dLabel, 22, Color.rgb(235, 130, 95)), renderer, w * 0.5, 58)
+    end
+    if pd < 10 and not self.hidden and not self.downed then
         local fear = 1 - pd / 10
         local pulse = (0.5 + 0.5 * math.sin(self.time * (2 + 7 * fear))) * fear
         local R = math.max(w, h) * 0.75

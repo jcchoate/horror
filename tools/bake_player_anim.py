@@ -17,6 +17,9 @@ def bake_player_anim(
     bones_json: str = "/Users/jared/horror/tools/player_bones.json",
     out_path: str = "/Users/jared/horror/assets/player_walk.bin",
     num_frames: int = 44,
+    write_root_z: bool = False,
+    use_abs: bool = False,
+    clamp_end: bool = False,
 ):
     with open(skel_path, "rb") as f:
         pdata = f.read()
@@ -144,13 +147,15 @@ def bake_player_anim(
         return {mid: S @ w[mid] @ S for mid in order}
 
     out = bytearray(struct.pack("<IIff", num_frames, pcount, dur, 0.0))
+    denom = max(1, num_frames - 1) if clamp_end else num_frames
     for k in range(num_frames):
-        t = (k / num_frames) * dur
+        t = (k / denom) * dur
         wm = eval_mix(t)
         mix_hips = wm[name_to_id["Hips"]][:3, 3] / 100.0
         root_x = float(mix_hips[0] * scale_hips)
         root_y = float((mix_hips[1] - hips_bind_y) * scale_hips)
-        out.extend(struct.pack("<ffff", root_x, root_y, 0.0, 0.0))
+        root_z = float(mix_hips[2] * scale_hips) if write_root_z else 0.0
+        out.extend(struct.pack("<ffff", root_x, root_y, root_z, 0.0))
 
         ww = [None] * (pcount + 1)
         for w in range(1, pcount + 1):
@@ -158,8 +163,11 @@ def bake_player_anim(
             bname = pnames[w - 1]
             if bname in name_to_id:
                 mid = name_to_id[bname]
-                d_m = wm[mid][:3, :3] @ w_bind_mir[mid][:3, :3].T
-                r_target = d_m @ pwr[w][:3, :3]
+                if use_abs:
+                    r_target = wm[mid][:3, :3]
+                else:
+                    d_m = wm[mid][:3, :3] @ w_bind_mir[mid][:3, :3].T
+                    r_target = d_m @ pwr[w][:3, :3]
                 parent_rot = ww[p][:3, :3] if p > 0 else np.eye(3)
                 r_base = parent_rot @ plocal[w][:3, :3]
                 r_delta = r_base.T @ r_target

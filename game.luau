@@ -279,6 +279,9 @@ type Game = {
     monsters: { Monster },
     killerIdx: number,
     deathVictim: number,
+    downed: boolean,
+    downT: number,
+    reviveGraceT: number,
     keycardsHeld: number,
     glowSticks: number,
     glowHolding: boolean,
@@ -800,6 +803,8 @@ local COOP: any = {
     getPartner = CoopMod.getPartner,
     remotePlayers = CoopMod.remotePlayers,
     resetPartners = CoopMod.resetPartners,
+    isPlayerDowned = CoopMod.isPlayerDowned,
+    countAlivePlayers = CoopMod.countAlivePlayers,
     stepRemoteHazardsAndExit = CoopMod.stepRemoteHazardsAndExit,
     evalRemoteStimAll = CoopMod.evalRemoteStimAll,
     bestRemoteGlow = CoopMod.bestRemoteGlow,
@@ -932,6 +937,7 @@ L3.wadeVoice = newVoice(0.88)
 L3.wadeVolTarget = 0.0
 L3.dryStepT = 0.35
 L3.playerWalk = nil :: AnimClip?
+L3.playerDying = nil :: AnimClip?
 L3.playerWalkT = 0.0
 L3.playerRootY = 0.0
 L3.hideBenchT = 1.0
@@ -3043,7 +3049,12 @@ local function drawScene(self: any, renderer: Renderer)
     local eyeY = self.pos.y + (if hiddenSpot ~= nil then (if hiddenSpot.kind == "bench" then 0.42 else 1.54) else 1.6)
     local yaw, pitch = self.yaw, self.pitch
     local bobSwayX = 0
-    if self.phase == PHASE.play and not self.hidden then
+    if self.phase == PHASE.play and self.downed then
+        local fallK = clampN((self.downT or 0) / 2.2, 0, 1)
+        local ease = fallK * fallK
+        eyeY = lerp(self.pos.y + 1.56, self.pos.y + 0.18, ease)
+        pitch = clampN(pitch + 0.35 * ease, -0.25, 1.30)
+    elseif self.phase == PHASE.play and not self.hidden then
         local sprintFrac = if self.sprinting then 1 else 0
         local vBob = lerp(0.028, 0.056, sprintFrac) * self.walkBobAmp
         local hSway = lerp(0.008, 0.018, sprintFrac) * self.walkBobAmp
@@ -3218,19 +3229,31 @@ local function drawScene(self: any, renderer: Renderer)
         and self.pipeP ~= nil and self.playerVBuf ~= nil and self.playerIBuf ~= nil and self.playerIdxCount > 0
     if usePlayerMesh and self.playerUbo ~= nil then
         local pSy, pCy = math.sin(yaw), math.cos(yaw)
-        local pRootY = 0
-        if L3.playerWalk ~= nil and self.walkBobAmp > 0.01 then
-            local _, ry = Anim.sampleRoot(L3.playerWalk, L3.playerWalkT)
-            pRootY = ry * clampN(self.walkBobAmp, 0, 1)
+        if self.downed and L3.playerDying ~= nil then
+            local rx, ry, rz = Anim.sampleRootClamped(L3.playerDying, self.downT or 0)
+            L3.playerRootY = ry
+            Vector.xyz(eye.x + pCy * rx + pSy * rz, self.pos.y + ry, eye.z - pSy * rx + pCy * rz):writeVec4(self.playerUboStag, 0, 1.0)
+            Vector.xyz(pSy, pCy, self.time):writeVec4(self.playerUboStag, 16, 0)
+            if self.playerBones ~= nil then
+                Anim.evalDyingPlayer(self.playerBones, self.playerWorld, self.playerSkin, self.playerUboStag,
+                    L3.playerDying, self.downT or 0)
+            end
+            self.playerUbo:write(self.playerUboStag, 0, 0, WRAITH_UBO_SIZE)
+        else
+            local pRootY = 0
+            if L3.playerWalk ~= nil and self.walkBobAmp > 0.01 then
+                local _, ry = Anim.sampleRoot(L3.playerWalk, L3.playerWalkT)
+                pRootY = ry * clampN(self.walkBobAmp, 0, 1)
+            end
+            L3.playerRootY = pRootY
+            Vector.xyz(eye.x - pSy * 0.22, eye.y - 1.60 + pRootY, eye.z - pCy * 0.22):writeVec4(self.playerUboStag, 0, 1.0)
+            Vector.xyz(pSy, pCy, self.time):writeVec4(self.playerUboStag, 16, 0)
+            if self.playerBones ~= nil then
+                Anim.evalPlayer(self.playerBones, self.playerWorld, self.playerSkin, self.playerUboStag,
+                    L3.playerWalk :: AnimClip?, L3.playerWalkT, pitch, self.walkBobAmp, self.walkBobPhase)
+            end
+            self.playerUbo:write(self.playerUboStag, 0, 0, WRAITH_UBO_SIZE)
         end
-        L3.playerRootY = pRootY
-        Vector.xyz(eye.x - pSy * 0.22, eye.y - 1.60 + pRootY, eye.z - pCy * 0.22):writeVec4(self.playerUboStag, 0, 1.0)
-        Vector.xyz(pSy, pCy, self.time):writeVec4(self.playerUboStag, 16, 0)
-        if self.playerBones ~= nil then
-            Anim.evalPlayer(self.playerBones, self.playerWorld, self.playerSkin, self.playerUboStag,
-                L3.playerWalk :: AnimClip?, L3.playerWalkT, pitch, self.walkBobAmp, self.walkBobPhase)
-        end
-        self.playerUbo:write(self.playerUboStag, 0, 0, WRAITH_UBO_SIZE)
     else
         L3.playerRootY = 0
     end
@@ -3244,7 +3267,7 @@ local function drawScene(self: any, renderer: Renderer)
         })
     end
     local benchHide = hiddenSpot ~= nil and hiddenSpot.kind == "bench"
-    local showArms = (self.phase == PHASE.play or self.phase == PHASE.paused) and (not self.hidden or benchHide)
+    local showArms = (self.phase == PHASE.play or self.phase == PHASE.paused) and (not self.hidden or benchHide) and not self.downed
     local useArmsMesh = showArms
         and self.pipeP ~= nil and self.armsBG ~= nil and self.armsVBuf ~= nil and self.armsIBuf ~= nil
         and self.armsIdxCount > 0 and (self.flashRaise > 0.01 or self.itemRaise > 0.01
@@ -3693,6 +3716,10 @@ local function buildGpu(self: any, context: Context): boolean
             if pWalk ~= nil then
                 L3.playerWalk = Anim.loadClip(pWalk.data)
             end
+            local pDying = context:blob("playerDying")
+            if pDying ~= nil then
+                L3.playerDying = Anim.loadClip(pDying.data)
+            end
             Anim.evalPlayer(pBones, pWorld, pSkin, self.playerUboStag, L3.playerWalk :: AnimClip?, L3.playerWalkT, 0, 0, 0)
             local pUbo = GPUBuffer.new({size = WRAITH_UBO_SIZE, usage = 'uniform', data = self.playerUboStag})
             self.playerUbo = pUbo
@@ -3788,7 +3815,7 @@ local function newGame(): Game
             L3.makeMonster(1, 0.0, 37.5, 0, 7.5, 31.5, 7.5),
             L3.makeMonster(2, 1.0, 37.5, FLOOR_H, 43.5, 37.5, 36.0),
         },
-        killerIdx = 1, deathVictim = 0, keycardsHeld = 0, glowSticks = 0, glowHolding = false,
+        killerIdx = 1, deathVictim = 0, downed = false, downT = 0, reviveGraceT = 0, keycardsHeld = 0, glowSticks = 0, glowHolding = false,
         walkSplashT = 0.25, suppressLeftClick = false,
         breakers = {}, hazards = {}, closets = {},
         items = {}, intDoors = {}, heldItem = 0,
@@ -3923,6 +3950,9 @@ local function resetGame(self: any, keepCheckpoint: boolean?)
     self.winTime = 0
     self.killerIdx = 1
     self.deathVictim = 0
+    self.downed = false
+    self.downT = 0
+    self.reviveGraceT = 0
     self.keycardsHeld = 0
     self.glowSticks = 0
     self.glowHolding = false
@@ -4628,6 +4658,33 @@ local function updatePlayer(self: any, dt: number)
     if self.stepShake > 0 then
         self.stepShake = math.max(0, self.stepShake - dt * 4.8)
     end
+    if (self.reviveGraceT or 0) > 0 then
+        self.reviveGraceT = math.max(0, self.reviveGraceT - dt)
+    end
+    if self.downed then
+        self.downT = (self.downT or 0) + dt
+        self.landDip = lerp(self.landDip, 0, 1 - math.exp(-12 * dt))
+        self.landVel = 0
+        self.wasSprinting = false
+        self.vel.x = 0
+        self.vel.z = 0
+        self.sprinting = false
+        self.flashOn = false
+        self.glowHolding = false
+        self.walkBobAmp = 0
+        updateVoice(self.sprint, 0, dt)
+        self.stamina = math.min(100, self.stamina + SPRINT_REGEN * dt)
+        self.noiseLevel = 0
+        local turn = 0
+        if self.keys[KEY.left] or self.keys[KEY.q] then turn -= 1 end
+        if self.keys[KEY.right] then turn += 1 end
+        local look = 0
+        if self.keys[KEY.up] then look += 1 end
+        if self.keys[KEY.down] then look -= 1 end
+        self.yaw += turn * TURN_RATE * 0.5 * dt
+        self.pitch = clampN(self.pitch + look * PITCH_RATE * 0.5 * dt, -0.25, 1.30)
+        return
+    end
     if self.hidden then
         self.landDip = lerp(self.landDip, 0, 1 - math.exp(-12 * dt))
         self.landVel = 0
@@ -5005,12 +5062,73 @@ local function alignLocalDeathCam(self: Game, monPos: Vec3)
     self.scareDist = targetDist
 end
 
+function L3.onLocalDowned(self: Game, tOpt: number?)
+    self.downed = true
+    self.downT = tOpt or 0
+    self.hidden = false
+    self.hiddenSlot = -1
+    self.flashOn = false
+    self.glowHolding = false
+    self.actKind = ""
+    self.actT = 0
+    self.actDur = 0
+    self.vel = v3(0, 0, 0)
+    self.sprinting = false
+    self.walkBobAmp = 0
+    self.noiseLevel = 0
+    COOP.playWorldSfx(self, "jumpscare", self.mpos.x, self.mpos.y, self.mpos.z, 24, 0.72)
+end
+
+function L3.onLocalRevived(self: Game)
+    self.downed = false
+    self.downT = 0
+    self.reviveGraceT = 2.8
+    self.stamina = 100
+    self.noiseLevel = 0
+    self.netWarnText = "REVIVED BY TEAMMATE!"
+    self.netWarnT = 2.5
+end
+
 local function triggerDeath(self: Game, idxOpt: number?, victimOpt: number?)
     local victim = victimOpt or 1
+    if self.coopMode and COOP.isPlayerDowned(self, victim) then
+        return
+    end
+    if self.coopMode and COOP.countAlivePlayers(self) > 1 then
+        for _, cl in self.closets do
+            if cl.occupiedBy == victim then
+                cl.occupiedBy = 0
+            end
+        end
+        if victim == 1 then
+            if self.heldItem > 0 then
+                COOP.dropItemFor(self, 1, self.pos.x, self.pos.y, self.pos.z, self.yaw, true)
+            end
+            alignLocalDeathCam(self, self.mpos)
+            L3.onLocalDowned(self, 0)
+        else
+            local gp = COOP.getPartner(self, victim)
+            if gp.heldItem > 0 then
+                COOP.dropItemFor(self, victim, gp.pos.x, gp.pos.y, gp.pos.z, gp.yaw, true)
+            end
+            gp.downed = true
+            gp.downT = 0
+            gp.hidden = false
+            gp.hiddenSlot = -1
+            gp.flashOn = false
+            gp.glowHolding = false
+            COOP.playWorldSfx(self, "jumpscare", gp.pos.x, gp.pos.y, gp.pos.z, 26, 0.72)
+        end
+        self.netWarnText = "TEAMMATE DOWN — REVIVE THEM ([E])!"
+        self.netWarnT = 3.5
+        setMonsterState(self, MSTATE.patrol, pickWaypoint(self, 12.0, idxOpt or 1))
+        return
+    end
     self.phase = PHASE.dead
     self.deadT = 0
     self.killerIdx = idxOpt or 1
     self.deathVictim = victim
+    self.downed = false
     self.hidden = false
     self.flashOn = false
     self.glowHolding = false
@@ -5053,9 +5171,12 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
         return false, pd, hearing, lRate, ltx, ltz, (if los then 0 else 4.0), directBeam
     end
 
-    local p1Moving = not self.hidden and (self.vel.x * self.vel.x + self.vel.z * self.vel.z) > 0.25
-    local c1, pd1, hear1, lr1, lx1, lz1, pen1, dir1 = evalPlayerStim(self.pos.x, self.pos.y, self.pos.z,
-        self.yaw, self.pitch, self.flashOn, self.hidden, self.noiseLevel, p1Moving)
+    local p1Moving = not self.hidden and not self.downed and (self.vel.x * self.vel.x + self.vel.z * self.vel.z) > 0.25
+    local c1, pd1, hear1, lr1, lx1, lz1, pen1, dir1 = false, 999, false, 0, 0, 0, 4.0, false
+    if not self.downed and (self.reviveGraceT or 0) <= 0 then
+        c1, pd1, hear1, lr1, lx1, lz1, pen1, dir1 = evalPlayerStim(self.pos.x, self.pos.y, self.pos.z,
+            self.yaw, self.pitch, self.flashOn, self.hidden, self.noiseLevel, p1Moving)
+    end
     if c1 then
         L3.saveActiveMonster(self, m)
         triggerDeath(self, idx, 1)
@@ -5626,7 +5747,7 @@ function COOP.spawnGlowstick(self: Game, startPos: Vec3, vx: number, vy: number,
 end
 
 function L3.handleGlowstickAction(self: Game)
-    if self.phase ~= PHASE.play then return end
+    if self.phase ~= PHASE.play or self.downed then return end
     if self.glowSticks <= 0 and not self.glowHolding then
         return
     end
@@ -5675,7 +5796,7 @@ end
 
 
 local function interactOrPrompt(self: Game, act: boolean): (string, string)
-    if self.phase ~= PHASE.play then
+    if self.phase ~= PHASE.play or self.downed then
         return "", ""
     end
     if self.hidden then
@@ -6074,6 +6195,7 @@ CoopMod.bind({
     getHeld = COOP.getHeld, setHeld = COOP.setHeld, pickUpItemFor = COOP.pickUpItemFor,
     playWorldSfx = COOP.playWorldSfx, isL3Z = COOP.isL3Z, triggerGrab = L3.triggerGrab,
     myId = COOP.myId, netCount = COOP.netCount, segmentBlocked = segmentBlocked,
+    onLocalDowned = L3.onLocalDowned, onLocalRevived = L3.onLocalRevived,
 })
 UiMod.bind({
     PHASE = PHASE,
@@ -6082,7 +6204,7 @@ UiMod.bind({
     makeText = makeText, drawTextLeft = drawTextLeft,
     drawTextCentered = drawTextCentered, drawTextRight = drawTextRight,
     escapeLocksCleared = escapeLocksCleared, interactOrPrompt = interactOrPrompt,
-    myId = COOP.myId, netCount = COOP.netCount,
+    myId = COOP.myId, netCount = COOP.netCount, countAlivePlayers = COOP.countAlivePlayers,
 })
 
 function L3.advance(self: any, seconds: number): boolean
@@ -6388,6 +6510,13 @@ function L3.keyboardEvent(self: any, event: KeyboardEvent): boolean
         end
         return true
     end
+    if key == KEY.esc then
+        L3.pauseGame(self)
+        return true
+    end
+    if self.downed then
+        return true
+    end
     if key == KEY.f then
         if self.hidden then
             doLeave(self)
@@ -6411,8 +6540,6 @@ function L3.keyboardEvent(self: any, event: KeyboardEvent): boolean
         if not self.hidden then
             dropHeldItem(self, false)
         end
-    elseif key == KEY.esc then
-        L3.pauseGame(self)
     elseif self.devMode then
         if key == KEY.k1 then
             devSkip(self, 1)
@@ -6560,7 +6687,7 @@ function L3.pointerDown(self: any, event: PointerEvent)
         end
         return
     end
-    if self.phase ~= PHASE.play then
+    if self.phase ~= PHASE.play or self.downed then
         return
     end
     event:hit()
