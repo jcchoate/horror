@@ -1,6 +1,8 @@
 -- Co-op map layouts, Floor 1/2/3 geometry builders, navgrid baking & network state codec
 
 local CoopMod: any = {}
+local RaidMod: any = require("raid_mod")
+local VoiceMod: any = require("voice_mod")
 local OPS: any = {}
 
 local CELL = 3
@@ -15,6 +17,70 @@ local GATE_TAG_ID: { [string]: number } = {
     door = 1, wsDoor = 2, escapeDoor = 3, l3UtilityDoor = 4,
     l3CageDoor = 5, l3VentDoor = 6, l3HatchDoor = 7, l3ExitDoor = 8,
 }
+
+CoopMod.MOD_BATTERY = RaidMod.MOD_BATTERY
+CoopMod.MOD_PARANOID = RaidMod.MOD_PARANOID
+CoopMod.MOD_NO_TABLES = RaidMod.MOD_NO_TABLES
+CoopMod.MOD_PERMADEATH = RaidMod.MOD_PERMADEATH
+CoopMod.MOD_STRICT_RAID = RaidMod.MOD_STRICT_RAID
+CoopMod.MOD_LIST = RaidMod.MOD_LIST
+
+CoopMod.hasMod = RaidMod.hasMod
+CoopMod.toggleMod = RaidMod.toggleMod
+CoopMod.modCount = RaidMod.modCount
+CoopMod.noCheckpoints = RaidMod.noCheckpoints
+CoopMod.scoreMult = RaidMod.scoreMult
+CoopMod.fmtDur = RaidMod.fmtDur
+CoopMod.resetRunStats = RaidMod.resetRunStats
+CoopMod.statBump = RaidMod.statBump
+CoopMod.stepRunStats = RaidMod.stepRunStats
+CoopMod.initRunFields = RaidMod.initRunFields
+CoopMod.stepBattery = RaidMod.stepBattery
+CoopMod.batteryFlicker = RaidMod.batteryFlicker
+CoopMod.toggleFlash = RaidMod.toggleFlash
+CoopMod.buildRunSummary = RaidMod.buildRunSummary
+CoopMod.randomizeItems = RaidMod.randomizeItems
+CoopMod.addRaidHardware = RaidMod.addRaidHardware
+CoopMod.buildLivedInBoxes = RaidMod.buildLivedInBoxes
+CoopMod.refreshNotesAndCode = RaidMod.refreshNotesAndCode
+CoopMod.onResetRun = RaidMod.onResetRun
+CoopMod.initRaidState = RaidMod.initRaidState
+CoopMod.rollRaidSeq = RaidMod.rollRaidSeq
+CoopMod.triggerRaidAlarm = RaidMod.triggerRaidAlarm
+CoopMod.pressRaidButton = RaidMod.pressRaidButton
+CoopMod.tryLocalOverlay = RaidMod.tryLocalOverlay
+CoopMod.stepOverlays = RaidMod.stepOverlays
+CoopMod.handlePlayKey = RaidMod.handlePlayKey
+CoopMod.keypadButtons = RaidMod.keypadButtons
+CoopMod.handlePlayClick = RaidMod.handlePlayClick
+CoopMod.isRaidMonitorNear = RaidMod.isRaidMonitorNear
+CoopMod.Maps = RaidMod.Maps
+CoopMod.Voice = VoiceMod
+CoopMod.stepVoice = VoiceMod.step
+CoopMod.bindVoiceVM = VoiceMod.bindVM
+CoopMod.cycleMapOption = RaidMod.cycleMapOption
+CoopMod.mapMenuLabel = RaidMod.mapMenuLabel
+CoopMod.advanceAutoMap = RaidMod.advanceAutoMap
+CoopMod.sectorLabel = RaidMod.sectorLabel
+
+function CoopMod.buildSoloPresetInterior(self: any): boolean
+    return RaidMod.Maps.buildPresetInterior(self, false, RaidMod)
+end
+
+function CoopMod.setStimPid(self: any, pid: number)
+    self.lastStimPid = pid
+end
+
+function CoopMod.onHuntAggro(self: any)
+    RaidMod.statBump(self, self.lastStimPid or 1, "aggros", 1)
+end
+
+function CoopMod.onTeamWipe(self: any)
+    self.runWipes = (self.runWipes or 0) + 1
+    if RaidMod.noCheckpoints(self) then
+        RaidMod.buildRunSummary(self, false)
+    end
+end
 
 -- Floor 1 solo rooms as { colStart, rowStart, colEnd, rowEnd }
 CoopMod.SOLO_ROOMS = {
@@ -134,6 +200,8 @@ end
 
 function CoopMod.bind(ops: any)
     OPS = ops
+    RaidMod.bind(ops, CoopMod)
+    VoiceMod.bind(ops, CoopMod)
 end
 
 function CoopMod.cellCenter(c: number, r: number): (number, number)
@@ -159,6 +227,8 @@ function CoopMod.inPairList(c: number, r: number, pairs: { { number } }): boolea
 end
 
 function CoopMod.isOpenCell1(self: any, c: number, r: number): boolean
+    local ov = RaidMod.Maps.isOpenCell1(self.cfg.coop == true, self.mapPreset or 1, c, r)
+    if ov ~= nil then return ov end
     if self.cfg.coop then
         return CoopMod.inRectList(c, r, CoopMod.COOP_F1_ROOMS) or CoopMod.inPairList(c, r, CoopMod.COOP_F1_DOORS)
     end
@@ -166,6 +236,8 @@ function CoopMod.isOpenCell1(self: any, c: number, r: number): boolean
 end
 
 function CoopMod.isOpenCell2(self: any, c: number, r: number): boolean
+    local ov = RaidMod.Maps.isOpenCell2(self.cfg.coop == true, self.mapPreset or 1, c, r)
+    if ov ~= nil then return ov end
     if self.cfg.coop then
         return CoopMod.inRectList(c, r, CoopMod.COOP_F2_ROOMS) or CoopMod.inPairList(c, r, CoopMod.COOP_F2_DOORS)
     end
@@ -179,9 +251,9 @@ function CoopMod.isOpenL3(self: any, c: number, r: number): boolean
     return r >= 9 and (CoopMod.inRectList(c, r, CoopMod.SOLO_L3_RECTS) or CoopMod.inPairList(c, r, CoopMod.SOLO_L3_DOORS))
 end
 
-function CoopMod.makeCfg(coop: boolean): any
+function CoopMod.makeCfg(coop: boolean, presetOpt: number?): any
     if not coop then
-        return {
+        return RaidMod.Maps.applyCfg({
             coop = false,
             f1MapW = 16, f1MapH = 10, l3MaxR = 35, l3MaxC = 18,
             maxX = 56.5, maxZ = 107.5,
@@ -208,9 +280,10 @@ function CoopMod.makeCfg(coop: boolean): any
             l3HatchPos = v3(16.5, FLOOR_H + 1.3, 94.5), l3HatchHoriz = false,
             l3ExitPos = v3(37.5, FLOOR_H + 1.3, 105.0), l3ExitWinZ = 105.2,
             swStair = {}, swEscape = {}, swExit = {},
-        }
+            raidBtns = {}, raidMonitor = nil,
+        }, presetOpt)
     end
-    return {
+    return RaidMod.Maps.applyCfg({
         coop = true,
         f1MapW = 20, f1MapH = 12, l3MaxR = 40, l3MaxC = 17,
         maxX = 62.5, maxZ = 122.5,
@@ -239,7 +312,14 @@ function CoopMod.makeCfg(coop: boolean): any
         swStair = { v3(34.5, 1.25, 11.92), v3(49.5, 1.25, 14.92) },
         swEscape = { v3(22.5, FLOOR_H + 1.25, 32.92), v3(34.5, FLOOR_H + 1.25, 32.92) },
         swExit = { v3(25.5, FLOOR_H + 1.25, 116.92), v3(31.5, FLOOR_H + 1.25, 116.92) },
-    }
+        raidBtns = {
+            v3(11.5, 1.25, 3.08),
+            v3(34.5, 1.25, 15.08),
+            v3(50.5, 1.25, 14.92),
+            v3(43.5, 1.25, 29.92),
+        },
+        raidMonitor = v3(13.5, 1.25, 29.88),
+    }, presetOpt)
 end
 
 local function safePlayerName(raw: string?, fallback: string): string
@@ -348,7 +428,7 @@ function CoopMod.countAlivePlayers(self: any): number
 end
 
 function CoopMod.findDownedTarget(self: any, actorId: number, px: number, py: number, pz: number): number
-    if not self.coopMode then
+    if not self.coopMode or CoopMod.hasMod(self, CoopMod.MOD_PERMADEATH) then
         return 0
     end
     local dist2 = OPS.dist2
@@ -381,7 +461,8 @@ function CoopMod.findDownedTarget(self: any, actorId: number, px: number, py: nu
     return bestId
 end
 
-function CoopMod.revivePlayer(self: any, _reviverId: number, targetId: number)
+function CoopMod.revivePlayer(self: any, reviverId: number, targetId: number)
+    CoopMod.statBump(self, reviverId, "revives", 1)
     local myId = CoopMod.myId(self)
     local tx, ty, tz = self.pos.x, self.pos.y, self.pos.z
     if targetId == myId then
@@ -431,6 +512,8 @@ function CoopMod.resetPartners(self: any, keepConnected: boolean)
         PARTNERS[myId].connected = false
     end
 end
+
+-- Item randomization, Raid hardware, Lived-in notes/codes & Raid state live in raid_mod.luau
 
 function CoopMod.addWallSwitchBox(self: any, p: any, tag: string, ledTag: string, fl: number)
     local MAT = OPS.MAT
@@ -722,6 +805,10 @@ function CoopMod.buildF12(self: any)
         end
     end
 
+    if RaidMod.Maps.buildPresetInterior(self, true, RaidMod) then
+        return
+    end
+
     for _, p in {
         { 2, 7 }, { 4, 8 }, { 2, 2 }, { 4, 3 }, { 8, 2 }, { 10, 2 },
         { 8, 6 }, { 10, 6 }, { 8, 10 }, { 14, 2 }, { 16, 3 }, { 14, 7 }, { 16, 8 },
@@ -729,6 +816,10 @@ function CoopMod.buildF12(self: any)
         local x, z = CoopMod.cellCenter(p[1], p[2])
         OPS.addBox(self, x, WALLH / 2, z, 1, WALLH, 1, MAT.pillar, 0, true, "", 1)
     end
+    if RaidMod.Maps.buildPresetInterior(self, true, RaidMod) then
+        return
+    end
+
     for _, p in { { 14, 5 }, { 16, 6 }, { 10, 2 }, { 3, 2 }, { 3, 8 }, { 8, 7 }, { 10, 8 } } do
         local x, z = CoopMod.cellCenter(p[1], p[2])
         OPS.addBox(self, x, FLOOR_H + WALLH / 2, z, 1, WALLH, 1, MAT.pillar, 0, true, "", 2)
@@ -751,8 +842,7 @@ function CoopMod.buildF12(self: any)
         OPS.addBox(self, lx, p.y + 0.17, lz, 0.055, 0.055, 0.055, MAT.led + ((i - 1) % 4), 0, false, "brLed" .. tostring(i), 1)
     end
 
-    CoopMod.addWallSwitchBox(self, self.cfg.swStair[1], "swStair1", "swStairLed1", 1)
-    CoopMod.addWallSwitchBox(self, self.cfg.swStair[2], "swStair2", "swStairLed2", 1)
+    CoopMod.addRaidHardware(self)
 
     OPS.addBox(self, 55.5, 1.3, 7.5, 0.15, 2.6, 3.0, MAT.door, 0, true, "door", 1)
     OPS.addBox(self, 55.5, 2.85, 7.5, 0.4, 0.4, 3.0, MAT.sign, 0, false, "sign", 1)
@@ -804,10 +894,14 @@ function CoopMod.buildF12(self: any)
     OPS.addDesk(self, 4.8, 12.2, true, 0, 1)
     OPS.addDesk(self, 31.8, 30.2, true, 0, 1)
     OPS.addDesk(self, 46.5, 25.2, false, 0, 1)
+    OPS.addDesk(self, 26.5, 5.0, true, 0, 1)
+    OPS.addShelf(self, 51.2, 22.0, false, 0, 1)
     OPS.addDesk(self, 50.8, 5.2, true, FLOOR_H, 2)
     OPS.addShelf(self, 5.2, 24.5, true, FLOOR_H, 2)
     OPS.addDesk(self, 13.5, 5.2, true, FLOOR_H, 2)
     OPS.addShelf(self, 32.5, 20.5, true, FLOOR_H, 2)
+    OPS.addDesk(self, 49.5, 14.2, true, FLOOR_H, 2)
+    OPS.addDesk(self, 32.5, 5.0, true, FLOOR_H, 2)
     OPS.addShelf(self, 24.0, 20.5, false, 0, 1)
 
     OPS.addItem(self, 1, "SCREWDRIVER",  v3(4.8,  0.86, 12.2),           0.07, 0.07, 0.34, 1)
@@ -819,20 +913,38 @@ function CoopMod.buildF12(self: any)
     OPS.addItem(self, 7, "UTILITY KEY",  v3(5.2,  FLOOR_H + 1.19, 24.5), 0.22, 0.06, 0.11, 2)
     OPS.addItem(self, 8, "PIPE WRENCH",  v3(13.5, FLOOR_H + 0.86, 5.2),  0.42, 0.07, 0.12, 2)
 
+    CoopMod.randomizeItems(self)
+    CoopMod.buildLivedInBoxes(self)
     L3.build(self)
+
+    if RaidMod.Maps.buildPresetInterior(self, true, RaidMod) then
+        return
+    end
 
     for _, p in { {13.5, 19.5}, {25.5, 7.5}, {37.5, 19.5}, {49.5, 19.5} } do
         OPS.addBox(self, p[1], 0.09, p[2], 1.5, 0.02, 1.5, MAT.floor, 1, false, "", 1)
         self.hazards[#self.hazards + 1] = { pos = v3(p[1], 0, p[2]), kind = 0, armed = true, floor = 1 }
     end
+    if RaidMod.Maps.buildPresetInterior(self, true, RaidMod) then
+        return
+    end
+
     for _, p in { {19.5, 7.5}, {25.5, 25.5}, {37.5, 7.5}, {46.5, 19.5} } do
         OPS.addBox(self, p[1], 0.095, p[2], 1.15, 0.035, 0.42, MAT.door, 0, false, "", 1)
         self.hazards[#self.hazards + 1] = { pos = v3(p[1], 0, p[2]), kind = 1, armed = true, floor = 1 }
     end
+    if RaidMod.Maps.buildPresetInterior(self, true, RaidMod) then
+        return
+    end
+
     for _, p in { {43.5, 16.5}, {25.5, 19.5}, {10.5, 19.5} } do
         OPS.addBox(self, p[1], FLOOR_H + 0.05, p[2], 1.5, 0.02, 1.5, MAT.floor, 1, false, "", 2)
         self.hazards[#self.hazards + 1] = { pos = v3(p[1], FLOOR_H, p[2]), kind = 0, armed = true, floor = 2 }
     end
+    if RaidMod.Maps.buildPresetInterior(self, true, RaidMod) then
+        return
+    end
+
     for _, p in { {31.5, 25.5}, {25.5, 7.5}, {10.5, 16.5} } do
         OPS.addBox(self, p[1], FLOOR_H + 0.055, p[2], 1.15, 0.035, 0.42, MAT.door, 0, false, "", 2)
         self.hazards[#self.hazards + 1] = { pos = v3(p[1], FLOOR_H, p[2]), kind = 1, armed = true, floor = 2 }
@@ -1031,7 +1143,7 @@ function CoopMod.encodePuzMask(p: any): number
         p.fuseCoverOpen, p.fuseInserted, p.workshopUnlocked, p.closetOpen, p.safeOpen,
         p.escapeChainCut, p.escapePlanksRemoved, p.deadboltUnlocked, p.escapeOpen,
         p.l3VentOpen, p.l3CageOpen, p.l3UtilityOpen, p.l3HatchOpen, p.l3ExitOpen,
-        p.swStairDone, p.swEscapeDone,
+        p.swStairDone, p.swEscapeDone, p.safeCodeOk,
     }
     for i, f in flags do
         if f then m += bit32.lshift(1, i - 1) end
@@ -1060,6 +1172,7 @@ function CoopMod.decodePuzMask(p: any, m: number)
     p.l3ExitOpen = bitFlag(m, 13)
     p.swStairDone = bitFlag(m, 14)
     p.swEscapeDone = bitFlag(m, 15)
+    p.safeCodeOk = bitFlag(m, 16)
 end
 
 local function b2i(v: any): number
@@ -1090,13 +1203,16 @@ function CoopMod.sendHostSnapshot(self: any)
         b2i(self.puz.l3ExitOpen or OPS.isSwitchActive(self, self.swExit[1])),
         b2i(self.puz.l3ExitOpen or OPS.isSwitchActive(self, self.swExit[2])),
         self.killerIdx :: number, self.deathVictim :: number)
-    local h3 = string.format("%.2f;%.2f;%.2f;%.3f;%.3f;%d;%d;%d;%d;%.2f;%.2f;%.2f;%d;%d;%d;%.2f;%d;%s",
+    local h3 = string.format("%.2f;%.2f;%.2f;%.3f;%.3f;%d;%d;%d;%d;%.2f;%.2f;%.2f;%d;%d;%d;%.2f;%d;%s;%d;%d;%.1f;%d;%d",
         self.pos.x :: number, self.pos.y :: number, self.pos.z :: number, self.yaw :: number, self.pitch :: number,
         b2i(self.flashOn), b2i(self.glowHolding),
         b2i(self.hidden), self.hiddenSlot :: number, self.walkBobAmp :: number, L3.playerWalkT :: number,
         self.time :: number, self.partner.heldItem :: number, b2i(self.nightmare),
         b2i(self.downed), (self.downT or 0) :: number,
-        math.floor(CoopMod.skinId or 1), safePlayerName(CoopMod.playerName, "HOST"))
+        math.floor(CoopMod.skinId or 1), safePlayerName(CoopMod.playerName, "HOST"),
+        math.floor(self.runSeed or 1), math.floor(self.modMask or 0),
+        (self.runElapsed or 0) :: number, math.floor(self.runWipes or 0),
+        math.clamp(math.floor(self.mapPreset or 1), 1, 3))
     local head = h1 .. ";" .. h2 .. ";" .. h3
     local itParts: { string } = {}
     for _, it in self.items do
@@ -1130,7 +1246,20 @@ function CoopMod.sendHostSnapshot(self: any)
                 math.floor(gp.skinId or 1), safePlayerName(gp.name, "P" .. tostring(pid)))
         end
     end
-    self.vmNetOut.value = table.concat({ "S", head, table.concat(itParts, ","), table.concat(monParts, "~"), table.concat(glParts, "~"), sfxStr, table.concat(guestParts, "~") }, "|")
+    local sumStr = ""
+    if self.phase == OPS.PHASE.won or self.phase == OPS.PHASE.dead then
+        local sups = table.concat(self.summarySuperlatives or {}, "^")
+        sumStr = table.concat({ self.summaryGrade or "", self.summaryMode or "", self.summaryMods or "", sups }, "#")
+    end
+    local r = self.raid
+    local raidStr = ""
+    if r ~= nil then
+        raidStr = string.format("%d;%d;%d;%d;%d;%.2f;%.2f;%.2f;%s;%.1f",
+            r.step or 0, r.len or 2,
+            (r.seq and r.seq[1]) or 1, (r.seq and r.seq[2]) or 2, (r.seq and r.seq[3]) or 3,
+            r.stepT or 0, r.shiftT or 0, r.failT or 0, r.failWho or "", r.window or 5.0)
+    end
+    self.vmNetOut.value = table.concat({ "S", head, table.concat(itParts, ","), table.concat(monParts, "~"), table.concat(glParts, "~"), sfxStr, table.concat(guestParts, "~"), sumStr, raidStr }, "|")
     self.netSeqOut += 1
     self.vmNetSeqOut.value = self.netSeqOut
 end
@@ -1142,14 +1271,127 @@ function CoopMod.sendGuestState(self: any)
         self.pos.x :: number, self.pos.y :: number, self.pos.z :: number, self.yaw :: number, self.pitch :: number,
         b2i(self.flashOn), b2i(self.glowHolding),
         b2i(self.hidden), self.hiddenSlot :: number, self.walkBobAmp :: number, L3.playerWalkT :: number)
-    local g2 = string.format("%d;%.2f;%d;%d;%d;%.2f;%.2f;%.2f;%d;%s",
+    local g2 = string.format("%d;%.2f;%d;%d;%d;%.2f;%.2f;%.2f;%d;%s;%d",
         b2i(self.sprinting), self.noiseLevel :: number,
         self.guestActSeq :: number, self.guestDropSeq :: number, self.guestThrowSeq :: number,
         self.guestThrowVel.x :: number, self.guestThrowVel.y :: number, self.guestThrowVel.z :: number,
-        math.floor(CoopMod.skinId or 1), safePlayerName(CoopMod.playerName, "PLAYER"))
+        math.floor(CoopMod.skinId or 1), safePlayerName(CoopMod.playerName, "PLAYER"),
+        math.floor(self.guestCodeSeq or 0))
     self.vmNetOut.value = g1 .. ";" .. g2
     self.netSeqOut += 1
     self.vmNetSeqOut.value = self.netSeqOut
+end
+
+local function applyHostSnapshotTail(self: any, sec: { string }, startedPlay: boolean, newPhase: number, prevPhase: number)
+    local PHASE = OPS.PHASE
+    local L3 = OPS.L3
+    local mList = string.split(sec[4], "~")
+    for i, mStr in mList do
+        local m = self.monsters[i]
+        if m ~= nil then
+            local mp = string.split(mStr, ",")
+            if #mp >= 8 then
+                local tx = tonumber(mp[1]) or m.pos.x
+                local ty = tonumber(mp[2]) or m.pos.y
+                local tz = tonumber(mp[3]) or m.pos.z
+                local tyaw = tonumber(mp[4]) or m.headYaw
+                local newState = math.floor(tonumber(mp[5]) or m.state)
+                local stateChanged = newState ~= m.state or startedPlay
+                local jumpDist = OPS.dist2(m.pos.x, m.pos.z, tx, tz) + math.abs(m.pos.y - ty)
+                local gt = CoopMod.getGuestNet(m.id)
+                gt.x, gt.y, gt.z, gt.yaw, gt.ok = tx, ty, tz, tyaw, true
+                if startedPlay or jumpDist > 3.5 then
+                    m.pos.x, m.pos.y, m.pos.z = tx, ty, tz
+                    m.headYaw = tyaw
+                end
+                m.state = newState
+                local netCrawl = tonumber(mp[6]) or m.animCrawl
+                local netRunT = tonumber(mp[7]) or m.runTime
+                local netCrawlT = tonumber(mp[8]) or m.crawlTime
+                local netStateT = tonumber(mp[9]) or m.stateT
+                if stateChanged then
+                    m.animCrawl = netCrawl
+                    m.runTime = netRunT
+                    m.crawlTime = netCrawlT
+                    m.stateT = netStateT
+                else
+                    if math.abs(netCrawl - m.animCrawl) > 0.25 then m.animCrawl = netCrawl end
+                    if math.abs(netRunT - m.runTime) > 0.22 then m.runTime = netRunT end
+                    if math.abs(netCrawlT - m.crawlTime) > 0.22 then m.crawlTime = netCrawlT end
+                    if math.abs(netStateT - m.stateT) > 0.22 then m.stateT = netStateT end
+                end
+                if #mp >= 12 then
+                    m.target.x = tonumber(mp[10]) or m.target.x
+                    m.target.y = tonumber(mp[11]) or m.target.y
+                    m.target.z = tonumber(mp[12]) or m.target.z
+                end
+                if #mp >= 19 then
+                    local ms = CoopMod.getSurf(m.id)
+                    ms.mode = math.floor(tonumber(mp[13]) or 0)
+                    ms.nx = tonumber(mp[14]) or 0
+                    ms.ny = tonumber(mp[15]) or 1
+                    ms.nz = tonumber(mp[16]) or 0
+                    ms.fx = tonumber(mp[17]) or 0
+                    ms.fy = tonumber(mp[18]) or 0
+                    ms.fz = tonumber(mp[19]) or 1
+                end
+            end
+        end
+    end
+    local bIdx, bD = 1, math.huge
+    for i, m in self.monsters do
+        if m.pos.y > -5.0 then
+            local d = OPS.dist2(m.pos.x, m.pos.z, self.pos.x, self.pos.z) + math.abs(m.pos.y - self.pos.y) * 1.6
+            if d < bD then bD = d; bIdx = i end
+        end
+    end
+    if self.monsters[bIdx] ~= nil then
+        L3.syncActiveMonster(self, self.monsters[bIdx])
+    end
+
+    local newGlows: { any } = {}
+    if sec[5] ~= "" then
+        for _, gStr in string.split(sec[5], "~") do
+            local gp = string.split(gStr, ",")
+            if #gp >= 6 then
+                newGlows[#newGlows + 1] = {
+                    pos = v3(tonumber(gp[1]) or 0, tonumber(gp[2]) or 0, tonumber(gp[3]) or 0),
+                    vel = v3(0, 0, 0),
+                    rot = v3(tonumber(gp[4]) or 0, tonumber(gp[5]) or 0, 0),
+                    spin = v3(0, 0, 0),
+                    life = tonumber(gp[6]) or 1, maxLife = 20.0, bounced = true,
+                }
+            end
+        end
+    end
+    self.liveGlows = newGlows
+
+    local sp = string.split(sec[6], ",")
+    if #sp >= 7 then
+        local sSeq = math.floor(tonumber(sp[1]) or 0)
+        if sSeq ~= self.lastSfxSeq then
+            self.lastSfxSeq = sSeq
+            local sNm = sp[2]
+            if sNm ~= "" then
+                OPS.sfxAt(self, sNm, tonumber(sp[3]) or 0, tonumber(sp[5]) or 0, tonumber(sp[6]) or 12, tonumber(sp[7]) or 0.5, tonumber(sp[4]) or 0)
+            end
+        end
+    end
+
+    CoopMod.syncVisualsFromFlags(self)
+    if startedPlay then
+        self.phase = PHASE.play
+    elseif newPhase == PHASE.dead and prevPhase ~= PHASE.dead then
+        self.phase = PHASE.dead
+        self.deadT = 0
+        if self.deathVictim == CoopMod.myId(self) then
+            local km = self.monsters[self.killerIdx] or self.monsters[1]
+            if km ~= nil then OPS.alignLocalDeathCam(self, km.pos) end
+        end
+        OPS.stopAll(self)
+    else
+        self.phase = newPhase
+    end
 end
 
 function CoopMod.applyIncoming(self: any, raw: string)
@@ -1163,7 +1405,6 @@ function CoopMod.applyIncoming(self: any, raw: string)
         return
     end
     local PHASE = OPS.PHASE
-    local L3 = OPS.L3
     local tag = string.sub(raw, 1, 2)
     local p3 = string.sub(raw, 1, 3)
     local p4 = string.sub(raw, 1, 4)
@@ -1247,6 +1488,10 @@ function CoopMod.applyIncoming(self: any, raw: string)
         end
         gp.sprinting = (tonumber(f[13]) or 0) > 0.5
         gp.noiseLevel = tonumber(f[14]) or 0
+        if gp.noiseLevel > 0.52 and not gp.downed and gp.walkAmp <= 0.25 and (self.time - (gp.lastVoiceAt or -9)) >= 0.65 then
+            gp.lastVoiceAt = self.time
+            OPS.loudSound(self, gp.pos.x, gp.pos.z, if gp.hidden then 9.5 else 18.0, gp.pos.y)
+        end
         for i, cl in self.closets do
             if gp.hidden and gp.hiddenSlot == i and (cl.occupiedBy == 0 or cl.occupiedBy == guestSlot) then
                 cl.occupiedBy = guestSlot
@@ -1267,6 +1512,17 @@ function CoopMod.applyIncoming(self: any, raw: string)
         if aSeq ~= gp.lastActSeq then
             gp.lastActSeq = aSeq
             OPS.interactPlayer(self, guestSlot, gp.pos.x, gp.pos.y, gp.pos.z, gp.yaw, true)
+        end
+        if #f >= 23 then
+            local cSeq = math.floor(tonumber(f[23]) or 0)
+            if cSeq ~= (gp.lastCodeSeq or 0) then
+                gp.lastCodeSeq = cSeq
+                if not self.puz.safeCodeOk then
+                    self.puz.safeCodeOk = true
+                    CoopMod.statBump(self, guestSlot, "tasks", 1)
+                    OPS.playWorldSfx(self, "exitBuzzer", self.cfg.safePos.x, FLOOR_H, self.cfg.safePos.z, 22, 0.45)
+                end
+            end
         end
         local dSeq = math.floor(tonumber(f[16]) or 0)
         if dSeq ~= gp.lastDropSeq then
@@ -1290,9 +1546,13 @@ function CoopMod.applyIncoming(self: any, raw: string)
         if #sec < 6 then return end
         local h = string.split(sec[2], ";")
         if #h < 33 then return end
-        if not self.coopMode then
+        local netPreset = if #h >= 43 then math.clamp(math.floor(tonumber(h[43]) or 1), 1, 3) else (self.mapPreset or 1)
+        if not self.coopMode or netPreset ~= (self.builtMapPreset or 1) then
+            self.mapPreset = netPreset
             self.coopMode = true
             OPS.rebuildMaze(self, true)
+        else
+            self.mapPreset = netPreset
         end
         local newPhase = math.floor(tonumber(h[1]) or PHASE.menu)
         local prevPhase = self.phase
@@ -1382,6 +1642,46 @@ function CoopMod.applyIncoming(self: any, raw: string)
         end
         if #h >= 38 then
             pHost.name = safePlayerName(h[38], "HOST")
+        end
+        if #h >= 42 then
+            local seedVal = math.floor(tonumber(h[39]) or self.runSeed or 1)
+            local modVal = math.floor(tonumber(h[40]) or 0)
+            self.runElapsed = tonumber(h[41]) or self.runElapsed or 0
+            self.runWipes = math.floor(tonumber(h[42]) or self.runWipes or 0)
+            if seedVal ~= self.runSeed then
+                self.runSeed = seedVal
+                CoopMod.randomizeItems(self)
+                CoopMod.refreshNotesAndCode(self)
+            end
+            self.modMask = modVal
+        end
+        if #sec >= 9 and sec[9] ~= "" then
+            local rp = string.split(sec[9], ";")
+            if #rp >= 10 then
+                if self.raid == nil then CoopMod.initRaidState(self) end
+                local r = self.raid
+                r.step = math.floor(tonumber(rp[1]) or 0)
+                r.len = math.floor(tonumber(rp[2]) or 2)
+                r.seq = { math.floor(tonumber(rp[3]) or 1), math.floor(tonumber(rp[4]) or 2), math.floor(tonumber(rp[5]) or 3) }
+                r.stepT = tonumber(rp[6]) or 0
+                r.shiftT = tonumber(rp[7]) or 0
+                r.failT = tonumber(rp[8]) or 0
+                r.failWho = rp[9] or ""
+                r.window = tonumber(rp[10]) or 5.0
+            end
+        end
+        if #sec >= 8 and sec[8] ~= "" then
+            local sp = string.split(sec[8], "#")
+            if #sp >= 4 then
+                self.summaryGrade = sp[1] or ""
+                self.summaryMode = sp[2] or ""
+                self.summaryMods = sp[3] or ""
+                if sp[4] ~= "" then
+                    self.summarySuperlatives = string.split(sp[4], "^")
+                else
+                    self.summarySuperlatives = {}
+                end
+            end
         end
         for pid = 2, 4 do
             if pid ~= myId then
@@ -1502,113 +1802,7 @@ function CoopMod.applyIncoming(self: any, raw: string)
             end
         end
 
-        local mList = string.split(sec[4], "~")
-        for i, mStr in mList do
-            local m = self.monsters[i]
-            if m ~= nil then
-                local mp = string.split(mStr, ",")
-                if #mp >= 8 then
-                    local tx = tonumber(mp[1]) or m.pos.x
-                    local ty = tonumber(mp[2]) or m.pos.y
-                    local tz = tonumber(mp[3]) or m.pos.z
-                    local tyaw = tonumber(mp[4]) or m.headYaw
-                    local newState = math.floor(tonumber(mp[5]) or m.state)
-                    local stateChanged = newState ~= m.state or startedPlay
-                    local jumpDist = OPS.dist2(m.pos.x, m.pos.z, tx, tz) + math.abs(m.pos.y - ty)
-                    local gt = CoopMod.getGuestNet(m.id)
-                    gt.x, gt.y, gt.z, gt.yaw, gt.ok = tx, ty, tz, tyaw, true
-                    if startedPlay or jumpDist > 3.5 then
-                        m.pos.x, m.pos.y, m.pos.z = tx, ty, tz
-                        m.headYaw = tyaw
-                    end
-                    m.state = newState
-                    local netCrawl = tonumber(mp[6]) or m.animCrawl
-                    local netRunT = tonumber(mp[7]) or m.runTime
-                    local netCrawlT = tonumber(mp[8]) or m.crawlTime
-                    local netStateT = tonumber(mp[9]) or m.stateT
-                    if stateChanged then
-                        m.animCrawl = netCrawl
-                        m.runTime = netRunT
-                        m.crawlTime = netCrawlT
-                        m.stateT = netStateT
-                    else
-                        if math.abs(netCrawl - m.animCrawl) > 0.25 then m.animCrawl = netCrawl end
-                        if math.abs(netRunT - m.runTime) > 0.22 then m.runTime = netRunT end
-                        if math.abs(netCrawlT - m.crawlTime) > 0.22 then m.crawlTime = netCrawlT end
-                        if math.abs(netStateT - m.stateT) > 0.22 then m.stateT = netStateT end
-                    end
-                    if #mp >= 12 then
-                        m.target.x = tonumber(mp[10]) or m.target.x
-                        m.target.y = tonumber(mp[11]) or m.target.y
-                        m.target.z = tonumber(mp[12]) or m.target.z
-                    end
-                    if #mp >= 19 then
-                        local ms = CoopMod.getSurf(m.id)
-                        ms.mode = math.floor(tonumber(mp[13]) or 0)
-                        ms.nx = tonumber(mp[14]) or 0
-                        ms.ny = tonumber(mp[15]) or 1
-                        ms.nz = tonumber(mp[16]) or 0
-                        ms.fx = tonumber(mp[17]) or 0
-                        ms.fy = tonumber(mp[18]) or 0
-                        ms.fz = tonumber(mp[19]) or 1
-                    end
-                end
-            end
-        end
-        local bIdx, bD = 1, math.huge
-        for i, m in self.monsters do
-            if m.pos.y > -5.0 then
-                local d = OPS.dist2(m.pos.x, m.pos.z, self.pos.x, self.pos.z) + math.abs(m.pos.y - self.pos.y) * 1.6
-                if d < bD then bD = d; bIdx = i end
-            end
-        end
-        if self.monsters[bIdx] ~= nil then
-            L3.syncActiveMonster(self, self.monsters[bIdx])
-        end
-
-        local newGlows: { any } = {}
-        if sec[5] ~= "" then
-            for _, gStr in string.split(sec[5], "~") do
-                local gp = string.split(gStr, ",")
-                if #gp >= 6 then
-                    newGlows[#newGlows + 1] = {
-                        pos = v3(tonumber(gp[1]) or 0, tonumber(gp[2]) or 0, tonumber(gp[3]) or 0),
-                        vel = v3(0, 0, 0),
-                        rot = v3(tonumber(gp[4]) or 0, tonumber(gp[5]) or 0, 0),
-                        spin = v3(0, 0, 0),
-                        life = tonumber(gp[6]) or 1, maxLife = 20.0, bounced = true,
-                    }
-                end
-            end
-        end
-        self.liveGlows = newGlows
-
-        local sp = string.split(sec[6], ",")
-        if #sp >= 7 then
-            local sSeq = math.floor(tonumber(sp[1]) or 0)
-            if sSeq ~= self.lastSfxSeq then
-                self.lastSfxSeq = sSeq
-                local sNm = sp[2]
-                if sNm ~= "" then
-                    OPS.sfxAt(self, sNm, tonumber(sp[3]) or 0, tonumber(sp[5]) or 0, tonumber(sp[6]) or 12, tonumber(sp[7]) or 0.5, tonumber(sp[4]) or 0)
-                end
-            end
-        end
-
-        CoopMod.syncVisualsFromFlags(self)
-        if startedPlay then
-            self.phase = PHASE.play
-        elseif newPhase == PHASE.dead and prevPhase ~= PHASE.dead then
-            self.phase = PHASE.dead
-            self.deadT = 0
-            if self.deathVictim == CoopMod.myId(self) then
-                local km = self.monsters[self.killerIdx] or self.monsters[1]
-                if km ~= nil then OPS.alignLocalDeathCam(self, km.pos) end
-            end
-            OPS.stopAll(self)
-        else
-            self.phase = newPhase
-        end
+        applyHostSnapshotTail(self, sec, startedPlay, newPhase, prevPhase)
     end
 end
 
@@ -1655,7 +1849,7 @@ function CoopMod.isSwitchActive(self: any, tVal: number): boolean
     return tVal > 0 and (self.time - tVal) < SYNC_SW_WINDOW
 end
 
-function CoopMod.stepDualSwitches(self: any, _dt: number)
+function CoopMod.stepDualSwitches(self: any, dt: number)
     local function syncLeds(swArr: { number }, prefix: string, lockedDone: boolean)
         for k = 1, 2 do
             local active = lockedDone or CoopMod.isSwitchActive(self, swArr[k])
@@ -1671,7 +1865,7 @@ function CoopMod.stepDualSwitches(self: any, _dt: number)
         end
     end
     if self.cfg.coop then
-        syncLeds(self.swStair, "swStairLed", self.puz.swStairDone)
+        RaidMod.stepRaid(self, dt)
         syncLeds(self.swEscape, "swEscLed", self.puz.swEscapeDone)
         syncLeds(self.swExit, "swExitLed", self.puz.l3ExitOpen)
     end
@@ -1826,10 +2020,11 @@ function CoopMod.stepMonsterPatrolPeek(self: any, dt: number, m: any)
             end
         end
     end
-    m.peekCd = 13 + math.random() * 11
+    m.peekCd = (13 + math.random() * 11) * (if CoopMod.hasMod(self, CoopMod.MOD_PARANOID) then 0.5 else 1.0)
     if bestCli > 0 then
         local cl = self.closets[bestCli]
-        local chance = if cl.occupiedBy ~= 0 then 0.72 else 0.28
+        local chance = if cl.occupiedBy ~= 0 then (if CoopMod.hasMod(self, CoopMod.MOD_PARANOID) then 0.90 else 0.72)
+            else (if CoopMod.hasMod(self, CoopMod.MOD_PARANOID) then 0.52 else 0.28)
         if math.random() < chance then
             m.watchSlot = bestCli
             m.watchHostile = false
@@ -1858,11 +2053,11 @@ function CoopMod.getActionSpec(self: any, actorId: number, px: number, py: numbe
                 return "breaker", 0.48, i, br.pos.x, br.pos.y, br.pos.z
             end
         end
-        if cfg.coop and self.doorUnlocked and not self.puz.swStairDone then
-            for k = 1, 2 do
-                local sp = cfg.swStair[k]
-                if sp ~= nil and dist2(px, pz, sp.x, sp.z) < 1.85 and not CoopMod.isSwitchActive(self, self.swStair[k]) then
-                    return "push", 0.44, k, sp.x, sp.y, sp.z
+        if cfg.coop and self.doorUnlocked and not self.puz.swStairDone and cfg.raidBtns ~= nil then
+            for k = 1, 4 do
+                local bp = cfg.raidBtns[k]
+                if bp ~= nil and dist2(px, pz, bp.x, bp.z) < 1.85 then
+                    return "push", 0.36, k, bp.x, bp.y, bp.z
                 end
             end
         end
@@ -1888,7 +2083,7 @@ function CoopMod.getActionSpec(self: any, actorId: number, px: number, py: numbe
         return "crowbar", 0.80, 1, clp.x, FLOOR_H + 1.1, clp.z
     end
     local sfp = cfg.safePos
-    if pfl == 2 and not self.puz.safeOpen and held == 5 and dist2(px, pz, sfp.x, sfp.z) < 1.9 then
+    if pfl == 2 and not self.puz.safeOpen and self.puz.safeCodeOk and held == 5 and dist2(px, pz, sfp.x, sfp.z) < 1.9 then
         return "key", 0.58, 0, sfp.x, sfp.y, sfp.z
     end
     if cfg.coop and pfl == 2 and not self.puz.swEscapeDone and pz < cfg.f2SplitZ and escapeLocksCleared(self) == 4 then
@@ -2063,33 +2258,39 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
     if pfl == 1 then
         for _, br in self.breakers do
             if not br.on and dist2(px, pz, br.pos.x, br.pos.z) < 1.65 then
-                if act then flipBreaker(self, br) end
+                if act then
+                    flipBreaker(self, br)
+                    CoopMod.statBump(self, actorId, "breakers", 1)
+                end
                 return "[E] FLIP BREAKER", "green"
             end
         end
     end
 
-    -- 1b. Co-op Dual Stairwell Override Switches
-    if cfg.coop and pfl == 1 and self.doorUnlocked and not self.puz.swStairDone then
-        for k = 1, 2 do
-            local sp = cfg.swStair[k]
-            if sp ~= nil and dist2(px, pz, sp.x, sp.z) < 1.85 then
-                if not CoopMod.isSwitchActive(self, self.swStair[k]) then
-                    if act then
-                        self.swStair[k] = self.time
-                        OPS.playWorldSfx(self, "breakerClunk", sp.x, sp.y, sp.z, 18, 0.8)
-                        loudSound(self, sp.x, sp.z, 24, 0)
-                        if CoopMod.isSwitchActive(self, self.swStair[1]) and CoopMod.isSwitchActive(self, self.swStair[2]) then
-                            self.puz.swStairDone = true
-                            OPS.playWorldSfx(self, "exitBuzzer", cfg.doorPos.x, 0, cfg.doorPos.z, 55, 0.65)
-                        end
-                    end
-                    return string.format("[E] PULL STAIR OVERRIDE %d/2", if CoopMod.isSwitchActive(self, self.swStair[3 - k]) then 2 else 1), "green"
-                else
-                    return "HOLDING SWITCH — PARTNER PULL OTHER!", "grey"
+    -- 1b. Co-op Floor 1 Rolling Raid Override Buttons (#1-#4)
+    if cfg.coop and pfl == 1 and self.doorUnlocked and not self.puz.swStairDone and cfg.raidBtns ~= nil then
+        for k = 1, 4 do
+            local bp = cfg.raidBtns[k]
+            if bp ~= nil and dist2(px, pz, bp.x, bp.z) < 1.85 then
+                if act then
+                    CoopMod.pressRaidButton(self, actorId, k, px, py, pz)
                 end
+                local r: any = self.raid
+                if r ~= nil and (r.step or 0) > 0 then
+                    return string.format("[E] PRESS BUTTON #%d  (STEP %d/%d)", k, math.floor(tonumber(r.step) or 0) + 1, math.floor(tonumber(r.len) or 2)), "green"
+                end
+                return string.format("[E] PRESS OVERRIDE #%d", k), "green"
             end
         end
+    end
+    local rmp = cfg.raidMonitor
+    if cfg.coop and pfl == 1 and rmp ~= nil and dist2(px, pz, rmp.x, rmp.z) < 2.2 then
+        if not self.doorUnlocked then
+            return string.format("SECURITY MONITOR OFFLINE (%d/%d BREAKERS)", self.breakersOn, cfg.breakerGoal), "red"
+        elseif self.puz.swStairDone then
+            return "STAIRWELL OVERRIDE COMPLETE", "green"
+        end
+        return "SECURITY MONITOR ACTIVE — CALL NUMBERS FOR TEAM!", "green"
     end
 
     -- 2. Floor 1 Breaker Door -> Connecting Stairwell
@@ -2097,7 +2298,7 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
     if pfl == 1 and not self.doorOpen and dist2(px, pz, dp.x, dp.z) < 2.1 then
         if self.doorUnlocked then
             if cfg.coop and not self.puz.swStairDone then
-                return "NEEDS 2-MAN STAIR OVERRIDE LEVERS", "red"
+                return "NEEDS FLOOR 1 MONITOR OVERRIDE SEQUENCE", "red"
             end
             if act then
                 self.doorOpen = true
@@ -2117,6 +2318,7 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
             if held == 1 then
                 if act then
                     self.puz.fuseCoverOpen = true
+                    CoopMod.statBump(self, actorId, "tasks", 1)
                     shrinkTagged(self, "fuseCover", false)
                     OPS.playWorldSfx(self, "breakerClunk", fb.x, FLOOR_H, fb.z, 12, 0.4)
                 end
@@ -2127,6 +2329,7 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
             if held == 3 then
                 if act then
                     self.puz.fuseInserted = true
+                    CoopMod.statBump(self, actorId, "tasks", 1)
                     for _, it in self.items do
                         if it.id == 3 then it.heldBy = -1 end
                     end
@@ -2153,6 +2356,7 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
         if held == 2 then
             if act then
                 self.puz.workshopUnlocked = true
+                CoopMod.statBump(self, actorId, "tasks", 1)
                 shrinkTagged(self, "wsChain", false)
                 shrinkTagged(self, "wsDoor", false)
                 OPS.playWorldSfx(self, "breakerClunk", ws.x, FLOOR_H, ws.z, 18, 0.65)
@@ -2169,6 +2373,7 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
         if held == 4 then
             if act then
                 self.puz.closetOpen = true
+                CoopMod.statBump(self, actorId, "tasks", 1)
                 shrinkTagged(self, "closetPlank", true)
                 OPS.playWorldSfx(self, "crunch", clp.x, FLOOR_H, clp.z, 18, 0.55)
                 loudSound(self, clp.x, clp.z, 20, FLOOR_H)
@@ -2178,12 +2383,21 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
         return "BOARDED CLOSET (NEEDS CROWBAR)", "red"
     end
 
-    -- 6. Floor 2 Iron Safe
+    -- 6. Floor 2 Iron Safe (requires 4-digit Split Code + Safe Key)
     local sfp = cfg.safePos
     if pfl == 2 and not self.puz.safeOpen and dist2(px, pz, sfp.x, sfp.z) < 1.9 then
+        if not self.puz.safeCodeOk then
+            if act and actorId == CoopMod.myId(self) then
+                self.keypadOpen = true
+                self.keypadBuf = ""
+                self.keypadErrT = 0
+            end
+            return "[E] ENTER 4-DIGIT SAFE CODE", "green"
+        end
         if held == 5 then
             if act then
                 self.puz.safeOpen = true
+                CoopMod.statBump(self, actorId, "tasks", 1)
                 for _, it in self.items do
                     if it.id == 5 then it.heldBy = -1 end
                 end
@@ -2193,7 +2407,7 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
             end
             return "[E] UNLOCK IRON SAFE (SAFE KEY)", "green"
         end
-        return "IRON SAFE LOCKED (NEEDS SAFE KEY)", "red"
+        return "CODE ACCEPTED — NEEDS SAFE KEY", "red"
     end
 
     -- 6b. Co-op Dual Escape Door Relays
@@ -2228,6 +2442,7 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
         if not self.puz.escapeChainCut and held == 2 then
             if act then
                 self.puz.escapeChainCut = true
+                CoopMod.statBump(self, actorId, "tasks", 1)
                 shrinkTagged(self, "escapeChain", false)
                 OPS.playWorldSfx(self, "breakerClunk", ep.x, FLOOR_H, ep.z, 18, 0.6)
                 loudSound(self, ep.x, ep.z, 20, FLOOR_H)
@@ -2236,6 +2451,7 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
         elseif not self.puz.escapePlanksRemoved and held == 4 then
             if act then
                 self.puz.escapePlanksRemoved = true
+                CoopMod.statBump(self, actorId, "tasks", 1)
                 shrinkTagged(self, "escapePlank", false)
                 OPS.playWorldSfx(self, "crunch", ep.x, FLOOR_H, ep.z, 18, 0.55)
                 loudSound(self, ep.x, ep.z, 20, FLOOR_H)
@@ -2244,6 +2460,7 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
         elseif not self.puz.deadboltUnlocked and held == 6 then
             if act then
                 self.puz.deadboltUnlocked = true
+                CoopMod.statBump(self, actorId, "tasks", 1)
                 for _, it in self.items do
                     if it.id == 6 then it.heldBy = -1 end
                 end
@@ -2279,6 +2496,7 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
             if held == 7 then
                 if act then
                     self.puz.l3UtilityOpen = true
+                    CoopMod.statBump(self, actorId, "tasks", 1)
                     for _, it in self.items do
                         if it.id == 7 then it.heldBy = -1 end
                     end
@@ -2294,6 +2512,7 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
             if held == 2 then
                 if act then
                     self.puz.l3CageOpen = true
+                    CoopMod.statBump(self, actorId, "tasks", 1)
                     shrinkTagged(self, "l3CageDoor", false)
                     OPS.playWorldSfx(self, "breakerClunk", cp.x, FLOOR_H, cp.z, 18, 0.65)
                     loudSound(self, cp.x, cp.z, 22, FLOOR_H)
@@ -2306,6 +2525,7 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
             if held == 1 then
                 if act then
                     self.puz.l3VentOpen = true
+                    CoopMod.statBump(self, actorId, "tasks", 1)
                     shrinkTagged(self, "l3VentDoor", false)
                     OPS.playWorldSfx(self, "breakerClunk", vp.x, FLOOR_H, vp.z, 16, 0.55)
                     loudSound(self, vp.x, vp.z, 18, FLOOR_H)
@@ -2318,6 +2538,7 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
             if held == 8 then
                 if act then
                     self.puz.l3HatchOpen = true
+                    CoopMod.statBump(self, actorId, "tasks", 1)
                     for _, it in self.items do
                         if it.id == 8 then it.heldBy = -1 end
                     end
@@ -2383,6 +2604,7 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
                 if act then
                     kc.taken = true
                     self.keycardsHeld += 1
+                    CoopMod.statBump(self, actorId, "tasks", 1)
                     if actorId == 1 then OPS.triggerGrab(self) end
                     OPS.playWorldSfx(self, "flashClick", kc.pos.x, FLOOR_H, kc.pos.z, 8, 0.7)
                     local ledTag = "l3ExitLed" .. tostring(self.keycardsHeld)
@@ -2434,7 +2656,20 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
         end
     end
 
-    -- 9. Closeable Floor 2 Interior Wooden Doors
+    -- 9. Readable Books, Ledgers & Wall Notes
+    if self.notes ~= nil then
+        for _, nt in self.notes do
+            if nt.floor == pfl and dist2(px, pz, nt.x, nt.z) < 1.85 then
+                if act and actorId == CoopMod.myId(self) then
+                    self.inspectNote = nt
+                    OPS.sfxAt(self, "flashClick", self.pos.x, self.pos.z, 4, 0.25, self.pos.y)
+                end
+                return "[E] READ " .. nt.kind, "grey"
+            end
+        end
+    end
+
+    -- 10. Closeable Floor 2 Interior Wooden Doors
     if pfl == 2 then
         for _, dr in self.intDoors do
             if dist2(px, pz, dr.pos.x, dr.pos.z) < 1.9 then
@@ -2452,6 +2687,8 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
     return "", ""
 end
 
+-- Overlays & keypad UI logic live in raid_mod.luau
+
 function CoopMod.hideOrPrompt(self: any, actorId: number, px: number, py: number, pz: number, act: boolean): (string, string)
     if self.phase ~= OPS.PHASE.play or self.downed then
         return "", ""
@@ -2463,6 +2700,14 @@ function CoopMod.hideOrPrompt(self: any, actorId: number, px: number, py: number
     local nearHideSpot, doHide, sfxAt = OPS.nearHideSpot, OPS.doHide, OPS.sfxAt
     for i, cl in self.closets do
         if nearHideSpot(px, py, pz, cl) then
+            if cl.kind == "bench" and CoopMod.hasMod(self, CoopMod.MOD_NO_TABLES) then
+                if act then
+                    sfxAt(self, "breakerClunk", cl.pos.x, cl.pos.z, 8, 0.35, cl.pos.y)
+                    self.netWarnText = "UNSAFE — LOCKERS ONLY MODIFIER ACTIVE"
+                    self.netWarnT = 1.8
+                end
+                return "UNSAFE (LOCKERS ONLY MODIFIER)", "red"
+            end
             if self.coopMode and cl.occupiedBy ~= 0 and cl.occupiedBy ~= actorId then
                 if act then
                     sfxAt(self, "breakerClunk", cl.pos.x, cl.pos.z, 8, 0.35, cl.pos.y)
@@ -2957,6 +3202,7 @@ function CoopMod.evalRemoteStimAll(self: any, evalFn: any, tPos: any, pd: number
         local sc = if hearR or lrR > 0 then (30 - pdR - penR) else -100
         if sc > bestScore or (self.mstate == OPS.MSTATE.hunt and self.mstateT > 8.0 and pdR < pd * 0.85 and (hearR or lrR > 0)) then
             bestScore = sc
+            self.lastStimPid = rp.id
             tPos, pd, hearingFast = rp.pos, pdR, hearR
             lightRate, ltx, ltz, directAggro = lrR, lxR, lzR, dirR
         end
@@ -3311,7 +3557,7 @@ function CoopMod.stepMonsterSurface(self: any, dt: number, m: any, pd: number, n
     local fl = if ms.mode == 0 then OPS.floorForY(self.mpos.y) else (ms.fl or OPS.floorForY(self.mpos.y))
     local flBase = if fl == 2 then FLOOR_H else 0
     local ceilY = flBase + WALLH - 0.04
-    local nmMult = if self.nightmare then 1.15 else 1.0
+    local nmMult = (if self.nightmare then 1.15 else 1.0) * (if CoopMod.hasMod(self, CoopMod.MOD_PARANOID) then 1.12 else 1.0)
     local st = self.mstate
     local wantDown = (st == OPS.MSTATE.peek) or nmLockHunt or inStairZone(self, self.mpos.x, self.mpos.z)
 
@@ -3644,7 +3890,11 @@ function CoopMod.applyLevelUnlocks(self: any, level: number, openStairDoor: bool
         self.doorOpen = true
         OPS.shrinkTagged(self, "door", false)
         for _, b in self.boxes do
-            if b.tag == "swStairLed1" or b.tag == "swStairLed2" then b.flag = 1 end
+            if string.sub(b.tag, 1, 7) == "raidLed" or b.tag == "swStairLed1" or b.tag == "swStairLed2" then
+                b.flag = 1
+            elseif b.tag == "raidMonScr" then
+                b.flag = 3
+            end
         end
     end
     if level < 3 then return end
@@ -3653,6 +3903,7 @@ function CoopMod.applyLevelUnlocks(self: any, level: number, openStairDoor: bool
     self.puz.fuseInserted = true
     self.puz.workshopUnlocked = true
     self.puz.closetOpen = true
+    self.puz.safeCodeOk = true
     self.puz.safeOpen = true
     self.puz.escapeChainCut = true
     self.puz.escapePlanksRemoved = true
@@ -4225,6 +4476,7 @@ function CoopMod.populatePreviewAndTags(self: any, AnimMod: any, drawRemotes: { 
             end
         end
     end
+    RaidMod.pushWorldTags(self, eye, pushTag)
 end
 
 return CoopMod

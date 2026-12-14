@@ -34,10 +34,23 @@ local function drawFloatingNames(self: any, renderer: Renderer)
     end
 end
 
+local btnIdleFill = Paint.with({ color = Color.rgba(22, 24, 28, 232), style = 'fill' })
+local btnHoverFill = Paint.with({ color = Color.rgba(46, 48, 54, 245), style = 'fill' })
+local btnGreenFill = Paint.with({ color = Color.rgba(26, 48, 30, 238), style = 'fill' })
+local btnRedFill = Paint.with({ color = Color.rgba(62, 18, 18, 240), style = 'fill' })
+local btnBorderIdle = Paint.with({ color = Color.rgb(92, 90, 84), style = 'fill' })
+local btnBorderHover = Paint.with({ color = Color.rgb(225, 210, 155), style = 'fill' })
+local btnBorderGreen = Paint.with({ color = Color.rgb(120, 220, 120), style = 'fill' })
+local btnBorderRed = Paint.with({ color = Color.rgb(210, 65, 52), style = 'fill' })
+local sliderTrackFill = Paint.with({ color = Color.rgba(34, 36, 42, 245), style = 'fill' })
+local sliderValFill = Paint.with({ color = Color.rgb(195, 178, 125), style = 'fill' })
+local sliderKnobFill = Paint.with({ color = Color.rgb(235, 226, 195), style = 'fill' })
+
 function UiMod.drawPlay(self: any, renderer: Renderer)
     local drawScene, dist2, rect = OPS.drawScene, OPS.dist2, OPS.rect
     local escapeLocksCleared, interactOrPrompt = OPS.escapeLocksCleared, OPS.interactOrPrompt
     local makeText, drawTextLeft, drawTextCentered, drawTextRight, clampN = OPS.makeText, OPS.drawTextLeft, OPS.drawTextCentered, OPS.drawTextRight, OPS.clampN
+    local coop = OPS.COOP
     drawScene(self, renderer)
     drawFloatingNames(self, renderer)
     local w, h = self.size.x, self.size.y
@@ -126,7 +139,7 @@ function UiMod.drawPlay(self: any, renderer: Renderer)
         local bIdx = clampN(self.breakersOn + 1, 1, #self.tBreakers)
         if self.cfg.coop then
             local bStr = if self.breakersOn >= self.cfg.breakerGoal
-                then "BREAKERS 6/6 — FLIP STAIR OVERRIDES"
+                then "BREAKERS 6/6 — CHECK SW MONITOR & BUTTONS #1-#4"
                 else string.format("BREAKERS %d/%d", self.breakersOn, self.cfg.breakerGoal)
             if bStr ~= self.tKeycardKey then
                 local bCol = if self.breakersOn >= self.cfg.breakerGoal then Color.rgb(120, 220, 120) else Color.rgb(170, 168, 158)
@@ -155,6 +168,81 @@ function UiMod.drawPlay(self: any, renderer: Renderer)
         renderer:modulateOpacity(a)
         drawTextCentered(self.tCpNotice, renderer, w / 2, 26)
         renderer:modulateOpacity(1)
+    end
+
+    -- Co-op Floor 1 Rolling Raid Monitor HUD (shown when near Control Monitor)
+    if coop ~= nil and coop.isRaidMonitorNear(self) then
+        local r = self.raid
+        if r ~= nil then
+            renderer:save()
+            rect(self.rect, w * 0.5 - 260, 82, 520, 134)
+            renderer:modulateOpacity(0.84)
+            renderer:drawPath(self.rect, self.overlay)
+            renderer:restore()
+            drawTextCentered(makeText(self, "SECURITY OVERRIDE TERMINAL", 22, Color.rgb(135, 225, 165)), renderer, w * 0.5, 96)
+            if not self.doorUnlocked then
+                drawTextCentered(makeText(self, string.format("OFFLINE — NEED %d/%d BREAKERS FIRST", self.breakersOn, self.cfg.breakerGoal), 24, Color.rgb(220, 85, 70)), renderer, w * 0.5, 136)
+            elseif self.puz.swStairDone then
+                drawTextCentered(makeText(self, "SEQUENCE COMPLETE — STAIR DOOR UNLOCKED", 24, Color.rgb(120, 230, 130)), renderer, w * 0.5, 136)
+            elseif r.failT > 0 then
+                drawTextCentered(makeText(self, "ALARM TRIPPED! RESETTING SEQUENCE...", 28, Color.rgb(235, 75, 65)), renderer, w * 0.5, 136)
+                drawTextCentered(makeText(self, string.format("NEW TARGET COMING IN %.1fs", r.failT), 20, Color.rgb(225, 175, 155)), renderer, w * 0.5, 174)
+            else
+                local curTarget = (r.seq and r.seq[r.step + 1]) or 1
+                local header = string.format("PRESS NOW:  [ #%d ]   (STEP %d/%d)", curTarget, r.step + 1, r.len)
+                drawTextCentered(makeText(self, header, 32, Color.rgb(245, 232, 135)), renderer, w * 0.5, 134)
+                local aliveN: number = math.max(1, tonumber(OPS.countAlivePlayers(self)) or 1)
+                local shiftSec: number = math.max(0, tonumber(r.shiftT) or 0)
+                local winSec: number = tonumber(r.window) or 5
+                local stepSec: number = math.max(0, tonumber(r.stepT) or 0)
+                local sub = if r.step == 0
+                    then string.format("ROLLING IN %.1fs  |  STEP WINDOW: %.0fs  |  %dP", shiftSec, winSec, aliveN)
+                    else string.format("HURRY! NEXT PRESS WITHIN: %.1fs", stepSec)
+                local sCol = if r.step > 0 and r.stepT < 2.2 then Color.rgb(235, 90, 75) else Color.rgb(175, 215, 180)
+                drawTextCentered(makeText(self, sub, 21, sCol), renderer, w * 0.5, 176)
+            end
+        end
+    end
+
+    -- Note Inspection Overlay & Safe 4-Digit Keypad Overlay
+    if self.inspectNote ~= nil then
+        local nt = self.inspectNote
+        renderer:save()
+        rect(self.blackRect, w * 0.5 - 360, h * 0.24, 720, 260)
+        renderer:modulateOpacity(0.90)
+        renderer:drawPath(self.blackRect, self.overlay)
+        renderer:restore()
+        drawTextCentered(makeText(self, nt.title or nt.kind, 30, Color.rgb(242, 222, 156)), renderer, w * 0.5, h * 0.28)
+        for li, line in (nt.lines or {}) do
+            drawTextCentered(makeText(self, line, 23, Color.rgb(224, 220, 206)), renderer, w * 0.5, h * 0.34 + (li - 1) * 34)
+        end
+        drawTextCentered(makeText(self, "[E / ESC / MOVE] CLOSE", 20, Color.rgb(155, 152, 140)), renderer, w * 0.5, h * 0.55)
+    elseif self.keypadOpen and coop ~= nil then
+        local buf = self.keypadBuf or ""
+        local disp = ""
+        for di = 1, 4 do
+            disp ..= (if di <= #buf then string.sub(buf, di, di) else "_") .. (if di < 4 then "  " else "")
+        end
+        renderer:save()
+        rect(self.blackRect, w * 0.5 - 155, h * 0.27, 310, 390)
+        renderer:modulateOpacity(0.92)
+        renderer:drawPath(self.blackRect, self.overlay)
+        renderer:restore()
+        drawTextCentered(makeText(self, "SAFE KEYPAD", 28, Color.rgb(235, 218, 155)), renderer, w * 0.5, h * 0.305)
+        if (self.keypadErrT or 0) > 0 then
+            drawTextCentered(makeText(self, "INVALID CODE", 24, Color.rgb(235, 78, 65)), renderer, w * 0.5, h * 0.37)
+        else
+            drawTextCentered(makeText(self, "[ " .. disp .. " ]", 34, Color.rgb(130, 230, 145)), renderer, w * 0.5, h * 0.37)
+        end
+        for _, kb in coop.keypadButtons(self) do
+            local col = if kb.id == "CLOSE" then Color.rgb(225, 120, 110) elseif kb.id == "CLR" then Color.rgb(225, 195, 120) else Color.rgb(225, 222, 205)
+            rect(self.rect, kb.x, kb.y, kb.w, kb.h)
+            renderer:drawPath(self.rect, btnBorderIdle)
+            rect(self.rect, kb.x + 2, kb.y + 2, kb.w - 4, kb.h - 4)
+            renderer:drawPath(self.rect, btnIdleFill)
+            drawTextCentered(makeText(self, kb.id, if #kb.id > 1 then 19 else 26, col), renderer, kb.x + kb.w * 0.5, kb.y + kb.h * 0.52)
+        end
+        drawTextCentered(makeText(self, "TYPE [0-9] OR CLICK  |  [ESC] CANCEL", 18, Color.rgb(155, 152, 142)), renderer, w * 0.5, h * 0.855)
     end
 
     -- dynamic interaction [E] + dedicated cover [C] prompts, lower centre
@@ -208,12 +296,40 @@ function UiMod.drawPlay(self: any, renderer: Renderer)
         drawTextRight(self.tDropHint, renderer, w - 26, h - 36)
     end
 
-    -- stamina bar: only appears when it matters
+    -- stamina & optional battery bar (bottom-left)
+    if coop ~= nil and coop.hasMod(self, coop.MOD_BATTERY) then
+        local bat = clampN(self.battery or 100, 0, 100)
+        local bLabel = if self.batteryOut then "BATTERY RECHARGING" else string.format("BATTERY %d%%", math.floor(bat + 0.5))
+        local bCol = if self.batteryOut or bat < 22 then Color.rgb(225, 78, 65) else Color.rgb(185, 208, 145)
+        drawTextLeft(makeText(self, bLabel, 19, bCol), renderer, 26, h - 86)
+        rect(self.barBgRect, 26, h - 62, 160, 8)
+        renderer:drawPath(self.barBgRect, self.barBg)
+        rect(self.barFgRect, 28, h - 60, 156 * (bat / 100), 4)
+        renderer:drawPath(self.barFgRect, self.barFg)
+    end
     if self.sprinting or self.stamina < 99 then
         rect(self.barBgRect, 26, h - 44, 220, 10)
         renderer:drawPath(self.barBgRect, self.barBg)
         rect(self.barFgRect, 28, h - 42, 216 * (self.stamina / 100), 6)
         renderer:drawPath(self.barFgRect, self.barFg)
+    end
+    if coop ~= nil and coop.Voice ~= nil then
+        local vTxt, vLvl, vTone = coop.Voice.hudInfo(self)
+        if vTxt ~= "" then
+            local vy = h - 78
+            if coop.hasMod(self, coop.MOD_BATTERY) then vy -= 40 end
+            local vCol = if vTone >= 2 then Color.rgb(235, 92, 72)
+                elseif vTone == 1 then Color.rgb(125, 225, 145)
+                elseif vTone < 0 then Color.rgb(215, 110, 90)
+                else Color.rgb(155, 152, 142)
+            drawTextLeft(makeText(self, vTxt, 18, vCol), renderer, 26, vy)
+            if vLvl > 0.01 then
+                rect(self.barBgRect, 26, vy + 21, 120, 6)
+                renderer:drawPath(self.barBgRect, self.barBg)
+                rect(self.barFgRect, 27, vy + 22, 118 * clampN(vLvl, 0, 1), 4)
+                renderer:drawPath(self.barFgRect, self.barFg)
+            end
+        end
     end
 
     -- heartbeat vignette + directional edge pulse when it is close
@@ -260,18 +376,6 @@ function UiMod.drawPlay(self: any, renderer: Renderer)
     end
 end
 
-local btnIdleFill = Paint.with({ color = Color.rgba(22, 24, 28, 232), style = 'fill' })
-local btnHoverFill = Paint.with({ color = Color.rgba(46, 48, 54, 245), style = 'fill' })
-local btnGreenFill = Paint.with({ color = Color.rgba(26, 48, 30, 238), style = 'fill' })
-local btnRedFill = Paint.with({ color = Color.rgba(62, 18, 18, 240), style = 'fill' })
-local btnBorderIdle = Paint.with({ color = Color.rgb(92, 90, 84), style = 'fill' })
-local btnBorderHover = Paint.with({ color = Color.rgb(225, 210, 155), style = 'fill' })
-local btnBorderGreen = Paint.with({ color = Color.rgb(120, 220, 120), style = 'fill' })
-local btnBorderRed = Paint.with({ color = Color.rgb(210, 65, 52), style = 'fill' })
-local sliderTrackFill = Paint.with({ color = Color.rgba(34, 36, 42, 245), style = 'fill' })
-local sliderValFill = Paint.with({ color = Color.rgb(195, 178, 125), style = 'fill' })
-local sliderKnobFill = Paint.with({ color = Color.rgb(235, 226, 195), style = 'fill' })
-
 export type MenuBtn = {
     id: string,
     label: string,
@@ -312,17 +416,29 @@ function UiMod.sliders(self: any): { UiSlider }
     local sensNorm = clampN(((self.sensMult or 1.0) - 0.40) / 1.80, 0, 1)
     local volNorm = clampN(self.masterVol or 1.0, 0, 1)
     local briNorm = clampN(((self.brightness or 1.0) - 0.60) / 1.05, 0, 1)
+    local coop = OPS.COOP
+    local vMod = if coop ~= nil then coop.Voice else nil
+    local vVol = if vMod ~= nil then (vMod.voiceVol or 1.0) else 1.0
+    local mThr = if vMod ~= nil then (vMod.micThresh or 0.24) else 0.24
+    local vNorm = clampN(vVol / 1.50, 0, 1)
+    local tNorm = clampN((mThr - 0.10) / 0.65, 0, 1)
     return {
-        { id = "sens", label = "MOUSE SENSITIVITY", x = sx, y = h * 0.37, w = sw, h = sh, norm = sensNorm,
+        { id = "sens",       label = "MOUSE SENSITIVITY", x = sx, y = h * 0.25,  w = sw, h = sh, norm = sensNorm,
           valText = string.format("%.2fx", self.sensMult or 1.0) },
-        { id = "vol",  label = "MASTER VOLUME",     x = sx, y = h * 0.46, w = sw, h = sh, norm = volNorm,
+        { id = "vol",        label = "MASTER VOLUME",     x = sx, y = h * 0.325, w = sw, h = sh, norm = volNorm,
           valText = string.format("%d%%", math.floor((self.masterVol or 1.0) * 100 + 0.5)) },
-        { id = "bri",  label = "BRIGHTNESS",        x = sx, y = h * 0.55, w = sw, h = sh, norm = briNorm,
+        { id = "bri",        label = "BRIGHTNESS",        x = sx, y = h * 0.40,  w = sw, h = sh, norm = briNorm,
           valText = string.format("%.2fx", self.brightness or 1.0) },
+        { id = "voice_vol",  label = "PROXIMITY VOICE",   x = sx, y = h * 0.475, w = sw, h = sh, norm = vNorm,
+          valText = string.format("%d%%", math.floor(vVol * 100 + 0.5)) },
+        { id = "mic_thresh", label = "MIC SENSITIVITY",   x = sx, y = h * 0.55,  w = sw, h = sh, norm = tNorm,
+          valText = string.format("%d%%", math.floor(mThr * 100 + 0.5)) },
     }
 end
 
 function UiMod.applySliderX(self: any, id: string, px: number)
+    local coop = OPS.COOP
+    local vMod = if coop ~= nil then coop.Voice else nil
     for _, s in UiMod.sliders(self) do
         if s.id == id then
             local t = OPS.clampN((px - s.x) / s.w, 0, 1)
@@ -332,6 +448,10 @@ function UiMod.applySliderX(self: any, id: string, px: number)
                 self.masterVol = t
             elseif id == "bri" then
                 self.brightness = 0.60 + t * 1.05
+            elseif id == "voice_vol" and vMod ~= nil then
+                vMod.voiceVol = t * 1.50
+            elseif id == "mic_thresh" and vMod ~= nil then
+                vMod.micThresh = 0.10 + t * 0.65
             end
             return
         end
@@ -353,9 +473,12 @@ function UiMod.menuButtons(self: any): { MenuBtn }
     if self.phase == P.paused then
         if self.pauseSub == "settings" then
             local invLabel = "INVERT Y-AXIS: " .. (if self.invertY then "ON" else "OFF")
+            local coop = OPS.COOP
+            local micLab = if coop ~= nil and coop.Voice ~= nil then coop.Voice.modeLabel() else "MIC MODE: OPEN"
             return {
-                { id = "invert_y", label = invLabel, x = w * 0.5 - 150, y = h * 0.64, w = 300, h = 44, enabled = true, ready = self.invertY == true, danger = false },
-                { id = "sub_back", label = "BACK",   x = w * 0.5 - 110, y = h * 0.76, w = 220, h = 48, enabled = true, ready = false, danger = false },
+                { id = "invert_y", label = invLabel, x = w * 0.5 - 310, y = h * 0.645, w = 295, h = 44, enabled = true, ready = self.invertY == true, danger = false },
+                { id = "mic_mode", label = micLab,   x = w * 0.5 + 15,  y = h * 0.645, w = 295, h = 44, enabled = true, ready = false, danger = false },
+                { id = "sub_back", label = "BACK",   x = w * 0.5 - 110, y = h * 0.77,  w = 220, h = 48, enabled = true, ready = false, danger = false },
             }
         elseif self.pauseSub == "controls" then
             return {
@@ -366,7 +489,8 @@ function UiMod.menuButtons(self: any): { MenuBtn }
             local bx = w * 0.5 - bw * 0.5
             local sy = h * 0.34
             local canRestart = self.netRole ~= "guest"
-            local rLabel = if self.checkpointLevel >= 2 and not self.nightmare then "RESTART CHECKPOINT" else "RESTART RUN"
+            local noCp = OPS.COOP ~= nil and OPS.COOP.noCheckpoints(self)
+            local rLabel = if self.checkpointLevel >= 2 and not noCp then "RESTART CHECKPOINT" else "RESTART RUN"
             return {
                 { id = "resume",     label = "RESUME",     x = bx, y = sy,           w = bw, h = bh, enabled = true,       ready = true,  danger = false },
                 { id = "controls",   label = "CONTROLS",   x = bx, y = sy + 54,      w = bw, h = bh, enabled = true,       ready = false, danger = false },
@@ -410,37 +534,73 @@ function UiMod.menuButtons(self: any): { MenuBtn }
         btns[#btns + 1] = { id = "sub_back", label = "SAVE & BACK", x = px, y = h * 0.72, w = 240, h = 48, enabled = true, ready = false, danger = false }
         return btns
     end
+    if self.menuSub == "modifiers" then
+        local coop = OPS.COOP
+        local list = if coop ~= nil then coop.MOD_LIST else {}
+        local btns: { MenuBtn } = {}
+        local sy = h * 0.28
+        for i, md in list do
+            local on = coop ~= nil and coop.hasMod(self, md.bit)
+            btns[#btns + 1] = {
+                id = "mod_" .. tostring(md.bit),
+                label = (if on then "[ON]  " else "[OFF] ") .. md.name,
+                x = w * 0.5 - 390,
+                y = sy + (i - 1) * 56,
+                w = 290,
+                h = 44,
+                enabled = true,
+                ready = on,
+                danger = false,
+            }
+        end
+        local mapLab = if coop ~= nil then coop.mapMenuLabel(self) else "MAP: AUTO (SECTOR A)"
+        btns[#btns + 1] = { id = "cycle_map", label = mapLab, x = w * 0.5 - 390, y = sy + #list * 56 + 6, w = 290, h = 44, enabled = true, ready = false, danger = false }
+        btns[#btns + 1] = { id = "sub_back", label = "BACK", x = w * 0.5 - 110, y = h * 0.78, w = 220, h = 48, enabled = true, ready = false, danger = false }
+        return btns
+    end
     if self.menuSub == "settings" then
         local invLabel = "INVERT Y-AXIS: " .. (if self.invertY then "ON" else "OFF")
+        local coop = OPS.COOP
+        local micLab = if coop ~= nil and coop.Voice ~= nil then coop.Voice.modeLabel() else "MIC MODE: OPEN"
         return {
-            { id = "invert_y", label = invLabel, x = w * 0.5 - 150, y = h * 0.64, w = 300, h = 44, enabled = true, ready = self.invertY == true, danger = false },
-            { id = "sub_back", label = "BACK",   x = w * 0.5 - 110, y = h * 0.76, w = 220, h = 48, enabled = true, ready = false, danger = false },
+            { id = "invert_y", label = invLabel, x = w * 0.5 - 310, y = h * 0.645, w = 295, h = 44, enabled = true, ready = self.invertY == true, danger = false },
+            { id = "mic_mode", label = micLab,   x = w * 0.5 + 15,  y = h * 0.645, w = 295, h = 44, enabled = true, ready = false, danger = false },
+            { id = "sub_back", label = "BACK",   x = w * 0.5 - 110, y = h * 0.77,  w = 220, h = 48, enabled = true, ready = false, danger = false },
         }
     end
     if self.lobbySub == "root" then
+        local coop = OPS.COOP
+        local mCnt = if coop ~= nil then coop.modCount(self) else 0
         local bw, bh, gap = 228, 52, 28
         local sx = w * 0.5 - (bw * 3 + gap * 2) * 0.5
         local by = h * 0.72 - bh * 0.5
         local modeLabel = if self.nightmare then "MODE: NIGHTMARE" else "MODE: NORMAL"
-        local rw = 240
-        local rGap = 20
-        local rsx = w * 0.5 - (rw * 3 + rGap * 2) * 0.5
+        local modLabel = if mCnt > 0 then string.format("MODIFIERS (%d)", mCnt) else "MODIFIERS"
+        local rw, rGap = 192, 14
+        local rsx = w * 0.5 - (rw * 4 + rGap * 3) * 0.5
         return {
-            { id = "solo",      label = "SOLO",             x = sx,                  y = by,      w = bw, h = bh, enabled = true, ready = false, danger = false },
-            { id = "host",      label = "HOST CO-OP",       x = sx + bw + gap,      y = by,      w = bw, h = bh, enabled = true, ready = false, danger = false },
-            { id = "join",      label = "JOIN CO-OP",       x = sx + (bw + gap) * 2, y = by,      w = bw, h = bh, enabled = true, ready = false, danger = false },
-            { id = "nightmare", label = modeLabel,          x = rsx,                 y = by + 68, w = rw, h = 46, enabled = true, ready = false, danger = self.nightmare == true },
-            { id = "character", label = "NAME / SKIN",      x = rsx + rw + rGap,     y = by + 68, w = rw, h = 46, enabled = true, ready = false, danger = false },
-            { id = "settings",  label = "SETTINGS",         x = rsx + (rw + rGap)*2, y = by + 68, w = rw, h = 46, enabled = true, ready = false, danger = false },
+            { id = "solo",      label = "SOLO",             x = sx,                   y = by,      w = bw, h = bh, enabled = true, ready = false,       danger = false },
+            { id = "host",      label = "HOST CO-OP",       x = sx + bw + gap,       y = by,      w = bw, h = bh, enabled = true, ready = false,       danger = false },
+            { id = "join",      label = "JOIN CO-OP",       x = sx + (bw + gap) * 2, y = by,      w = bw, h = bh, enabled = true, ready = false,       danger = false },
+            { id = "nightmare", label = modeLabel,          x = rsx,                  y = by + 68, w = rw, h = 46, enabled = true, ready = false,       danger = self.nightmare == true },
+            { id = "modifiers", label = modLabel,           x = rsx + rw + rGap,      y = by + 68, w = rw, h = 46, enabled = true, ready = mCnt > 0,    danger = false },
+            { id = "character", label = "NAME / SKIN",      x = rsx + (rw + rGap)*2,  y = by + 68, w = rw, h = 46, enabled = true, ready = false,       danger = false },
+            { id = "settings",  label = "SETTINGS",         x = rsx + (rw + rGap)*3,  y = by + 68, w = rw, h = 46, enabled = true, ready = false,       danger = false },
         }
     elseif self.lobbySub == "host" then
+        local coop = OPS.COOP
+        local mCnt = if coop ~= nil then coop.modCount(self) else 0
+        local modLabel = if mCnt > 0 then string.format("MODIFIERS (%d)", mCnt) else "MODIFIERS"
         local canStart = self.netStatus == "connected" or self.devMode
         local cy = h * 0.49 - 21
         local by = h * 0.73 - 24
+        local mapLab = if coop ~= nil then coop.mapMenuLabel(self) else "MAP: AUTO (SECTOR A)"
         return {
-            { id = "copy",  label = "COPY CODE",   x = w * 0.5 + 110, y = cy, w = 152, h = 42, enabled = true,     ready = false, danger = false },
-            { id = "back",  label = "BACK",        x = w * 0.5 - 220, y = by, w = 185, h = 48, enabled = true,     ready = false, danger = false },
-            { id = "start", label = "START CO-OP", x = w * 0.5 + 25,  y = by, w = 215, h = 48, enabled = canStart, ready = canStart, danger = false },
+            { id = "cycle_map", label = mapLab,        x = w * 0.5 - 165, y = h * 0.415 - 18, w = 330, h = 38, enabled = true,     ready = false,    danger = false },
+            { id = "copy",      label = "COPY CODE",   x = w * 0.5 + 110, y = cy, w = 152, h = 42, enabled = true,     ready = false,    danger = false },
+            { id = "back",      label = "BACK",        x = w * 0.5 - 320, y = by, w = 175, h = 48, enabled = true,     ready = false,    danger = false },
+            { id = "modifiers", label = modLabel,      x = w * 0.5 - 115, y = by, w = 215, h = 48, enabled = true,     ready = mCnt > 0, danger = false },
+            { id = "start",     label = "START CO-OP", x = w * 0.5 + 125, y = by, w = 205, h = 48, enabled = canStart, ready = canStart, danger = false },
         }
     else
         local canConn = #self.joinInput >= 4
@@ -490,7 +650,7 @@ local function drawMenuButtons(self: any, renderer: Renderer)
             elseif b.danger then Color.rgb(240, 145, 130)
             elseif b.ready then Color.rgb(120, 220, 120)
             else Color.rgb(218, 212, 194)
-        local fontSize = if b.h <= 46 then 24 else 28
+        local fontSize = if string.sub(b.id, 1, 4) == "mod_" then 20 elseif b.w <= 200 and b.h <= 46 then 22 elseif b.h <= 46 then 24 else 28
         drawTextCentered(makeText(self, b.label, fontSize, tCol), renderer, b.x + b.w * 0.5, b.y + b.h * 0.52)
     end
 end
@@ -499,7 +659,7 @@ local function drawSettingsPanel(self: any, renderer: Renderer)
     local rect, makeText, drawTextCentered, drawTextLeft, drawTextRight =
         OPS.rect, OPS.makeText, OPS.drawTextCentered, OPS.drawTextLeft, OPS.drawTextRight
     local w, h = self.size.x, self.size.y
-    drawTextCentered(makeText(self, "S E T T I N G S", 52, Color.rgb(215, 205, 180)), renderer, w * 0.5, h * 0.22)
+    drawTextCentered(makeText(self, "S E T T I N G S", 52, Color.rgb(215, 205, 180)), renderer, w * 0.5, h * 0.145)
     for _, s in UiMod.sliders(self) do
         local active = self.dragSlider == s.id or self.menuHoverId == s.id
         local lCol = if active then Color.rgb(245, 232, 185) else Color.rgb(200, 195, 182)
@@ -514,6 +674,20 @@ local function drawSettingsPanel(self: any, renderer: Renderer)
         rect(self.rect, kx, s.y - 5, 14, s.h + 10)
         renderer:drawPath(self.rect, sliderKnobFill)
         drawTextRight(makeText(self, s.valText, 24, Color.rgb(225, 215, 175)), renderer, s.x + s.w + 82, s.y - 6)
+    end
+    local coop = OPS.COOP
+    if coop ~= nil and coop.Voice ~= nil then
+        local lvl = coop.Voice.micLevel()
+        local thr = coop.Voice.micThresh or 0.24
+        local bx, by, bw = w * 0.5 - 60, h * 0.595, 340
+        drawTextLeft(makeText(self, "LIVE MIC TEST", 20, Color.rgb(168, 165, 152)), renderer, bx - 245, by - 4)
+        rect(self.barBgRect, bx, by, bw, 10)
+        renderer:drawPath(self.barBgRect, self.barBg)
+        rect(self.barFgRect, bx + 2, by + 2, math.max(0, (bw - 4) * OPS.clampN(lvl, 0, 1)), 6)
+        renderer:drawPath(self.barFgRect, self.barFg)
+        local tx = bx + bw * OPS.clampN((thr - 0.10) / 0.65, 0, 1)
+        rect(self.rect, tx - 1, by - 3, 3, 16)
+        renderer:drawPath(self.rect, btnBorderHover)
     end
     drawMenuButtons(self, renderer)
 end
@@ -531,13 +705,14 @@ local function drawControlsPanel(self: any, renderer: Renderer)
         { "C",             "HIDE / LEAVE LOCKER OR TABLE" },
         { "G",             "DROP HELD TOOL" },
         { "RMB / R / T",   "READY & THROW GLOWSTICK LURE" },
+        { "V / M",         "VOICE PUSH-TO-TALK / TOGGLE MIC MUTE" },
         { "ESC",           "PAUSE / SETTINGS" },
     }
-    local startY = h * 0.29
+    local startY = h * 0.27
     local keyCol = Color.rgb(235, 215, 145)
     local descCol = Color.rgb(198, 194, 182)
     for i, r in rows do
-        local ry = startY + (i - 1) * 34
+        local ry = startY + (i - 1) * 32
         drawTextLeft(makeText(self, r[1], 23, keyCol), renderer, w * 0.5 - 310, ry)
         drawTextLeft(makeText(self, r[2], 23, descCol), renderer, w * 0.5 - 105, ry)
     end
@@ -561,6 +736,31 @@ local function drawCharacterPanel(self: any, renderer: Renderer)
     drawTextLeft(makeText(self, "CHARACTER SKIN", 21, Color.rgb(185, 180, 168)), renderer, 64, h * 0.355)
     drawTextCentered(makeText(self, skLabel, 26, Color.rgb(235, 222, 168)), renderer, 64 + 220, h * 0.39 + 24)
     drawTextLeft(makeText(self, "ARROWS / 1-5 SWITCH SKIN  |  TYPE WHEN EDITING NAME", 18, Color.rgb(138, 134, 124)), renderer, 64, h * 0.665)
+    drawMenuButtons(self, renderer)
+end
+
+local function drawModifiersPanel(self: any, renderer: Renderer)
+    local rect, makeText, drawTextCentered, drawTextLeft =
+        OPS.rect, OPS.makeText, OPS.drawTextCentered, OPS.drawTextLeft
+    local w, h = self.size.x, self.size.y
+    local coop = OPS.COOP
+    local mult = if coop ~= nil then coop.scoreMult(self) else 1.0
+    renderer:save()
+    rect(self.rect, w * 0.5 - 425, h * 0.11, 850, h * 0.76)
+    renderer:modulateOpacity(0.58)
+    renderer:drawPath(self.rect, self.overlay)
+    renderer:restore()
+    drawTextCentered(makeText(self, "R U N   M O D I F I E R S", 46, Color.rgb(215, 205, 180)), renderer, w * 0.5, h * 0.15)
+    drawTextCentered(makeText(self, string.format("RANK SCORE MULTIPLIER: %.2fx", mult), 22, Color.rgb(235, 210, 128)), renderer, w * 0.5, h * 0.215)
+    local list = if coop ~= nil then coop.MOD_LIST else {}
+    local sy = h * 0.28
+    for i, md in list do
+        local on = coop ~= nil and coop.hasMod(self, md.bit)
+        local dCol = if on then Color.rgb(235, 232, 218) else Color.rgb(168, 164, 152)
+        local line = string.format("%s  (+%d%%)", md.desc, math.floor(md.bonus * 100 + 0.5))
+        drawTextLeft(makeText(self, line, 21, dCol), renderer, w * 0.5 - 78, sy + (i - 1) * 56 + 10)
+    end
+    drawTextLeft(makeText(self, "AUTO-CYCLES 3 CURATED SECTORS EACH NEW RUN (OR LOCK A MAP)", 19, Color.rgb(185, 182, 168)), renderer, w * 0.5 - 78, sy + #list * 56 + 16)
     drawMenuButtons(self, renderer)
 end
 
@@ -597,6 +797,8 @@ function UiMod.drawMenu(self: any, renderer: Renderer)
     renderer:restore()
     if isChar then
         drawCharacterPanel(self, renderer)
+    elseif self.menuSub == "modifiers" then
+        drawModifiersPanel(self, renderer)
     elseif self.menuSub == "settings" then
         drawSettingsPanel(self, renderer)
     elseif self.lobbySub == "root" then
@@ -609,10 +811,14 @@ function UiMod.drawMenu(self: any, renderer: Renderer)
         local names = OPS.skinNames or { "REMY", "SUIT", "DENIM", "CASUAL", "DARK" }
         local pName = if coop ~= nil then (coop.playerName or "PLAYER") else "PLAYER"
         local pSkin = if coop ~= nil then (coop.skinId or 1) else 1
-        local pInfo = string.format("NAME: %s    |    SKIN: %s", pName, names[pSkin] or "REMY")
+        local pInfo = string.format("NAME: %s    |    SKIN: %s    |    %s",
+            pName, names[pSkin] or "REMY", if coop ~= nil then coop.mapMenuLabel(self) else "MAP: AUTO (SECTOR A)")
         drawTextCentered(makeText(self, pInfo, 22, Color.rgb(218, 206, 154)), renderer, w / 2, h * 0.60)
-        if self.nightmare then
-            drawTextCentered(makeText(self, "NIGHTMARE: NO CHECKPOINTS  |  +15% SPEED  |  LOCKERS UNSAFE IF CHASED", 20, Color.rgb(225, 78, 65)), renderer, w / 2, h * 0.64)
+        if coop ~= nil and (self.nightmare or coop.modCount(self) > 0) then
+            local parts: { string } = {}
+            if self.nightmare then parts[#parts + 1] = "NIGHTMARE" end
+            if coop.modCount(self) > 0 then parts[#parts + 1] = string.format("%d MODS (%.2fx)", coop.modCount(self), coop.scoreMult(self)) end
+            drawTextCentered(makeText(self, "ACTIVE: " .. table.concat(parts, "  |  "), 20, Color.rgb(225, 118, 86)), renderer, w / 2, h * 0.64)
         end
         drawMenuButtons(self, renderer)
     else
@@ -665,7 +871,7 @@ function UiMod.drawMenu(self: any, renderer: Renderer)
         drawTextCentered(makeText(self, table.concat(roster, "   |   "), 20, Color.rgb(172, 168, 156)), renderer, w / 2, h * 0.635)
         drawMenuButtons(self, renderer)
     end
-    if not isChar and math.sin(self.time * 0.9) > 0.86 then
+    if self.menuSub == "main" and math.sin(self.time * 0.9) > 0.86 then
         drawTextCentered(self.tFlick, renderer, w / 2, h * 0.14)
     end
 end
@@ -714,33 +920,66 @@ function UiMod.drawDead(self: any, renderer: Renderer)
         renderer:drawPath(self.blackRect, self.overlay)
         local titleT = if iDied then self.tDeath[1] else makeText(self, "Y O U R   P A R T N E R   W A S   C A U G H T", 48, Color.rgb(200, 60, 45))
         drawTextCentered(titleT, renderer, w / 2, h * 0.40)
-        if self.nightmare then
-            drawTextCentered(makeText(self, "NIGHTMARE MODE: NO CHECKPOINTS", 24, Color.rgb(225, 78, 65)), renderer, w / 2, h * 0.50)
+        local coop = OPS.COOP
+        local noCp = if coop ~= nil then coop.noCheckpoints(self) else self.nightmare
+        if noCp then
+            local reason = if self.nightmare then "NIGHTMARE MODE: NO CHECKPOINTS" else "HARDCORE 1-LIFE: NO CHECKPOINTS"
+            drawTextCentered(makeText(self, reason, 24, Color.rgb(225, 78, 65)), renderer, w / 2, h * 0.49)
+            if (self.summaryMode or "") ~= "" then
+                drawTextCentered(makeText(self, self.summaryMode, 21, Color.rgb(198, 192, 178)), renderer, w / 2, h * 0.545)
+            end
         elseif self.checkpointLevel >= 2 and self.tCpDeath[self.checkpointLevel - 1] ~= nil then
             drawTextCentered(self.tCpDeath[self.checkpointLevel - 1], renderer, w / 2, h * 0.50)
         end
         renderer:modulateOpacity(0.55 + 0.45 * math.sin(self.time * 2.2))
         local retryText = if self.netRole == "guest"
             then makeText(self, "WAITING FOR HOST TO RESTART CHECKPOINT...", 24, Color.rgb(170, 168, 158))
-            elseif self.nightmare then self.tDeath[2]
+            elseif noCp then self.tDeath[2]
             elseif self.checkpointLevel >= 2 and self.tCpDeath[3] ~= nil then self.tCpDeath[3]
             else self.tDeath[2]
-        drawTextCentered(retryText, renderer, w / 2, h * 0.60)
+        drawTextCentered(retryText, renderer, w / 2, h * 0.63)
         renderer:modulateOpacity(1)
     end
 end
 
 function UiMod.drawWon(self: any, renderer: Renderer)
-    local rect, drawTextCentered = OPS.rect, OPS.drawTextCentered
+    local rect, makeText, drawTextCentered = OPS.rect, OPS.makeText, OPS.drawTextCentered
     local w, h = self.size.x, self.size.y
     rect(self.blackRect, 0, 0, w, h)
-    renderer:modulateOpacity(0.88)
+    renderer:modulateOpacity(0.90)
     renderer:drawPath(self.blackRect, self.overlay)
     renderer:modulateOpacity(1)
-    drawTextCentered(self.tWin[1], renderer, w / 2, h * 0.38)
-    drawTextCentered(self.tWin[2], renderer, w / 2, h * 0.52)
+    drawTextCentered(self.tWin[1], renderer, w / 2, h * 0.14)
+    local grade = self.summaryGrade or ""
+    if grade == "" and OPS.COOP ~= nil then
+        OPS.COOP.buildRunSummary(self, true)
+        grade = self.summaryGrade or "B"
+    end
+    local gCol = if grade == "S" then Color.rgb(245, 212, 92)
+        elseif grade == "A" then Color.rgb(120, 225, 130)
+        elseif grade == "B" then Color.rgb(165, 200, 225)
+        else Color.rgb(205, 155, 120)
+    drawTextCentered(makeText(self, "RUN GRADE: " .. grade, 42, gCol), renderer, w / 2, h * 0.24)
+    drawTextCentered(makeText(self, self.summaryMode or "", 23, Color.rgb(224, 218, 200)), renderer, w / 2, h * 0.32)
+    drawTextCentered(makeText(self, self.summaryMods or "", 20, Color.rgb(172, 168, 156)), renderer, w / 2, h * 0.37)
+
+    local sups = self.summarySuperlatives or {}
+    if #sups > 0 then
+        renderer:save()
+        rect(self.rect, w * 0.5 - 350, h * 0.43, 700, 44 + #sups * 38)
+        renderer:modulateOpacity(0.55)
+        renderer:drawPath(self.rect, self.overlay)
+        renderer:restore()
+        drawTextCentered(makeText(self, if self.coopMode then "C O - O P   A W A R D S" else "R U N   S T A T S", 24, Color.rgb(235, 212, 135)), renderer, w / 2, h * 0.46)
+        for i, line in sups do
+            drawTextCentered(makeText(self, line, 22, Color.rgb(218, 220, 208)), renderer, w / 2, h * 0.46 + i * 36)
+        end
+    end
     renderer:modulateOpacity(0.55 + 0.45 * math.sin(self.time * 2.2))
-    drawTextCentered(self.tWin[3], renderer, w / 2, h * 0.60)
+    local endHint = if self.netRole == "guest"
+        then makeText(self, "WAITING FOR HOST  |  PRESS [ESC] FOR MENU", 22, Color.rgb(170, 168, 158))
+        else makeText(self, "PRESS [SPACE] PLAY AGAIN   |   [ESC] MAIN MENU", 24, Color.rgb(195, 192, 180))
+    drawTextCentered(endHint, renderer, w / 2, h * 0.84)
     renderer:modulateOpacity(1)
 end
 
@@ -759,8 +998,14 @@ function UiMod.drawPaused(self: any, renderer: Renderer)
         drawControlsPanel(self, renderer)
     else
         drawTextCentered(self.tPause[1], renderer, w / 2, h * 0.21)
-        if self.nightmare then
-            drawTextCentered(makeText(self, "NIGHTMARE MODE ACTIVE", 20, Color.rgb(225, 78, 65)), renderer, w / 2, h * 0.28)
+        local coop = OPS.COOP
+        if self.nightmare or (coop ~= nil and coop.modCount(self) > 0) then
+            local tags: { string } = {}
+            if self.nightmare then tags[#tags + 1] = "NIGHTMARE" end
+            if coop ~= nil and coop.modCount(self) > 0 then
+                tags[#tags + 1] = string.format("%d MODIFIERS", coop.modCount(self))
+            end
+            drawTextCentered(makeText(self, table.concat(tags, "  |  ") .. " ACTIVE", 20, Color.rgb(225, 78, 65)), renderer, w / 2, h * 0.28)
         end
         drawMenuButtons(self, renderer)
     end
@@ -890,6 +1135,11 @@ function UiMod.handleMenuClick(self: any, x: number, y: number)
     elseif id == "settings" then
         if self.phase == P.menu then self.menuSub = "settings" else self.pauseSub = "settings" end
         self.menuHoverId = ""
+    elseif id == "modifiers" then
+        self.menuSub = "modifiers"; self.menuHoverId = ""
+    elseif string.sub(id, 1, 4) == "mod_" and coop ~= nil then
+        local bit = tonumber(string.sub(id, 5))
+        if bit ~= nil then coop.toggleMod(self, bit) end
     elseif id == "character" then
         self.menuSub = "character"; if coop ~= nil then coop.editingName = false end; self.menuHoverId = ""
     elseif id == "edit_name" and coop ~= nil then
@@ -912,8 +1162,13 @@ function UiMod.handleMenuClick(self: any, x: number, y: number)
         end
     elseif id == "invert_y" then
         self.invertY = not self.invertY
+    elseif id == "mic_mode" and coop ~= nil and coop.Voice ~= nil then
+        coop.Voice.cycleMode()
     elseif id == "nightmare" then
         self.nightmare = not self.nightmare
+    elseif id == "cycle_map" and coop ~= nil then
+        coop.cycleMapOption(self)
+        OPS.rebuildMaze(self, self.coopMode == true)
     elseif id == "sub_back" then
         if coop ~= nil then
             coop.playerName = coop.sanitizeName(coop.playerName, "PLAYER")

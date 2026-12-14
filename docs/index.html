@@ -112,6 +112,9 @@
       let netInProp = null;
       let netSeqOutProp = null;
       let netSeqInProp = null;
+      let voicePosProp = null;
+      let micNoiseProp = null;
+      let voiceStatusProp = null;
 
       let pc = null;
       let conn = null;
@@ -126,6 +129,14 @@
       let copyToastUntil = 0;
       const inQueue = [];
       const hostGuests = new Map();
+      const voicePeers = new Map();
+      let audioCtx = null;
+      let micStream = null;
+      let micAnalyser = null;
+      let micBuf = null;
+      let micRequesting = false;
+      let micDenied = false;
+      let lastVoiceSyncMs = 0;
       const RTC_CFG = {
         iceServers: [
           { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
@@ -190,9 +201,323 @@
         return 0;
       };
 
+      const closeVoicePeer = (slot) => {
+        const vp = voicePeers.get(slot);
+        if (!vp) return;
+        voicePeers.delete(slot);
+        try { if (vp.audioEl) { vp.audioEl.pause(); vp.audioEl.srcObject = null; } } catch (_) {}
+        try { if (vp.src) vp.src.disconnect(); } catch (_) {}
+        try { if (vp.gain) vp.gain.disconnect(); } catch (_) {}
+        try { if (vp.pc) vp.pc.close(); } catch (_) {}
+      };
+
+      const closeAllVoicePeers = () => {
+        for (const slot of Array.from(voicePeers.keys())) closeVoicePeer(slot);
+      };
+
+      const sendVoiceSignal = (toSlot, fromSlot, payload) => {
+        const msg = "VO;" + toSlot + ";" + fromSlot + ";" + JSON.stringify(payload);
+        if (peerRole === "host") {
+          for (const g of hostGuests.values()) {
+            if (g.slot === toSlot && g.conn && g.conn.readyState === "open") {
+              try { g.conn.send(msg); } catch (_) {}
+              break;
+            }
+          }
+        } else if (conn && conn.readyState === "open") {
+          try { conn.send(msg); } catch (_) {}
+        }
+      };
+
+      const ensureAudioCtx = () => {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        if (!audioCtx) {
+          try { audioCtx = new AC(); } catch (_) { return null; }
+        }
+        if (audioCtx.state === "suspended") {
+          audioCtx.resume().catch(() => {});
+        }
+        return audioCtx;
+      };
+
+      const attachMicToVoicePeers = () => {
+        if (!micStream) return;
+        const track = micStream.getAudioTracks()[0];
+        if (!track) return;
+        for (const vp of voicePeers.values()) {
+          if (!vp.pc || vp.trackAdded) continue;
+          try {
+            const senders = vp.pc.getSenders();
+            const audioSender = senders.find((s) => s.track && s.track.kind === "audio");
+            if (audioSender) {
+              audioSender.replaceTrack(track).catch(() => {});
+            } else {
+              vp.pc.addTrack(track, micStream);
+            }
+            vp.trackAdded = true;
+          } catch (_) {}
+        }
+      };
+
+      const ensureMic = async () => {
+        ensureAudioCtx();
+        if (micStream || micRequesting || micDenied) return;
+        if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+          micDenied = true;
+          if (voiceStatusProp) voiceStatusProp.value = "off";
+          return;
+        }
+        micRequesting = true;
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          });
+          micStream = stream;
+          const ctx = ensureAudioCtx();
+          if (ctx) {
+            const src = ctx.createMediaStreamSource(stream);
+            const analyser = ctx.createAnalyser();
+            analyser.fftSize = 256;
+            src.connect(analyser);
+            micAnalyser = analyser;
+            micBuf = new Float32Array(analyser.fftSize);
+          }
+          attachMicToVoicePeers();
+        } catch (_) {
+          micDenied = true;
+          if (voiceStatusProp) voiceStatusProp.value = "denied";
+        } finally {
+          micRequesting = false;
+        }
+      };
+
+      const createVoicePeer = (remoteSlot, mySlot, gen) => {
+        closeVoicePeer(remoteSlot);
+        const vpc = new RTCPeerConnection(RTC_CFG);
+        const vp = { slot: remoteSlot, pc: vpc, gen, trackAdded: false, pendingIce: [], panner: null, filter: null, gain: null, src: null, audioEl: null };
+        voicePeers.set(remoteSlot, vp);
+        if (micStream) {
+          const tr = micStream.getAudioTracks()[0];
+          if (tr) {
+            try { vpc.addTrack(tr, micStream); vp.trackAdded = true; } catch (_) {}
+          }
+        }
+        if (!vp.trackAdded && typeof vpc.addTransceiver === "function") {
+          try { vpc.addTransceiver("audio", { direction: "sendrecv" }); } catch (_) {}
+        }
+        vpc.onicecandidate = (ev) => {
+          if (ev.candidate && gen === sessionGen && voicePeers.get(remoteSlot) === vp) {
+            sendVoiceSignal(remoteSlot, mySlot, { ice: ev.candidate });
+          }
+        };
+        vpc.ontrack = (ev) => {
+          if (gen !== sessionGen || voicePeers.get(remoteSlot) !== vp) return;
+          const stream = (ev.streams && ev.streams[0]) ? ev.streams[0] : new MediaStream([ev.track]);
+          const ctx = ensureAudioCtx();
+          if (ctx) {
+            const src = ctx.createMediaStreamSource(stream);
+            const filter = ctx.createBiquadFilter();
+            filter.type = "lowpass";
+            filter.frequency.value = 22000;
+            const panner = ctx.createPanner();
+            panner.panningModel = "HRTF";
+            panner.distanceModel = "inverse";
+            panner.refDistance = 2.4;
+            panner.maxDistance = 32;
+            panner.rolloffFactor = 1.45;
+            const gain = ctx.createGain();
+            gain.gain.value = 1.0;
+            src.connect(filter);
+            filter.connect(panner);
+            panner.connect(gain);
+            gain.connect(ctx.destination);
+            vp.src = src;
+            vp.filter = filter;
+            vp.panner = panner;
+            vp.gain = gain;
+          }
+          try {
+            const el = new Audio();
+            el.srcObject = stream;
+            el.muted = true;
+            el.play().catch(() => {});
+            vp.audioEl = el;
+          } catch (_) {}
+        };
+        vpc.oniceconnectionstatechange = () => {
+          if (voicePeers.get(remoteSlot) !== vp) return;
+          if (vpc.iceConnectionState === "failed" || vpc.iceConnectionState === "closed") {
+            closeVoicePeer(remoteSlot);
+          }
+        };
+        return vp;
+      };
+
+      const startVoiceOffer = async (remoteSlot, mySlot) => {
+        const gen = sessionGen;
+        const vp = createVoicePeer(remoteSlot, mySlot, gen);
+        try {
+          const offer = await vp.pc.createOffer();
+          await vp.pc.setLocalDescription(offer);
+          if (gen === sessionGen && voicePeers.get(remoteSlot) === vp) {
+            sendVoiceSignal(remoteSlot, mySlot, { sdp: vp.pc.localDescription });
+          }
+        } catch (_) {}
+      };
+
+      const handleVoiceSignal = async (fromSlot, jsonStr) => {
+        let msg;
+        try { msg = JSON.parse(jsonStr); } catch (_) { return; }
+        const mySlot = peerRole === "host" ? 1 : myGuestSlot;
+        const gen = sessionGen;
+        if (msg.sdp) {
+          if (msg.sdp.type === "offer") {
+            const vp = createVoicePeer(fromSlot, mySlot, gen);
+            try {
+              await vp.pc.setRemoteDescription(msg.sdp);
+              for (const c of vp.pendingIce) {
+                try { await vp.pc.addIceCandidate(c); } catch (_) {}
+              }
+              vp.pendingIce.length = 0;
+              const ans = await vp.pc.createAnswer();
+              await vp.pc.setLocalDescription(ans);
+              if (gen === sessionGen && voicePeers.get(fromSlot) === vp) {
+                sendVoiceSignal(fromSlot, mySlot, { sdp: vp.pc.localDescription });
+              }
+            } catch (_) {}
+          } else if (msg.sdp.type === "answer") {
+            const vp = voicePeers.get(fromSlot);
+            if (vp && !vp.pc.currentRemoteDescription) {
+              try {
+                await vp.pc.setRemoteDescription(msg.sdp);
+                for (const c of vp.pendingIce) {
+                  try { await vp.pc.addIceCandidate(c); } catch (_) {}
+                }
+                vp.pendingIce.length = 0;
+              } catch (_) {}
+            }
+          }
+        } else if (msg.ice) {
+          const vp = voicePeers.get(fromSlot);
+          if (vp) {
+            if (vp.pc.remoteDescription) {
+              try { await vp.pc.addIceCandidate(msg.ice); } catch (_) {}
+            } else {
+              vp.pendingIce.push(msg.ice);
+            }
+          }
+        }
+      };
+
+      const stepVoiceBridge = () => {
+        let myId = peerRole === "host" ? 1 : myGuestSlot;
+        let px = 0, py = 0, pz = 0, yaw = 0, myHidden = 0;
+        let voiceVol = 1.0, micMode = 0, pttHeld = 0, masterVol = 1.0;
+        const remotes = [];
+        if (voicePosProp && voicePosProp.value) {
+          const sec = String(voicePosProp.value).split("|");
+          if (sec.length >= 8) {
+            myId = parseInt(sec[1], 10) || myId;
+            const me = sec[2].split(",");
+            px = parseFloat(me[0]) || 0;
+            py = parseFloat(me[1]) || 0;
+            pz = parseFloat(me[2]) || 0;
+            yaw = parseFloat(me[3]) || 0;
+            myHidden = parseInt(me[4], 10) || 0;
+            voiceVol = parseFloat(sec[3]);
+            if (Number.isNaN(voiceVol)) voiceVol = 1.0;
+            micMode = parseInt(sec[5], 10) || 0;
+            pttHeld = parseInt(sec[6], 10) || 0;
+            masterVol = parseFloat(sec[7]);
+            if (Number.isNaN(masterVol)) masterVol = 1.0;
+            if (sec[8]) {
+              for (const item of sec[8].split("~")) {
+                if (!item) continue;
+                const f = item.split(",");
+                if (f.length >= 5) {
+                  remotes.push({
+                    id: parseInt(f[0], 10) || 0,
+                    x: parseFloat(f[1]) || 0,
+                    y: parseFloat(f[2]) || 0,
+                    z: parseFloat(f[3]) || 0,
+                    hidden: parseInt(f[4], 10) || 0,
+                  });
+                }
+              }
+            }
+          }
+        }
+        const gateOpen = micMode === 0 || (micMode === 1 && pttHeld === 1);
+        if (micStream) {
+          for (const tr of micStream.getAudioTracks()) tr.enabled = gateOpen;
+        }
+        let rms = 0;
+        if (micAnalyser && micBuf && gateOpen) {
+          if (typeof micAnalyser.getFloatTimeDomainData === "function") {
+            micAnalyser.getFloatTimeDomainData(micBuf);
+            let sum = 0;
+            for (let i = 0; i < micBuf.length; i++) sum += micBuf[i] * micBuf[i];
+            rms = Math.min(1, Math.sqrt(sum / micBuf.length) * 3.4);
+          }
+        }
+        if (micNoiseProp) micNoiseProp.value = rms;
+        if (voiceStatusProp) {
+          if (micDenied) voiceStatusProp.value = "denied";
+          else if (micMode === 2) voiceStatusProp.value = "muted";
+          else if (micMode === 1 && !pttHeld) voiceStatusProp.value = "ptt";
+          else if (micStream) voiceStatusProp.value = "live";
+          else voiceStatusProp.value = "ready";
+        }
+
+        if (audioCtx) {
+          const L = audioCtx.listener;
+          const fx = Math.sin(yaw), fz = Math.cos(yaw);
+          if (L.positionX) {
+            L.positionX.value = px; L.positionY.value = py + 1.55; L.positionZ.value = pz;
+            L.forwardX.value = fx; L.forwardY.value = 0; L.forwardZ.value = fz;
+            L.upX.value = 0; L.upY.value = 1; L.upZ.value = 0;
+          } else if (typeof L.setPosition === "function") {
+            L.setPosition(px, py + 1.55, pz);
+            if (typeof L.setOrientation === "function") L.setOrientation(fx, 0, fz, 0, 1, 0);
+          }
+        }
+
+        const activeIds = new Set();
+        const now = Date.now();
+        for (const rp of remotes) {
+          if (rp.id < 1 || rp.id > 4 || rp.id === myId) continue;
+          activeIds.add(rp.id);
+          const vp = voicePeers.get(rp.id);
+          if (!vp && peerRole && myId < rp.id && now - lastVoiceSyncMs > 1200) {
+            lastVoiceSyncMs = now;
+            startVoiceOffer(rp.id, myId);
+          }
+          if (vp && vp.panner) {
+            const p = vp.panner;
+            if (p.positionX) {
+              p.positionX.value = rp.x; p.positionY.value = rp.y + 1.55; p.positionZ.value = rp.z;
+            } else if (typeof p.setPosition === "function") {
+              p.setPosition(rp.x, rp.y + 1.55, rp.z);
+            }
+            if (vp.filter) {
+              const diffFloor = Math.abs(rp.y - py) > 2.2;
+              vp.filter.frequency.value = diffFloor ? 650 : (myHidden || rp.hidden ? 1150 : 22000);
+            }
+            if (vp.gain) {
+              vp.gain.gain.value = Math.max(0, Math.min(2.0, masterVol * voiceVol));
+            }
+          }
+        }
+        for (const slot of Array.from(voicePeers.keys())) {
+          if (!activeIds.has(slot)) closeVoicePeer(slot);
+        }
+      };
+
       const closePeer = () => {
         sessionGen += 1;
         stopSignaling();
+        closeAllVoicePeers();
         inQueue.length = 0;
         peerRole = "";
         myGuestSlot = 2;
@@ -234,6 +559,15 @@
             if (parsed >= 2 && parsed <= 4) {
               myGuestSlot = parsed;
               enqueueIn("ID;" + myGuestSlot);
+            }
+            return;
+          }
+          if (s.startsWith("VO;")) {
+            const parts = s.split(";");
+            const toSlot = parseInt(parts[1], 10);
+            const fromSlot = parseInt(parts[2], 10);
+            if (toSlot === myGuestSlot && fromSlot >= 1 && fromSlot <= 4) {
+              handleVoiceSignal(fromSlot, parts.slice(3).join(";"));
             }
             return;
           }
@@ -382,10 +716,11 @@
         if (netRoomProp) netRoomProp.value = code;
         setNetStatus("waiting");
 
-        const dropHostGuest = (sid) => {
+          const dropHostGuest = (sid) => {
           const g = hostGuests.get(sid);
           if (!g) return;
           hostGuests.delete(sid);
+          closeVoicePeer(g.slot);
           if (g.conn) { try { g.conn.close(); } catch (_) {} }
           if (g.pc) { try { g.pc.close(); } catch (_) {} }
           enqueueIn("LEFT;" + g.slot);
@@ -413,6 +748,22 @@
             const raw = String(ev.data);
             if (raw.startsWith("G;")) {
               enqueueIn("G" + g.slot + ";" + raw.slice(2));
+            } else if (raw.startsWith("VO;")) {
+              const p1 = raw.indexOf(";", 3);
+              const p2 = p1 > 0 ? raw.indexOf(";", p1 + 1) : -1;
+              const toSlot = p1 > 0 ? parseInt(raw.slice(3, p1), 10) : 0;
+              const fromSlot = p2 > 0 ? parseInt(raw.slice(p1 + 1, p2), 10) : g.slot;
+              const jsonBody = p2 > 0 ? raw.slice(p2 + 1) : "";
+              if (toSlot === 1) {
+                handleVoiceSignal(g.slot, jsonBody);
+              } else if (toSlot >= 2 && toSlot <= 4) {
+                for (const other of hostGuests.values()) {
+                  if (other.slot === toSlot && other.conn && other.conn.readyState === "open") {
+                    try { other.conn.send("VO;" + toSlot + ";" + fromSlot + ";" + jsonBody); } catch (_) {}
+                    break;
+                  }
+                }
+              }
             } else {
               enqueueIn(raw);
             }
@@ -577,7 +928,7 @@
         }
       };
 
-      const netTick = () => {
+        const netTick = () => {
         flushNetCmd();
         flushNetOut();
         if (inQueue.length > 0 && netInProp && netSeqInProp) {
@@ -586,6 +937,7 @@
           seqInCounter += 1;
           netSeqInProp.value = seqInCounter;
         }
+        stepVoiceBridge();
       };
 
       const isLocked = () => document.pointerLockElement === canvas;
@@ -625,7 +977,7 @@
       };
 
       r = new rive.Rive({
-        src: "./horror.riv?v=20261214d",
+        src: "./horror.riv?v=20261214e",
         canvas,
         stateMachine: "FocusMachine",
         autoplay: true,
@@ -659,6 +1011,9 @@
             netInProp = vmi.string("netIn");
             netSeqOutProp = vmi.number("netSeqOut");
             netSeqInProp = vmi.number("netSeqIn");
+            voicePosProp = vmi.string("voicePos");
+            micNoiseProp = vmi.number("micNoise");
+            voiceStatusProp = vmi.string("voiceStatus");
             if (netAvailProp) netAvailProp.value = typeof RTCPeerConnection === "function";
             if (netStatusProp) netStatusProp.value = "offline";
             if (netSeqOutProp) {
@@ -691,9 +1046,14 @@
 
       canvas.addEventListener("click", () => {
         canvas.focus();
+        ensureMic();
         syncLockState();
         requestLock();
       });
+
+      window.addEventListener("keydown", () => {
+        ensureMic();
+      }, { once: true });
 
       canvas.addEventListener("contextmenu", (e) => {
         e.preventDefault();

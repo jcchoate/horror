@@ -772,59 +772,7 @@ end
 -- ---------------------------------------------------------------------------
 
 local CoopMod: any = require("coop_mod")
-local COOP: any = {
-    makeCfg = CoopMod.makeCfg,
-    emptyPartner = CoopMod.emptyPartner,
-    genRoomCode = CoopMod.genRoomCode,
-    encodePuzMask = CoopMod.encodePuzMask,
-    decodePuzMask = CoopMod.decodePuzMask,
-    syncVisualsFromFlags = CoopMod.syncVisualsFromFlags,
-    sendHostSnapshot = CoopMod.sendHostSnapshot,
-    sendGuestState = CoopMod.sendGuestState,
-    applyIncoming = CoopMod.applyIncoming,
-    tickNet = CoopMod.tickNet,
-    isSwitchActive = CoopMod.isSwitchActive,
-    stepDualSwitches = CoopMod.stepDualSwitches,
-    interactPlayer = CoopMod.interactPlayer,
-    lockerStandSpot = CoopMod.lockerStandSpot,
-    onPlayerEnteredHideSpot = CoopMod.onPlayerEnteredHideSpot,
-    stepMonsterLocker = CoopMod.stepMonsterLocker,
-    stepMonsterPatrolPeek = CoopMod.stepMonsterPatrolPeek,
-    stepToolAction = CoopMod.stepToolAction,
-    triggerToolAction = CoopMod.triggerToolAction,
-    getActionSpec = CoopMod.getActionSpec,
-    buildL3 = CoopMod.buildL3,
-    addFloor2LockKit = CoopMod.addFloor2LockKit,
-    buildF12 = CoopMod.buildF12,
-    bakeGridAndNav = CoopMod.bakeGridAndNav,
-    stepPartner = CoopMod.stepPartner,
-    myId = CoopMod.myId,
-    netCount = CoopMod.netCount,
-    getPartner = CoopMod.getPartner,
-    remotePlayers = CoopMod.remotePlayers,
-    resetPartners = CoopMod.resetPartners,
-    isPlayerDowned = CoopMod.isPlayerDowned,
-    countAlivePlayers = CoopMod.countAlivePlayers,
-    hideOrPrompt = CoopMod.hideOrPrompt,
-    stepRemoteHazardsAndExit = CoopMod.stepRemoteHazardsAndExit,
-    evalRemoteStimAll = CoopMod.evalRemoteStimAll,
-    bestRemoteGlow = CoopMod.bestRemoteGlow,
-    bestRemoteFlash = CoopMod.bestRemoteFlash,
-    prepareRemoteMeshes = CoopMod.prepareRemoteMeshes,
-    clearPathMemo = CoopMod.clearPathMemo,
-    steerAroundProps = CoopMod.steerAroundProps,
-    nextMazeStep = CoopMod.nextMazeStep,
-    smoothGuestMonster = CoopMod.smoothGuestMonster,
-    stepMonsterSurface = CoopMod.stepMonsterSurface,
-    monsterPoseFrame = CoopMod.monsterPoseFrame,
-    monsterEye = CoopMod.monsterEye,
-    monsterSightRate = CoopMod.monsterSightRate,
-    resetMonsterSurfaces = CoopMod.resetMonsterSurfaces,
-    clearMonsterSurface = CoopMod.clearMonsterSurface,
-    isSurfaceCrawl = CoopMod.isSurfaceCrawl,
-    applyLevelUnlocks = CoopMod.applyLevelUnlocks,
-    solvePeekPose = CoopMod.solvePeekPose,
-}
+local COOP: any = CoopMod
 
 local MAPH = 10
 local CELL = 3
@@ -1633,6 +1581,11 @@ local function buildMaze(self: Game)
         end
     end
 
+    if COOP.buildSoloPresetInterior(self) then
+        COOP.bakeGridAndNav(self)
+        return
+    end
+
     -- Concrete pillars: Floor 1 + Floor 2
     local pillars = {
         { 2, 2 }, { 3, 3 }, { 7, 2 }, { 8, 1 }, { 11, 2 }, { 13, 2 },
@@ -1730,6 +1683,8 @@ local function buildMaze(self: Game)
     addItem(self, 8, "PIPE WRENCH",  v3(24.8, FLOOR_H + 0.86, 5.2),  0.42, 0.07, 0.12, 2)
 
     -- Level 3 structure, flooded clutter, locks, 8 keycards, glowsticks & security lights
+    COOP.randomizeItems(self)
+    COOP.buildLivedInBoxes(self)
     L3.build(self)
 
     -- Floor hazards (puddles + loose creaking floorboards): Floor 1 + Floor 2
@@ -1777,12 +1732,14 @@ end
 local WRAITH_BONE_COUNT = 69
 local WRAITH_UBO_SIZE = 32 + WRAITH_BONE_COUNT * 64
 
-function COOP.rebuildMaze(self: Game, coop: boolean)
-    if self.builtCoopMap == coop and #self.boxes > 0 then
+function COOP.rebuildMaze(self: any, coop: boolean)
+    local preset = math.clamp(math.floor(self.mapPreset or 1), 1, 3)
+    if self.builtCoopMap == coop and self.builtMapPreset == preset and #self.boxes > 0 then
         return
     end
-    self.cfg = COOP.makeCfg(coop)
+    self.cfg = COOP.makeCfg(coop, preset)
     self.builtCoopMap = coop
+    self.builtMapPreset = preset
     self.boxes = {}
     self.grid = {}
     self.navBlocked = {}
@@ -3124,7 +3081,7 @@ local function drawScene(self: any, renderer: Renderer)
     local flash = self.flashOn and (self.phase == PHASE.play or (self.phase == PHASE.menu and self.menuSub == "character"))
     local flicker = 1
     if flash then
-        flicker = 0.9 + 0.1 * math.sin(self.time * 31) + 0.06 * math.sin(self.time * 7.1)
+        flicker = (0.9 + 0.1 * math.sin(self.time * 31) + 0.06 * math.sin(self.time * 7.1)) * COOP.batteryFlicker(self)
     end
     local eyeGlow = if self.phase == PHASE.dead then 2.2 else 1.0
 
@@ -3912,10 +3869,20 @@ end
 
 -- begin (or restart) a run; keepCheckpoint restores unlocked level progression while resetting items to spawn
 local function resetGame(self: any, keepCheckpoint: boolean?)
-    if self.nightmare then
+    if COOP.noCheckpoints(self) then
         keepCheckpoint = false
     end
+    if not keepCheckpoint and self.netRole ~= "guest" then
+        self.runSeed = math.random(1, 999999)
+        COOP.advanceAutoMap(self)
+        COOP.resetRunStats(self)
+    end
+    self.battery = 100
+    self.batteryOut = false
+    self.lastStimPid = 1
     COOP.rebuildMaze(self, self.coopMode)
+    COOP.randomizeItems(self)
+    COOP.onResetRun(self, keepCheckpoint == true)
     COOP.clearPathMemo()
     local cfg = self.cfg
     local myId = COOP.myId(self)
@@ -4004,6 +3971,7 @@ local function resetGame(self: any, keepCheckpoint: boolean?)
         resetMon(self.monsters[1], 37.5, 0, 7.5, 31.5, 0, 7.5)
         resetMon(self.monsters[2], 37.5, FLOOR_H, 43.5, 37.5, FLOOR_H, 36.0)
     end
+    COOP.Maps.applyMonsterSpawns(self)
     if self.monsters[1] ~= nil then
         L3.syncActiveMonster(self, self.monsters[1])
     end
@@ -4836,6 +4804,8 @@ local NOISE_DECAY = 1.0           -- seconds to quiet back down when walking/sti
         end
     end
 
+    COOP.stepBattery(self, dt)
+
     if self.netRole ~= "guest" then
         -- Floor hazards, partner wading audio, and shared exit check across all connected players (1..4)
         if COOP.stepRemoteHazardsAndExit(self, dt) then
@@ -4844,6 +4814,7 @@ local NOISE_DECAY = 1.0           -- seconds to quiet back down when walking/sti
             self.wonT = 0
             self.flashOn = false
             self.glowHolding = false
+            COOP.buildRunSummary(self, true)
             COOP.playWorldSfx(self, "exitBuzzer", self.pos.x, self.pos.y, self.pos.z, 30, 0.6)
             stopAll(self)
         end
@@ -5104,6 +5075,7 @@ local function triggerDeath(self: Game, idxOpt: number?, victimOpt: number?)
     if self.coopMode and COOP.isPlayerDowned(self, victim) then
         return
     end
+    COOP.statBump(self, victim, "downs", 1)
     if self.coopMode and COOP.countAlivePlayers(self) > 1 then
         for _, cl in self.closets do
             if cl.occupiedBy == victim then
@@ -5135,11 +5107,14 @@ local function triggerDeath(self: Game, idxOpt: number?, victimOpt: number?)
             gp.glowHolding = false
             COOP.playWorldSfx(self, "jumpscare", gp.pos.x, gp.pos.y, gp.pos.z, 26, 0.72)
         end
-        self.netWarnText = "TEAMMATE DOWN — REVIVE THEM ([E])!"
+        self.netWarnText = if COOP.hasMod(self, COOP.MOD_PERMADEATH)
+            then "TEAMMATE DOWN — HARDCORE PERMADEATH (NO REVIVES)"
+            else "TEAMMATE DOWN — REVIVE THEM ([E])!"
         self.netWarnT = 3.5
         setMonsterState(self, MSTATE.patrol, pickWaypoint(self, 12.0, idxOpt or 1))
         return
     end
+    COOP.onTeamWipe(self)
     self.phase = PHASE.dead
     self.deadT = 0
     self.killerIdx = idxOpt or 1
@@ -5203,6 +5178,7 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
     local pd: number = pd1
     local hearingFast: boolean = hear1
     local lightRate: number, ltx: number, ltz: number, directAggro: boolean = lr1, lx1, lz1, dir1
+    COOP.setStimPid(self, 1)
 
     if self.coopMode then
         local score1 = if hear1 or lr1 > 0 then (30 - pd1 - pen1) else -100
@@ -5221,7 +5197,7 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
 
     -- 1) sound: walking/running too fast for too long within hearing range
     if hearingFast and not nmLockHunt then
-        m.listenMax = 3.2
+        m.listenMax = if COOP.hasMod(self, COOP.MOD_PARANOID) then 4.2 else 3.2
         m.watchSlot = 0
         m.watchHostile = false
         if self.mstate == MSTATE.patrol or self.mstate == MSTATE.search or self.mstate == MSTATE.peek then
@@ -5234,6 +5210,7 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
             self.mlistenT = 0
             if pd < 7.0 then
                 setMonsterState(self, MSTATE.hunt, v3(tPos.x, tPos.y, tPos.z))
+                COOP.onHuntAggro(self)
                 COOP.playWorldSfx(self, "huntCue", self.mpos.x, self.mpos.y, self.mpos.z, 30, 1.0)
             end
         else
@@ -5246,7 +5223,7 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
 
     -- 2) light: direct beam hits or lit Floor 1 LOS trigger immediate hunt; wall spill builds exposure
     if lightRate > 0 and not nmLockHunt then
-        m.listenMax = 3.2
+        m.listenMax = if COOP.hasMod(self, COOP.MOD_PARANOID) then 4.2 else 3.2
         self.lightExposure = if directAggro then 1.0 else math.min(1, self.lightExposure + lightRate * dt)
         self.lightPos = v3(ltx, tPos.y, ltz)
         if self.lightExposure >= LIGHT_HUNT_AT then
@@ -5254,6 +5231,7 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
             m.watchHostile = false
             if self.mstate ~= MSTATE.hunt then
                 setMonsterState(self, MSTATE.hunt, v3(ltx, tPos.y, ltz))
+                COOP.onHuntAggro(self)
                 COOP.playWorldSfx(self, "huntCue", self.mpos.x, self.mpos.y, self.mpos.z, 30, 1.0)
             else
                 if dist2(self.mtarget.x, self.mtarget.z, ltx, ltz) > 1.5 then
@@ -5331,6 +5309,7 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
             self.mlistenT += dt
             if hearingFast and pd < 7.0 then
                 setMonsterState(self, MSTATE.hunt, v3(tPos.x, tPos.y, tPos.z))
+                COOP.onHuntAggro(self)
                 COOP.playWorldSfx(self, "huntCue", self.mpos.x, self.mpos.y, self.mpos.z, 30, 1.0)
             elseif self.mlistenT > lMax or self.mstateT > (9.2 + lMax) then
                 m.listenMax = 3.2
@@ -5391,6 +5370,9 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
     end
     if self.nightmare and speed > 0 then
         speed *= 1.15
+    end
+    if COOP.hasMod(self, COOP.MOD_PARANOID) and speed > 0 then
+        speed *= 1.12
     end
     local moveDir = dir + self.mangle
     if speed > 0 then
@@ -5826,6 +5808,10 @@ local function interactOrPrompt(self: Game, act: boolean): (string, string)
         if act then doLeave(self) end
         return "[C / E] LEAVE", "grey"
     end
+    local handled, lMsg, lTone = COOP.tryLocalOverlay(self, act)
+    if handled then
+        return lMsg, lTone
+    end
     local myId: number = COOP.myId(self)
     if act and self.netRole == "guest" then
         self.guestActSeq += 1
@@ -6217,7 +6203,7 @@ local function keyToNameChar(key: number): string?
 end
 
 CoopMod.bind({
-    MAT = MAT, PHASE = PHASE, MSTATE = MSTATE, L3 = L3,
+    MAT = MAT, PHASE = PHASE, MSTATE = MSTATE, L3 = L3, KEY = KEY,
     camBasis = camBasis, floorForY = floorForY, dist2 = dist2, pointInBox = pointInBox, collide = collide,
     addBox = addBox, addL3Doors = addL3Doors, addIntDoor = addIntDoor, addLocker = addLocker,
     addBench = addBench, addDesk = addDesk, addShelf = addShelf, addItem = addItem,
@@ -6258,6 +6244,7 @@ function L3.advance(self: any, seconds: number): boolean
     self.time += seconds
     L3.masterVol = self.masterVol
     COOP.tickNet(self, dt)
+    COOP.stepVoice(self, dt)
     if self.phase == PHASE.paused then
         self.pauseT += dt
         updateLoops(self, dt)
@@ -6265,6 +6252,8 @@ function L3.advance(self: any, seconds: number): boolean
         return true
     end
     if self.phase == PHASE.play then
+        COOP.stepRunStats(self, dt)
+        COOP.stepOverlays(self, dt)
         L3.applyPointerLockLook(self)
         local rc = self.vmRightClick
         if rc ~= nil and rc.value ~= self.lastRightClick then
@@ -6475,17 +6464,11 @@ function L3.keyboardEvent(self: any, event: KeyboardEvent): boolean
     if self.downed then
         return true
     end
+    if COOP.handlePlayKey(self, key) then
+        return true
+    end
     if key == KEY.f then
-        if self.hidden then
-            doLeave(self)
-            self.flashOn = true
-        else
-            self.flashOn = not self.flashOn
-        end
-        if self.flashOn then
-            self.glowHolding = false
-        end
-        sfxAt(self, "flashClick", self.pos.x, self.pos.z, 5, 0.5)
+        COOP.toggleFlash(self)
     elseif key == KEY.r or key == KEY.t then
         L3.handleGlowstickAction(self)
     elseif key == KEY.e then
@@ -6591,20 +6574,14 @@ function L3.pointerDown(self: any, event: PointerEvent)
         return
     end
     event:hit()
+    if COOP.handlePlayClick(self, event.position.x, event.position.y) then
+        return
+    end
     if self.suppressLeftClick then
         self.suppressLeftClick = false
         return
     end
-    if self.hidden then
-        doLeave(self)
-        self.flashOn = true
-    else
-        self.flashOn = not self.flashOn
-    end
-    if self.flashOn then
-        self.glowHolding = false
-    end
-    sfxAt(self, "flashClick", self.pos.x, self.pos.z, 5, 0.5)
+    COOP.toggleFlash(self)
 end
 
 function L3.init(self: Game, context: Context): boolean
@@ -6661,6 +6638,7 @@ function L3.init(self: Game, context: Context): boolean
         if self.vmNetSeqIn ~= nil then
             self.netSeqIn = self.vmNetSeqIn.value
         end
+        COOP.bindVoiceVM(vm)
     end
     return true
 end
@@ -6673,6 +6651,7 @@ return function(context: Context): Layout<Game>
     -- cast through any: the checker's intersection matching rejects the
     -- Game alias against Node<Game> even though every field matches
     local g = newGame() :: any
+    COOP.initRunFields(g)
     g.init = L3.init
     g.advance = L3.advance
     g.draw = L3.draw

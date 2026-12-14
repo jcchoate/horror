@@ -77,6 +77,9 @@
         <ViewModelPropertyString name="netIn" id="0:64"/>
         <ViewModelPropertyNumber name="netSeqOut" id="0:65"/>
         <ViewModelPropertyNumber name="netSeqIn" id="0:66"/>
+        <ViewModelPropertyString name="voicePos" id="0:67"/>
+        <ViewModelPropertyNumber name="micNoise" id="0:68"/>
+        <ViewModelPropertyString name="voiceStatus" id="0:69"/>
         <ViewModelInstance name="Default" id="0:41" exports="true">
             <ViewModelInstanceEnum propertyValue="0:74" viewModelPropertyId="0:42" id="0:141"/>
             <ViewModelInstanceEnum propertyValue="0:78" viewModelPropertyId="0:43" id="0:142"/>
@@ -102,6 +105,9 @@
             <ViewModelInstanceString propertyValue="" viewModelPropertyId="0:64" id="0:162"/>
             <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:65" id="0:163"/>
             <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:66" id="0:164"/>
+            <ViewModelInstanceString propertyValue="" viewModelPropertyId="0:67" id="0:165"/>
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:68" id="0:166"/>
+            <ViewModelInstanceString propertyValue="off" viewModelPropertyId="0:69" id="0:167"/>
         </ViewModelInstance>
     </ViewModel>
 
