@@ -133,9 +133,13 @@ function UiMod.drawPlay(self: any, renderer: Renderer)
         renderer:modulateOpacity(1)
     end
 
-    -- dynamic interaction prompt, lower centre (hidden while a physical tool/hand action is playing)
+    -- dynamic interaction [E] + dedicated cover [C] prompts, lower centre
     if (self.actKind or "") == "" then
         local pStr, pTone = interactOrPrompt(self, false)
+        local hStr, hTone = "", ""
+        if not self.hidden then
+            hStr, hTone = OPS.hideOrPrompt(self, OPS.myId(self), self.pos.x, self.pos.y, self.pos.z, false)
+        end
         if pStr ~= "" then
             local cacheKey = pStr .. "|" .. pTone
             if cacheKey ~= self.tDynPromptKey then
@@ -146,6 +150,11 @@ function UiMod.drawPlay(self: any, renderer: Renderer)
                 self.tDynPromptKey = cacheKey
             end
             drawTextCentered(self.tDynPrompt, renderer, w / 2, h - 60)
+        end
+        if hStr ~= "" then
+            local hCol = if hTone == "red" then Color.rgb(200, 60, 45) else Color.rgb(190, 188, 178)
+            local hy = if pStr ~= "" then h - 94 else h - 60
+            drawTextCentered(makeText(self, hStr, 24, hCol), renderer, w / 2, hy)
         end
     end
 
@@ -456,7 +465,8 @@ local function drawControlsPanel(self: any, renderer: Renderer)
         { "MOUSE / ARROWS","LOOK AROUND" },
         { "SHIFT",         "SPRINT (BUILDS FOOTSTEP NOISE)" },
         { "LMB / F",       "TOGGLE FLASHLIGHT (ATTRACTS THREATS)" },
-        { "E",             "USE TOOLS / FLIP BREAKERS / DOORS / HIDE" },
+        { "E",             "REVIVE / USE TOOLS / BREAKERS / DOORS" },
+        { "C",             "HIDE / LEAVE LOCKER OR TABLE" },
         { "G",             "DROP HELD TOOL" },
         { "RMB / R / T",   "READY & THROW GLOWSTICK LURE" },
         { "ESC",           "PAUSE / SETTINGS" },

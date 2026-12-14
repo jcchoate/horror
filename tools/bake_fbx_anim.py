@@ -389,10 +389,10 @@ def bake_fbx_to_wraith(
 
 
 if __name__ == "__main__":
-    fbx_in = sys.argv[1] if len(sys.argv) > 1 else "/Users/jared/.gemini/antigravity/brain/ff51de99-5d71-4dcd-a3d3-a6827196a169/.user_uploaded/media_1796750950909_e3996eb3.fbx"
+    fbx_in = sys.argv[1] if len(sys.argv) > 1 else "/Users/jared/horror/assets/zombie crawl.fbx"
     out_bin = sys.argv[2] if len(sys.argv) > 2 else "/Users/jared/horror/assets/wraith_crawl.bin"
-    y_off = float(sys.argv[3]) if len(sys.argv) > 3 else 0.19
-    n_frames = int(sys.argv[4]) if len(sys.argv) > 4 else 48
+    y_off = float(sys.argv[3]) if len(sys.argv) > 3 else 0.06
+    n_frames = int(sys.argv[4]) if len(sys.argv) > 4 else 72
     s_t = float(sys.argv[5]) if len(sys.argv) > 5 else 0.0
     e_t = float(sys.argv[6]) if len(sys.argv) > 6 else -1.0
     use_rz = bool(int(sys.argv[7])) if len(sys.argv) > 7 else False

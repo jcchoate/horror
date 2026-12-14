@@ -329,6 +329,40 @@ function CoopMod.countAlivePlayers(self: any): number
     return alive
 end
 
+function CoopMod.findDownedTarget(self: any, actorId: number, px: number, py: number, pz: number): number
+    if not self.coopMode then
+        return 0
+    end
+    local dist2 = OPS.dist2
+    local myId = CoopMod.myId(self)
+    local bestId, bestD = 0, 2.8
+    for pid = 1, 4 do
+        if pid ~= actorId then
+            local tpPos, tpYaw, tpDowned
+            if pid == myId then
+                tpPos, tpYaw, tpDowned = self.pos, self.yaw, self.downed == true
+            else
+                local p = CoopMod.getPartner(self, pid)
+                if p ~= nil and p.connected then
+                    tpPos, tpYaw, tpDowned = p.pos, p.yaw, p.downed == true
+                end
+            end
+            if tpDowned and tpPos ~= nil and math.abs(py - tpPos.y) < 1.8 then
+                local d0 = dist2(px, pz, tpPos.x, tpPos.z)
+                local bx = tpPos.x - math.sin(tpYaw) * 0.75
+                local bz = tpPos.z - math.cos(tpYaw) * 0.75
+                local d1 = dist2(px, pz, bx, bz)
+                local d = math.min(d0, d1)
+                if d < bestD then
+                    bestD = d
+                    bestId = pid
+                end
+            end
+        end
+    end
+    return bestId
+end
+
 function CoopMod.revivePlayer(self: any, _reviverId: number, targetId: number)
     local myId = CoopMod.myId(self)
     local tx, ty, tz = self.pos.x, self.pos.y, self.pos.z
@@ -1765,12 +1799,8 @@ function CoopMod.getActionSpec(self: any, actorId: number, px: number, py: numbe
         return "", 0, 0, 0, 0, 0
     end
     local dist2, floorForY = OPS.dist2, OPS.floorForY
-    if self.coopMode then
-        for _, rp in CoopMod.remotePlayers(self) do
-            if rp.downed and math.abs(py - rp.pos.y) < 1.35 and dist2(px, pz, rp.pos.x, rp.pos.z) < 2.3 then
-                return "", 0, 0, 0, 0, 0
-            end
-        end
+    if CoopMod.findDownedTarget(self, actorId, px, py, pz) > 0 then
+        return "", 0, 0, 0, 0, 0
     end
     local escapeLocksCleared = OPS.escapeLocksCleared
     local held = OPS.getHeld(self, actorId)
@@ -1966,21 +1996,18 @@ end
 function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: number, pz: number, yaw: number, act: boolean): (string, string)
     local PHASE = OPS.PHASE
     local dist2, floorForY = OPS.dist2, OPS.floorForY
-    local flipBreaker, doHide, escapeLocksCleared = OPS.flipBreaker, OPS.doHide, OPS.escapeLocksCleared
-    local itemSelectable, loudSound, nearHideSpot = OPS.itemSelectable, OPS.loudSound, OPS.nearHideSpot
+    local flipBreaker, escapeLocksCleared = OPS.flipBreaker, OPS.escapeLocksCleared
+    local itemSelectable, loudSound = OPS.itemSelectable, OPS.loudSound
     local sfxAt, shrinkTagged, toggleIntDoor = OPS.sfxAt, OPS.shrinkTagged, OPS.toggleIntDoor
     if self.phase ~= PHASE.play or CoopMod.isPlayerDowned(self, actorId) then
         return "", ""
     end
-    if self.coopMode then
-        for _, rp in CoopMod.remotePlayers(self) do
-            if rp.downed and math.abs(py - rp.pos.y) < 1.35 and dist2(px, pz, rp.pos.x, rp.pos.z) < 2.3 then
-                if act then
-                    CoopMod.revivePlayer(self, actorId, rp.id)
-                end
-                return "[E] REVIVE TEAMMATE", "green"
-            end
+    local revId = CoopMod.findDownedTarget(self, actorId, px, py, pz)
+    if revId > 0 then
+        if act then
+            CoopMod.revivePlayer(self, actorId, revId)
         end
+        return "[E] REVIVE TEAMMATE", "green"
     end
     local held = OPS.getHeld(self, actorId)
     local pfl = floorForY(py)
@@ -2376,22 +2403,32 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
         end
     end
 
-    -- 10. Stealth Lockers / Crawl-under Benches & Bed (1 player max!)
+    return "", ""
+end
+
+function CoopMod.hideOrPrompt(self: any, actorId: number, px: number, py: number, pz: number, act: boolean): (string, string)
+    if self.phase ~= OPS.PHASE.play or self.downed then
+        return "", ""
+    end
+    if self.hidden then
+        if act then OPS.doLeave(self) end
+        return "[C] LEAVE", "grey"
+    end
+    local nearHideSpot, doHide, sfxAt = OPS.nearHideSpot, OPS.doHide, OPS.sfxAt
     for i, cl in self.closets do
         if nearHideSpot(px, py, pz, cl) then
             if self.coopMode and cl.occupiedBy ~= 0 and cl.occupiedBy ~= actorId then
-                if act and actorId == 1 then
+                if act then
                     sfxAt(self, "breakerClunk", cl.pos.x, cl.pos.z, 8, 0.35, cl.pos.y)
                     self.netWarnText = "OCCUPIED! SPOT TAKEN"
                     self.netWarnT = 1.6
                 end
                 return "OCCUPIED! (SPOT TAKEN)", "red"
             end
-            if act and actorId == 1 then doHide(self, i) end
-            return if cl.kind == "bench" then "[E] HIDE UNDER" else "[E] HIDE IN LOCKER", "grey"
+            if act then doHide(self, i) end
+            return if cl.kind == "bench" then "[C] HIDE UNDER" else "[C] HIDE IN LOCKER", "grey"
         end
     end
-
     return "", ""
 end
 

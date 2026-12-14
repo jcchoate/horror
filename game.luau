@@ -805,6 +805,7 @@ local COOP: any = {
     resetPartners = CoopMod.resetPartners,
     isPlayerDowned = CoopMod.isPlayerDowned,
     countAlivePlayers = CoopMod.countAlivePlayers,
+    hideOrPrompt = CoopMod.hideOrPrompt,
     stepRemoteHazardsAndExit = CoopMod.stepRemoteHazardsAndExit,
     evalRemoteStimAll = CoopMod.evalRemoteStimAll,
     bestRemoteGlow = CoopMod.bestRemoteGlow,
@@ -5063,6 +5064,13 @@ local function alignLocalDeathCam(self: Game, monPos: Vec3)
 end
 
 function L3.onLocalDowned(self: Game, tOpt: number?)
+    if self.hidden and self.hiddenSlot > 0 then
+        local cl = self.closets[self.hiddenSlot]
+        if cl ~= nil then
+            if cl.occupiedBy == COOP.myId(self) then cl.occupiedBy = 0 end
+            self.pos = v3(cl.exitPos.x, cl.pos.y, cl.exitPos.z)
+        end
+    end
     self.downed = true
     self.downT = tOpt or 0
     self.hidden = false
@@ -5108,6 +5116,12 @@ local function triggerDeath(self: Game, idxOpt: number?, victimOpt: number?)
             L3.onLocalDowned(self, 0)
         else
             local gp = COOP.getPartner(self, victim)
+            if gp.hidden and gp.hiddenSlot > 0 then
+                local cl = self.closets[gp.hiddenSlot]
+                if cl ~= nil then
+                    gp.pos = v3(cl.exitPos.x, cl.pos.y, cl.exitPos.z)
+                end
+            end
             if gp.heldItem > 0 then
                 COOP.dropItemFor(self, victim, gp.pos.x, gp.pos.y, gp.pos.z, gp.yaw, true)
             end
@@ -5499,6 +5513,13 @@ local function itemSelectable(self: Game, it: Item): boolean
     if it.heldBy ~= 0 or self.heldItem == it.id then
         return false
     end
+    if self.coopMode then
+        for _, rp in COOP.remotePlayers(self) do
+            if rp.heldItem == it.id then
+                return false
+            end
+        end
+    end
     if it.id == 5 and not self.puz.closetOpen then
         return false
     end
@@ -5801,26 +5822,10 @@ local function interactOrPrompt(self: Game, act: boolean): (string, string)
     end
     if self.hidden then
         if act then doLeave(self) end
-        return "[E] LEAVE", "grey"
+        return "[C / E] LEAVE", "grey"
     end
     local myId: number = COOP.myId(self)
     if act and self.netRole == "guest" then
-        for i, cl in self.closets do
-            if nearHideSpot(self.pos.x, self.pos.y, self.pos.z, cl) then
-                if cl.occupiedBy ~= 0 and cl.occupiedBy ~= myId then
-                    sfxAt(self, "breakerClunk", cl.pos.x, cl.pos.z, 8, 0.35, cl.pos.y)
-                    self.netWarnText = "OCCUPIED! SPOT TAKEN"
-                    self.netWarnT = 1.6
-                    return "OCCUPIED! (SPOT TAKEN)", "red"
-                end
-                local msg: string, tone: string = COOP.interactPlayer(self, myId, self.pos.x, self.pos.y, self.pos.z, self.yaw, false)
-                if msg == "[E] HIDE UNDER" or msg == "[E] HIDE IN LOCKER" then
-                    doHide(self, i)
-                    return msg, tone
-                end
-                break
-            end
-        end
         self.guestActSeq += 1
         return "", ""
     end
@@ -6187,7 +6192,7 @@ CoopMod.bind({
     resetGame = resetGame, alignLocalDeathCam = alignLocalDeathCam, stopAll = stopAll,
     interactPlayer = COOP.interactPlayer, dropItemFor = COOP.dropItemFor, interact = interact,
     spawnGlowstick = COOP.spawnGlowstick, isSwitchActive = COOP.isSwitchActive,
-    flipBreaker = flipBreaker, doHide = doHide, escapeLocksCleared = escapeLocksCleared,
+    flipBreaker = flipBreaker, doHide = doHide, doLeave = doLeave, escapeLocksCleared = escapeLocksCleared,
     hasLineOfSight = hasLineOfSight, pickWaypoint = pickWaypoint, setMonsterState = setMonsterState,
     triggerDeath = triggerDeath,
     itemSelectable = itemSelectable, loudSound = loudSound, nearHideSpot = nearHideSpot,
@@ -6205,6 +6210,7 @@ UiMod.bind({
     drawTextCentered = drawTextCentered, drawTextRight = drawTextRight,
     escapeLocksCleared = escapeLocksCleared, interactOrPrompt = interactOrPrompt,
     myId = COOP.myId, netCount = COOP.netCount, countAlivePlayers = COOP.countAlivePlayers,
+    hideOrPrompt = COOP.hideOrPrompt,
 })
 
 function L3.advance(self: any, seconds: number): boolean
@@ -6536,6 +6542,8 @@ function L3.keyboardEvent(self: any, event: KeyboardEvent): boolean
         elseif not COOP.triggerToolAction(self) then
             interact(self)
         end
+    elseif key == KEY.c then
+        COOP.hideOrPrompt(self, COOP.myId(self), self.pos.x, self.pos.y, self.pos.z, true)
     elseif key == KEY.g then
         if not self.hidden then
             dropHeldItem(self, false)
