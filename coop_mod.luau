@@ -242,10 +242,28 @@ function CoopMod.makeCfg(coop: boolean): any
     }
 end
 
+local function safePlayerName(raw: string?, fallback: string): string
+    local s = string.upper(tostring(raw or ""))
+    local cleaned = string.gsub(s, "[^A-Z0-9 _%-]", "")
+    cleaned = string.gsub(cleaned, "^%s+", "")
+    cleaned = string.gsub(cleaned, "%s+$", "")
+    if #cleaned > 14 then
+        cleaned = string.sub(cleaned, 1, 14)
+        cleaned = string.gsub(cleaned, "%s+$", "")
+    end
+    if cleaned == "" then
+        return fallback
+    end
+    return cleaned
+end
+
+CoopMod.sanitizeName = safePlayerName
+
 function CoopMod.emptyPartner(): any
     return {
         id = 2,
         connected = false,
+        name = "", skinId = 1, bgSkinId = 0,
         pos = v3(4.5, 0, 13.5), smoothPos = v3(4.5, 0, 13.5),
         yaw = 0, smoothYaw = 0, pitch = 0, smoothPitch = 0,
         flashOn = false, glowHolding = false, hidden = false, hiddenSlot = -1,
@@ -400,6 +418,9 @@ function CoopMod.resetPartners(self: any, keepConnected: boolean)
         p.flashRaise, p.itemRaise, p.sprinting, p.noiseLevel, p.wadeT, p.stepT = 0, 0, false, 0, 0, 0
         p.crouchT = 0
         p.downed, p.downT, p.reviveGraceT = false, 0, 0
+        if p.skinId == nil or p.skinId < 1 then p.skinId = 1 end
+        if p.name == nil then p.name = "" end
+        if p.bgSkinId == nil then p.bgSkinId = 0 end
         if not keepConnected then
             p.lastActSeq, p.lastDropSeq, p.lastThrowSeq = 0, 0, 0
         end
@@ -1069,12 +1090,13 @@ function CoopMod.sendHostSnapshot(self: any)
         b2i(self.puz.l3ExitOpen or OPS.isSwitchActive(self, self.swExit[1])),
         b2i(self.puz.l3ExitOpen or OPS.isSwitchActive(self, self.swExit[2])),
         self.killerIdx :: number, self.deathVictim :: number)
-    local h3 = string.format("%.2f;%.2f;%.2f;%.3f;%.3f;%d;%d;%d;%d;%.2f;%.2f;%.2f;%d;%d;%d;%.2f",
+    local h3 = string.format("%.2f;%.2f;%.2f;%.3f;%.3f;%d;%d;%d;%d;%.2f;%.2f;%.2f;%d;%d;%d;%.2f;%d;%s",
         self.pos.x :: number, self.pos.y :: number, self.pos.z :: number, self.yaw :: number, self.pitch :: number,
         b2i(self.flashOn), b2i(self.glowHolding),
         b2i(self.hidden), self.hiddenSlot :: number, self.walkBobAmp :: number, L3.playerWalkT :: number,
         self.time :: number, self.partner.heldItem :: number, b2i(self.nightmare),
-        b2i(self.downed), (self.downT or 0) :: number)
+        b2i(self.downed), (self.downT or 0) :: number,
+        math.floor(CoopMod.skinId or 1), safePlayerName(CoopMod.playerName, "HOST"))
     local head = h1 .. ";" .. h2 .. ";" .. h3
     local itParts: { string } = {}
     for _, it in self.items do
@@ -1099,12 +1121,13 @@ function CoopMod.sendHostSnapshot(self: any)
     for pid = 2, 4 do
         local gp = CoopMod.getPartner(self, pid)
         if gp.connected then
-            guestParts[#guestParts + 1] = string.format("%d,%.2f,%.2f,%.2f,%.3f,%.3f,%d,%d,%d,%d,%.2f,%.2f,%d,%d,%.2f",
+            guestParts[#guestParts + 1] = string.format("%d,%.2f,%.2f,%.2f,%.3f,%.3f,%d,%d,%d,%d,%.2f,%.2f,%d,%d,%.2f,%d,%s",
                 pid, gp.pos.x :: number, gp.pos.y :: number, gp.pos.z :: number,
                 gp.yaw :: number, gp.pitch :: number,
                 b2i(gp.flashOn), b2i(gp.glowHolding), b2i(gp.hidden), gp.hiddenSlot :: number,
                 gp.walkAmp :: number, gp.walkT :: number, gp.heldItem :: number,
-                b2i(gp.downed), (gp.downT or 0) :: number)
+                b2i(gp.downed), (gp.downT or 0) :: number,
+                math.floor(gp.skinId or 1), safePlayerName(gp.name, "P" .. tostring(pid)))
         end
     end
     self.vmNetOut.value = table.concat({ "S", head, table.concat(itParts, ","), table.concat(monParts, "~"), table.concat(glParts, "~"), sfxStr, table.concat(guestParts, "~") }, "|")
@@ -1119,10 +1142,11 @@ function CoopMod.sendGuestState(self: any)
         self.pos.x :: number, self.pos.y :: number, self.pos.z :: number, self.yaw :: number, self.pitch :: number,
         b2i(self.flashOn), b2i(self.glowHolding),
         b2i(self.hidden), self.hiddenSlot :: number, self.walkBobAmp :: number, L3.playerWalkT :: number)
-    local g2 = string.format("%d;%.2f;%d;%d;%d;%.2f;%.2f;%.2f",
+    local g2 = string.format("%d;%.2f;%d;%d;%d;%.2f;%.2f;%.2f;%d;%s",
         b2i(self.sprinting), self.noiseLevel :: number,
         self.guestActSeq :: number, self.guestDropSeq :: number, self.guestThrowSeq :: number,
-        self.guestThrowVel.x :: number, self.guestThrowVel.y :: number, self.guestThrowVel.z :: number)
+        self.guestThrowVel.x :: number, self.guestThrowVel.y :: number, self.guestThrowVel.z :: number,
+        math.floor(CoopMod.skinId or 1), safePlayerName(CoopMod.playerName, "PLAYER"))
     self.vmNetOut.value = g1 .. ";" .. g2
     self.netSeqOut += 1
     self.vmNetSeqOut.value = self.netSeqOut
@@ -1144,7 +1168,11 @@ function CoopMod.applyIncoming(self: any, raw: string)
     local p3 = string.sub(raw, 1, 3)
     local p4 = string.sub(raw, 1, 4)
     local p5 = string.sub(raw, 1, 5)
-    if p3 == "ID;" and self.netRole == "guest" then
+    if p5 == "PREF;" then
+        local pf = string.split(raw, ";")
+        CoopMod.setLocalProfile(self, tonumber(pf[2]) or 1, pf[3] or "")
+        return
+    elseif p3 == "ID;" and self.netRole == "guest" then
         local sid = math.floor(tonumber(string.sub(raw, 4)) or 2)
         if sid >= 2 and sid <= 4 then
             CoopMod.myPlayerId = sid
@@ -1183,6 +1211,12 @@ function CoopMod.applyIncoming(self: any, raw: string)
         if #f < 20 then return end
         local gp = CoopMod.getPartner(self, guestSlot)
         gp.connected = true
+        if #f >= 21 then
+            gp.skinId = math.clamp(math.floor(tonumber(f[21]) or gp.skinId or 1), 1, 5)
+        end
+        if #f >= 22 then
+            gp.name = safePlayerName(f[22], "P" .. tostring(guestSlot))
+        end
         if gp.downed then
             gp.yaw = tonumber(f[5]) or gp.yaw
             gp.pitch = tonumber(f[6]) or gp.pitch
@@ -1343,6 +1377,12 @@ function CoopMod.applyIncoming(self: any, raw: string)
                 pHost.hiddenSlot = -1
             end
         end
+        if #h >= 37 then
+            pHost.skinId = math.clamp(math.floor(tonumber(h[37]) or pHost.skinId or 1), 1, 5)
+        end
+        if #h >= 38 then
+            pHost.name = safePlayerName(h[38], "HOST")
+        end
         for pid = 2, 4 do
             if pid ~= myId then
                 CoopMod.getPartner(self, pid).connected = false
@@ -1397,6 +1437,12 @@ function CoopMod.applyIncoming(self: any, raw: string)
                                 rp.hidden = false
                                 rp.hiddenSlot = -1
                             end
+                        end
+                        if #gp >= 16 then
+                            rp.skinId = math.clamp(math.floor(tonumber(gp[16]) or rp.skinId or 1), 1, 5)
+                        end
+                        if #gp >= 17 then
+                            rp.name = safePlayerName(gp[17], "P" .. tostring(pid))
                         end
                     end
                 end
@@ -2942,8 +2988,8 @@ function CoopMod.bestRemoteFlash(self: any, eye: any): any
     return best
 end
 
-function CoopMod.prepareRemoteMeshes(self: any, AnimMod: any, emitGripFn: any, uboSize: number): { GPUBindGroup }
-    local drawRemotes: { GPUBindGroup } = {}
+function CoopMod.prepareRemoteMeshes(self: any, AnimMod: any, emitGripFn: any, uboSize: number): { any }
+    local drawRemotes: { any } = {}
     local canDrawPartner = self.coopMode
         and (self.phase == OPS.PHASE.play or self.phase == OPS.PHASE.paused or self.phase == OPS.PHASE.dead)
         and self.pipeP ~= nil and self.partnerVBuf ~= nil and self.partnerIBuf ~= nil and self.partnerIdxCount > 0
@@ -2957,11 +3003,17 @@ function CoopMod.prepareRemoteMeshes(self: any, AnimMod: any, emitGripFn: any, u
         local rpSpot = if not rp.downed and rp.hidden and rp.hiddenSlot > 0 then self.closets[rp.hiddenSlot] else nil
         if rpSpot ~= nil and rpSpot.kind ~= "bench" then continue end
         if not L3.showFloor(self, OPS.floorForY(rp.smoothPos.y), rp.smoothPos.z) then continue end
+        local skId = math.clamp(math.floor(rp.skinId or 1), 1, 5)
+        local sk = CoopMod.SKINS[skId] or CoopMod.SKINS[1]
+        local rBones = if sk ~= nil and sk.bones ~= nil then sk.bones else self.playerBones
+        local rImg: any = if sk ~= nil and sk.img ~= nil then sk.img else self.playerImg
+        local rVBuf = if sk ~= nil and sk.fullVBuf ~= nil then sk.fullVBuf else self.partnerVBuf
+        local rIBuf = if sk ~= nil and sk.fullIBuf ~= nil then sk.fullIBuf else self.partnerIBuf
+        local rIdxCount = if sk ~= nil and sk.fullIdxCount > 0 then sk.fullIdxCount else self.partnerIdxCount
         local isSlot2 = (rp == self.partner)
         if isSlot2 then
             rp.uboStag = self.partnerUboStag
             rp.ubo = self.partnerUbo
-            rp.bg = self.partnerBG
             rp.world = self.partnerWorld
             rp.skin = self.partnerSkin
         end
@@ -2969,7 +3021,7 @@ function CoopMod.prepareRemoteMeshes(self: any, AnimMod: any, emitGripFn: any, u
             rp.uboStag = buffer.create(uboSize)
             rp.world = {}
             rp.skin = {}
-            for bi = 1, #self.playerBones do
+            for bi = 1, #rBones do
                 rp.world[bi] = Mat4.identity()
                 rp.skin[bi] = Mat4.identity()
             end
@@ -2986,7 +3038,7 @@ function CoopMod.prepareRemoteMeshes(self: any, AnimMod: any, emitGripFn: any, u
             rbz = rp.smoothPos.z - rSy * rx + rCy * rz
             Vector.xyz(rbx, rby, rbz):writeVec4(rp.uboStag, 0, 1.0)
             Vector.xyz(rSy, rCy, self.time):writeVec4(rp.uboStag, 16, 0)
-            AnimMod.evalDyingPlayer(self.playerBones, rp.world, rp.skin, rp.uboStag, L3.playerDying, rp.downT or 0)
+            AnimMod.evalDyingPlayer(rBones, rp.world, rp.skin, rp.uboStag, L3.playerDying, rp.downT or 0)
         else
             local crouchK = rp.crouchT or 0
             local rRootY = 0
@@ -3000,7 +3052,7 @@ function CoopMod.prepareRemoteMeshes(self: any, AnimMod: any, emitGripFn: any, u
             rbz = rp.smoothPos.z - rCy * 0.12 * crouchK
             Vector.xyz(rbx, rby, rbz):writeVec4(rp.uboStag, 0, 1.0)
             Vector.xyz(rSy, rCy, self.time):writeVec4(rp.uboStag, 16, 0)
-            AnimMod.evalRemotePlayer(self.playerBones, rp.world, rp.skin, rp.uboStag,
+            AnimMod.evalRemotePlayer(rBones, rp.world, rp.skin, rp.uboStag,
                 L3.playerWalk, rp.walkT, rp.smoothPitch, rp.walkAmp * (1 - crouchK), rp.walkBobPhase,
                 rp.flashRaise, rp.itemRaise, crouchK)
         end
@@ -3009,14 +3061,15 @@ function CoopMod.prepareRemoteMeshes(self: any, AnimMod: any, emitGripFn: any, u
         else
             rp.ubo:write(rp.uboStag, 0, 0, uboSize)
         end
-        if rp.bg == nil and rp.ubo ~= nil and self.playerImg ~= nil and self.playerImg.width > 0
+        if (rp.bg == nil or rp.bgSkinId ~= skId) and rp.ubo ~= nil and rImg ~= nil and rImg.width > 0
             and self.wraithLayout ~= nil and self.wraithSampler ~= nil then
             rp.bg = GPUBindGroup.new({
                 layout = self.wraithLayout,
                 ubos = {{slot = 0, buffer = rp.ubo}},
-                textures = {{slot = 1, view = self.playerImg:view()}},
+                textures = {{slot = 1, view = rImg:view()}},
                 samplers = {{slot = 2, sampler = self.wraithSampler}},
             })
+            rp.bgSkinId = skId
             if isSlot2 then
                 self.partnerUbo = rp.ubo
                 self.partnerBG = rp.bg
@@ -3042,7 +3095,7 @@ function CoopMod.prepareRemoteMeshes(self: any, AnimMod: any, emitGripFn: any, u
             end
         end
         if rp.bg ~= nil then
-            drawRemotes[#drawRemotes + 1] = rp.bg
+            drawRemotes[#drawRemotes + 1] = { bg = rp.bg, vBuf = rVBuf, iBuf = rIBuf, idxCount = rIdxCount }
         end
     end
     return drawRemotes
@@ -3994,6 +4047,184 @@ function CoopMod.nextMazeStep(self: any, sx: number, sy: number, sz: number, tx:
         expTime = self.time + (if found then 0.28 else 0.70),
     }
     return resX, resZ
+end
+
+CoopMod.SKIN_NAMES = { "REMY", "SUIT", "DENIM", "CASUAL", "DARK" }
+CoopMod.SKINS = {} :: { [number]: any }
+CoopMod.NAME_TAGS = {} :: { any }
+CoopMod.skinId = 1
+CoopMod.playerName = "PLAYER"
+CoopMod.editingName = false
+
+local function safeIdxCount(sz: number): number
+    local c = math.floor(sz / 2)
+    if (c % 3) ~= 0 then
+        c -= (c % 3)
+    end
+    return c
+end
+
+function CoopMod.applyLocalSkin(self: any, sid: number)
+    local id = math.clamp(math.floor(sid), 1, #CoopMod.SKIN_NAMES)
+    CoopMod.skinId = id
+    local sk = CoopMod.SKINS[id] or CoopMod.SKINS[1]
+    if sk == nil then return end
+    self.playerBones = sk.bones
+    self.playerVBuf = sk.bodyVBuf
+    self.playerIBuf = sk.bodyIBuf
+    self.playerIdxCount = sk.bodyIdxCount
+    self.armsVBuf = sk.armsVBuf
+    self.armsIBuf = sk.armsIBuf
+    self.armsIdxCount = sk.armsIdxCount
+    self.playerImg = sk.img
+    self.playerBG = nil
+    self.armsBG = nil
+    if self.wraithLayout ~= nil and self.wraithSampler ~= nil and sk.img.width > 0 then
+        if self.playerUbo ~= nil then
+            self.playerBG = GPUBindGroup.new({
+                layout = self.wraithLayout,
+                ubos = {{slot = 0, buffer = self.playerUbo}},
+                textures = {{slot = 1, view = sk.img:view()}},
+                samplers = {{slot = 2, sampler = self.wraithSampler}},
+            })
+        end
+        if self.armsUbo ~= nil then
+            self.armsBG = GPUBindGroup.new({
+                layout = self.wraithLayout,
+                ubos = {{slot = 0, buffer = self.armsUbo}},
+                textures = {{slot = 1, view = sk.img:view()}},
+                samplers = {{slot = 2, sampler = self.wraithSampler}},
+            })
+        end
+    end
+end
+
+function CoopMod.setLocalProfile(self: any, sid: number, name: string)
+    CoopMod.playerName = safePlayerName(name, "PLAYER")
+    CoopMod.applyLocalSkin(self, sid)
+end
+
+function CoopMod.saveLocalProfile(self: any)
+    if self.vmNetCmd ~= nil then
+        self.vmNetCmd.value = "pref:" .. tostring(CoopMod.skinId) .. ":" .. safePlayerName(CoopMod.playerName, "PLAYER")
+    end
+end
+
+function CoopMod.initSkins(self: any, context: any, loadSkelFn: any, pBones: any, pImg: any)
+    CoopMod.SKINS[1] = {
+        id = 1, name = CoopMod.SKIN_NAMES[1], bones = pBones,
+        bodyVBuf = self.playerVBuf, bodyIBuf = self.playerIBuf, bodyIdxCount = self.playerIdxCount,
+        armsVBuf = self.armsVBuf, armsIBuf = self.armsIBuf, armsIdxCount = self.armsIdxCount,
+        fullVBuf = self.partnerVBuf, fullIBuf = self.partnerIBuf, fullIdxCount = self.partnerIdxCount,
+        img = pImg,
+    }
+    for sid = 2, #CoopMod.SKIN_NAMES do
+        local pre = "skin" .. tostring(sid)
+        local sv = context:blob(pre .. "Verts")
+        local ssk = context:blob(pre .. "Skel")
+        local sbi = context:blob(pre .. "BodyIdx")
+        local sai = context:blob(pre .. "ArmsIdx")
+        local sfi = context:blob(pre .. "FullIdx")
+        local simg = context:image(pre .. "Albedo")
+        if sv ~= nil and ssk ~= nil and sbi ~= nil and sai ~= nil and sfi ~= nil and simg ~= nil then
+            local svb = GPUBuffer.new({size = sv.size, usage = 'vertex', data = sv.data, immutable = true})
+            CoopMod.SKINS[sid] = {
+                id = sid, name = CoopMod.SKIN_NAMES[sid], bones = loadSkelFn(ssk.data),
+                bodyVBuf = svb,
+                bodyIBuf = GPUBuffer.new({size = sbi.size, usage = 'index', data = sbi.data, immutable = true}),
+                bodyIdxCount = safeIdxCount(sbi.size),
+                armsVBuf = svb,
+                armsIBuf = GPUBuffer.new({size = sai.size, usage = 'index', data = sai.data, immutable = true}),
+                armsIdxCount = safeIdxCount(sai.size),
+                fullVBuf = svb,
+                fullIBuf = GPUBuffer.new({size = sfi.size, usage = 'index', data = sfi.data, immutable = true}),
+                fullIdxCount = safeIdxCount(sfi.size),
+                img = simg,
+            }
+        end
+    end
+    CoopMod.applyLocalSkin(self, CoopMod.skinId or 1)
+end
+
+local PREVIEW_STATE: { ubo: GPUBuffer?, stag: buffer?, bg: GPUBindGroup?, skinId: number, world: { Mat4 }, skin: { Mat4 } } = {
+    ubo = nil, stag = nil, bg = nil, skinId = 0, world = {}, skin = {},
+}
+
+function CoopMod.populatePreviewAndTags(self: any, AnimMod: any, drawRemotes: { any }, uboSize: number, fogD: number,
+    eye: any, fwd: any, right: any, up: any, focal: number, w: number, h: number)
+    CoopMod.NAME_TAGS = {}
+    local function pushTag(wx: number, wy: number, wz: number, text: string, downed: boolean)
+        local rx, ry, rz = wx - eye.x, wy - eye.y, wz - eye.z
+        local zc = rx * fwd.x + ry * fwd.y + rz * fwd.z
+        if zc <= 0.25 or zc >= 18.0 then return end
+        local xc = rx * right.x + ry * right.y + rz * right.z
+        local yc = rx * up.x + ry * up.y + rz * up.z
+        local sx = w * 0.5 + xc * focal / zc
+        local sy = h * 0.5 - yc * focal / zc
+        if sx < -120 or sx > w + 120 or sy < -60 or sy > h + 60 then return end
+        local fogAlpha = math.exp(-fogD * 0.52 * zc)
+        local edgeAlpha = if zc > 14.0 then math.clamp((18.0 - zc) / 4.0, 0, 1) else 1.0
+        local alpha = math.clamp(fogAlpha * edgeAlpha, 0, 1)
+        if alpha < 0.05 then return end
+        CoopMod.NAME_TAGS[#CoopMod.NAME_TAGS + 1] = {
+            text = text, sx = sx, sy = sy, alpha = alpha, downed = downed,
+        }
+    end
+    local L3 = OPS.L3
+    local isCharPreview = self.phase == OPS.PHASE.menu and self.menuSub == "character"
+    if isCharPreview and self.pipeP ~= nil and self.wraithLayout ~= nil and self.wraithSampler ~= nil then
+        local sk = CoopMod.SKINS[CoopMod.skinId] or CoopMod.SKINS[1]
+        if sk ~= nil and sk.fullVBuf ~= nil and sk.fullIBuf ~= nil and sk.fullIdxCount > 0 and sk.img.width > 0 then
+            if PREVIEW_STATE.stag == nil then
+                PREVIEW_STATE.stag = buffer.create(uboSize)
+                for bi = 1, 67 do
+                    PREVIEW_STATE.world[bi] = Mat4.identity()
+                    PREVIEW_STATE.skin[bi] = Mat4.identity()
+                end
+            end
+            local stag = PREVIEW_STATE.stag :: buffer
+            local px, py, pz = 5.7, 0.0, 13.7
+            local pYaw = math.pi + math.sin(self.time * 0.55) * 0.35 + self.time * 0.65
+            Vector.xyz(px, py, pz):writeVec4(stag, 0, 1.0)
+            Vector.xyz(math.sin(pYaw), math.cos(pYaw), self.time):writeVec4(stag, 16, 0)
+            AnimMod.evalRemotePlayer(sk.bones, PREVIEW_STATE.world, PREVIEW_STATE.skin, stag,
+                L3.playerWalk, 0, 0, 0.04, self.time * 2.2, 0, 0, 0)
+            if PREVIEW_STATE.ubo == nil then
+                PREVIEW_STATE.ubo = GPUBuffer.new({size = uboSize, usage = 'uniform', data = stag})
+            else
+                (PREVIEW_STATE.ubo :: GPUBuffer):write(stag, 0, 0, uboSize)
+            end
+            if PREVIEW_STATE.bg == nil or PREVIEW_STATE.skinId ~= sk.id then
+                PREVIEW_STATE.bg = GPUBindGroup.new({
+                    layout = self.wraithLayout,
+                    ubos = {{slot = 0, buffer = PREVIEW_STATE.ubo :: GPUBuffer}},
+                    textures = {{slot = 1, view = sk.img:view()}},
+                    samplers = {{slot = 2, sampler = self.wraithSampler}},
+                })
+                PREVIEW_STATE.skinId = sk.id
+            end
+            if PREVIEW_STATE.bg ~= nil then
+                drawRemotes[#drawRemotes + 1] = {
+                    bg = PREVIEW_STATE.bg, vBuf = sk.fullVBuf, iBuf = sk.fullIBuf, idxCount = sk.fullIdxCount,
+                }
+            end
+            pushTag(px, py + 1.92, pz, safePlayerName(CoopMod.playerName, "PLAYER"), false)
+        end
+    elseif self.coopMode and (self.phase == OPS.PHASE.play or self.phase == OPS.PHASE.paused or self.phase == OPS.PHASE.dead) then
+        for _, rp in CoopMod.remotePlayers(self) do
+            local rpSpot = if not rp.downed and rp.hidden and rp.hiddenSlot > 0 then self.closets[rp.hiddenSlot] else nil
+            if rpSpot ~= nil and rpSpot.kind ~= "bench" then continue end
+            if not L3.showFloor(self, OPS.floorForY(rp.smoothPos.y), rp.smoothPos.z) then continue end
+            if math.abs(rp.smoothPos.y - self.pos.y) > 2.6 then continue end
+            local crouchK = rp.crouchT or 0
+            local labelY = if rp.downed then (rp.smoothPos.y + 0.62) else (rp.smoothPos.y + 1.94 + (1.38 - 1.94) * crouchK)
+            if not OPS.segmentBlocked3D(self, eye.x, eye.y, eye.z, rp.smoothPos.x, labelY - 0.16, rp.smoothPos.z) then
+                local nm = safePlayerName(rp.name, if rp.id == 1 then "HOST" else ("P" .. tostring(rp.id)))
+                if rp.downed then nm = "[DOWNED] " .. nm end
+                pushTag(rp.smoothPos.x, labelY, rp.smoothPos.z, nm, rp.downed == true)
+            end
+        end
+    end
 end
 
 return CoopMod

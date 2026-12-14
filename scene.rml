@@ -145,6 +145,30 @@
     <BlobAsset file="assets/player_arms_idx.bin" name="playerArmsIdx" id="0:126"/>
     <BlobAsset file="assets/player_full_verts.bin" name="playerFullVerts" id="0:127"/>
     <BlobAsset file="assets/player_full_idx.bin" name="playerFullIdx" id="0:128"/>
+    <ImageAsset file="assets/skin2_albedo.png" format="png" name="skin2Albedo" id="0:210"/>
+    <BlobAsset file="assets/skin2_verts.bin" name="skin2Verts" id="0:211"/>
+    <BlobAsset file="assets/skin2_skel.bin" name="skin2Skel" id="0:212"/>
+    <BlobAsset file="assets/skin2_body_idx.bin" name="skin2BodyIdx" id="0:213"/>
+    <BlobAsset file="assets/skin2_arms_idx.bin" name="skin2ArmsIdx" id="0:214"/>
+    <BlobAsset file="assets/skin2_full_idx.bin" name="skin2FullIdx" id="0:215"/>
+    <ImageAsset file="assets/skin3_albedo.png" format="png" name="skin3Albedo" id="0:216"/>
+    <BlobAsset file="assets/skin3_verts.bin" name="skin3Verts" id="0:217"/>
+    <BlobAsset file="assets/skin3_skel.bin" name="skin3Skel" id="0:218"/>
+    <BlobAsset file="assets/skin3_body_idx.bin" name="skin3BodyIdx" id="0:219"/>
+    <BlobAsset file="assets/skin3_arms_idx.bin" name="skin3ArmsIdx" id="0:220"/>
+    <BlobAsset file="assets/skin3_full_idx.bin" name="skin3FullIdx" id="0:221"/>
+    <ImageAsset file="assets/skin4_albedo.png" format="png" name="skin4Albedo" id="0:222"/>
+    <BlobAsset file="assets/skin4_verts.bin" name="skin4Verts" id="0:223"/>
+    <BlobAsset file="assets/skin4_skel.bin" name="skin4Skel" id="0:224"/>
+    <BlobAsset file="assets/skin4_body_idx.bin" name="skin4BodyIdx" id="0:225"/>
+    <BlobAsset file="assets/skin4_arms_idx.bin" name="skin4ArmsIdx" id="0:226"/>
+    <BlobAsset file="assets/skin4_full_idx.bin" name="skin4FullIdx" id="0:227"/>
+    <ImageAsset file="assets/skin5_albedo.png" format="png" name="skin5Albedo" id="0:228"/>
+    <BlobAsset file="assets/skin5_verts.bin" name="skin5Verts" id="0:229"/>
+    <BlobAsset file="assets/skin5_skel.bin" name="skin5Skel" id="0:230"/>
+    <BlobAsset file="assets/skin5_body_idx.bin" name="skin5BodyIdx" id="0:231"/>
+    <BlobAsset file="assets/skin5_arms_idx.bin" name="skin5ArmsIdx" id="0:232"/>
+    <BlobAsset file="assets/skin5_full_idx.bin" name="skin5FullIdx" id="0:233"/>
     <ImageAsset file="assets/puddle_albedo.jpg" format="jpeg" name="puddleAlbedo" id="0:201"/>
     <ImageAsset file="assets/puddle_normal.jpg" format="jpeg" name="puddleNormal" id="0:202"/>
     <ImageAsset file="assets/puddle_rough.jpg" format="jpeg" name="puddleRough" id="0:203"/>

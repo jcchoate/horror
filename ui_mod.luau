@@ -11,11 +11,35 @@ local function v3(x: number, y: number, z: number): { x: number, y: number, z: n
     return { x = x, y = y, z = z }
 end
 
+local function drawFloatingNames(self: any, renderer: Renderer)
+    local coop = OPS.COOP
+    local tags = if coop ~= nil then coop.NAME_TAGS else nil
+    if tags == nil or #tags == 0 then
+        return
+    end
+    local rect, makeText, drawTextCentered = OPS.rect, OPS.makeText, OPS.drawTextCentered
+    for _, tag in tags do
+        local label = tag.text or ""
+        if label ~= "" then
+            local boxW = math.max(58, #label * 11 + 18)
+            local col = if tag.downed then Color.rgb(235, 92, 76) else Color.rgb(235, 228, 204)
+            renderer:save()
+            renderer:modulateOpacity(tag.alpha * 0.62)
+            rect(self.rect, tag.sx - boxW * 0.5, tag.sy - 13, boxW, 24)
+            renderer:drawPath(self.rect, self.overlay)
+            renderer:modulateOpacity(tag.alpha)
+            drawTextCentered(makeText(self, label, 22, col), renderer, tag.sx, tag.sy - 2)
+            renderer:restore()
+        end
+    end
+end
+
 function UiMod.drawPlay(self: any, renderer: Renderer)
     local drawScene, dist2, rect = OPS.drawScene, OPS.dist2, OPS.rect
     local escapeLocksCleared, interactOrPrompt = OPS.escapeLocksCleared, OPS.interactOrPrompt
     local makeText, drawTextLeft, drawTextCentered, drawTextRight, clampN = OPS.makeText, OPS.drawTextLeft, OPS.drawTextCentered, OPS.drawTextRight, OPS.clampN
     drawScene(self, renderer)
+    drawFloatingNames(self, renderer)
     local w, h = self.size.x, self.size.y
     local dy = math.abs(self.mpos.y - self.pos.y)
     local pd = dist2(self.mpos.x, self.mpos.z, self.pos.x, self.pos.z) + dy * 1.4
@@ -352,6 +376,40 @@ function UiMod.menuButtons(self: any): { MenuBtn }
             }
         end
     end
+    if self.menuSub == "character" then
+        local coop = OPS.COOP
+        local names = OPS.skinNames or { "REMY", "SUIT", "DENIM", "CASUAL", "DARK" }
+        local px = 64
+        local nm = if coop ~= nil then (coop.playerName or "") else "PLAYER"
+        local isEd = if coop ~= nil then (coop.editingName == true) else false
+        local curSkin = if coop ~= nil then (coop.skinId or 1) else 1
+        local nameBox = if isEd
+            then ("> " .. nm .. "_ <")
+            else (nm .. "  [CLICK TO EDIT]")
+        local btns: { MenuBtn } = {
+            { id = "edit_name", label = nameBox, x = px, y = h * 0.25, w = 440, h = 48, enabled = true, ready = isEd, danger = false },
+            { id = "skin_prev", label = "<", x = px, y = h * 0.39, w = 54, h = 46, enabled = true, ready = false, danger = false },
+            { id = "skin_next", label = ">", x = px + 386, y = h * 0.39, w = 54, h = 46, enabled = true, ready = false, danger = false },
+        }
+        for sid = 1, #names do
+            local row = math.floor((sid - 1) / 3)
+            local col = (sid - 1) % 3
+            local bw = 138
+            btns[#btns + 1] = {
+                id = "skin_" .. tostring(sid),
+                label = names[sid],
+                x = px + col * (bw + 13),
+                y = h * 0.49 + row * 54,
+                w = bw,
+                h = 44,
+                enabled = true,
+                ready = curSkin == sid,
+                danger = false,
+            }
+        end
+        btns[#btns + 1] = { id = "sub_back", label = "SAVE & BACK", x = px, y = h * 0.72, w = 240, h = 48, enabled = true, ready = false, danger = false }
+        return btns
+    end
     if self.menuSub == "settings" then
         local invLabel = "INVERT Y-AXIS: " .. (if self.invertY then "ON" else "OFF")
         return {
@@ -362,14 +420,18 @@ function UiMod.menuButtons(self: any): { MenuBtn }
     if self.lobbySub == "root" then
         local bw, bh, gap = 228, 52, 28
         local sx = w * 0.5 - (bw * 3 + gap * 2) * 0.5
-        local by = h * 0.71 - bh * 0.5
+        local by = h * 0.72 - bh * 0.5
         local modeLabel = if self.nightmare then "MODE: NIGHTMARE" else "MODE: NORMAL"
+        local rw = 240
+        local rGap = 20
+        local rsx = w * 0.5 - (rw * 3 + rGap * 2) * 0.5
         return {
-            { id = "solo",      label = "SOLO",          x = sx,                  y = by,      w = bw,  h = bh, enabled = true, ready = false, danger = false },
-            { id = "host",      label = "HOST CO-OP",    x = sx + bw + gap,      y = by,      w = bw,  h = bh, enabled = true, ready = false, danger = false },
-            { id = "join",      label = "JOIN CO-OP",    x = sx + (bw + gap) * 2, y = by,      w = bw,  h = bh, enabled = true, ready = false, danger = false },
-            { id = "nightmare", label = modeLabel,       x = w * 0.5 - 265,       y = by + 68, w = 270, h = 46, enabled = true, ready = false, danger = self.nightmare == true },
-            { id = "settings",  label = "SETTINGS",      x = w * 0.5 + 25,        y = by + 68, w = 230, h = 46, enabled = true, ready = false, danger = false },
+            { id = "solo",      label = "SOLO",             x = sx,                  y = by,      w = bw, h = bh, enabled = true, ready = false, danger = false },
+            { id = "host",      label = "HOST CO-OP",       x = sx + bw + gap,      y = by,      w = bw, h = bh, enabled = true, ready = false, danger = false },
+            { id = "join",      label = "JOIN CO-OP",       x = sx + (bw + gap) * 2, y = by,      w = bw, h = bh, enabled = true, ready = false, danger = false },
+            { id = "nightmare", label = modeLabel,          x = rsx,                 y = by + 68, w = rw, h = 46, enabled = true, ready = false, danger = self.nightmare == true },
+            { id = "character", label = "NAME / SKIN",      x = rsx + rw + rGap,     y = by + 68, w = rw, h = 46, enabled = true, ready = false, danger = false },
+            { id = "settings",  label = "SETTINGS",         x = rsx + (rw + rGap)*2, y = by + 68, w = rw, h = 46, enabled = true, ready = false, danger = false },
         }
     elseif self.lobbySub == "host" then
         local canStart = self.netStatus == "connected" or self.devMode
@@ -482,36 +544,75 @@ local function drawControlsPanel(self: any, renderer: Renderer)
     drawMenuButtons(self, renderer)
 end
 
+local function drawCharacterPanel(self: any, renderer: Renderer)
+    local rect, makeText, drawTextLeft, drawTextCentered = OPS.rect, OPS.makeText, OPS.drawTextLeft, OPS.drawTextCentered
+    local _, h = self.size.x, self.size.y
+    local coop = OPS.COOP
+    local names: { string } = OPS.skinNames or { "REMY", "SUIT", "DENIM", "CASUAL", "DARK" }
+    local sid: number = if coop ~= nil then (coop.skinId or 1) else 1
+    local skLabel = string.format("%d/%d: %s", sid, #names, names[sid] or "REMY")
+    renderer:save()
+    rect(self.rect, 40, h * 0.11, 495, h * 0.74)
+    renderer:modulateOpacity(0.56)
+    renderer:drawPath(self.rect, self.overlay)
+    renderer:restore()
+    drawTextLeft(makeText(self, "C H A R A C T E R", 46, Color.rgb(215, 205, 180)), renderer, 64, h * 0.14)
+    drawTextLeft(makeText(self, "USERNAME (UP TO 14 CHARS)", 21, Color.rgb(185, 180, 168)), renderer, 64, h * 0.215)
+    drawTextLeft(makeText(self, "CHARACTER SKIN", 21, Color.rgb(185, 180, 168)), renderer, 64, h * 0.355)
+    drawTextCentered(makeText(self, skLabel, 26, Color.rgb(235, 222, 168)), renderer, 64 + 220, h * 0.39 + 24)
+    drawTextLeft(makeText(self, "ARROWS / 1-5 SWITCH SKIN  |  TYPE WHEN EDITING NAME", 18, Color.rgb(138, 134, 124)), renderer, 64, h * 0.665)
+    drawMenuButtons(self, renderer)
+end
+
 -- the title: slow orbiting camera over dark maze + clickable Solo / Co-op Host & Join buttons
 function UiMod.drawMenu(self: any, renderer: Renderer)
     local drawScene, rect, makeText, drawTextCentered = OPS.drawScene, OPS.rect, OPS.makeText, OPS.drawTextCentered
     local t = self.time * 0.06
     local savePos = self.pos
     local saveYaw, savePitch, saveFlash, saveHidden = self.yaw, self.pitch, self.flashOn, self.hidden
-    self.pos = v3(22.5 + math.cos(t) * 12, 2.2, 15 + math.sin(t) * 8)
-    self.yaw = math.atan2(22.5 - self.pos.x, 15 - self.pos.z)
-    self.pitch = -0.25
-    self.flashOn = false
+    local isChar = self.menuSub == "character"
+    if isChar then
+        self.pos = v3(4.6, 1.02, 10.8)
+        self.yaw = 0.14
+        self.pitch = -0.06
+        self.flashOn = true
+    else
+        self.pos = v3(22.5 + math.cos(t) * 12, 2.2, 15 + math.sin(t) * 8)
+        self.yaw = math.atan2(22.5 - self.pos.x, 15 - self.pos.z)
+        self.pitch = -0.25
+        self.flashOn = false
+    end
     self.hidden = false
     drawScene(self, renderer)
     self.pos, self.yaw, self.pitch, self.flashOn, self.hidden = savePos, saveYaw, savePitch, saveFlash, saveHidden
+    if isChar then
+        drawFloatingNames(self, renderer)
+    end
 
     local w, h = self.size.x, self.size.y
     renderer:save()
     rect(self.blackRect, 0, 0, w, h)
-    renderer:modulateOpacity(0.65)
+    renderer:modulateOpacity(if isChar then 0.12 else 0.65)
     renderer:drawPath(self.blackRect, self.overlay)
     renderer:restore()
-    if self.menuSub == "settings" then
+    if isChar then
+        drawCharacterPanel(self, renderer)
+    elseif self.menuSub == "settings" then
         drawSettingsPanel(self, renderer)
     elseif self.lobbySub == "root" then
-        drawTextCentered(self.tMenu[1], renderer, w / 2, h * 0.23)
-        drawTextCentered(self.tMenu[2], renderer, w / 2, h * 0.35)
-        drawTextCentered(self.tMenu[3], renderer, w / 2, h * 0.44)
-        drawTextCentered(self.tMenu[4], renderer, w / 2, h * 0.50)
-        drawTextCentered(self.tMenu[5], renderer, w / 2, h * 0.56)
+        drawTextCentered(self.tMenu[1], renderer, w / 2, h * 0.21)
+        drawTextCentered(self.tMenu[2], renderer, w / 2, h * 0.33)
+        drawTextCentered(self.tMenu[3], renderer, w / 2, h * 0.42)
+        drawTextCentered(self.tMenu[4], renderer, w / 2, h * 0.48)
+        drawTextCentered(self.tMenu[5], renderer, w / 2, h * 0.54)
+        local coop = OPS.COOP
+        local names = OPS.skinNames or { "REMY", "SUIT", "DENIM", "CASUAL", "DARK" }
+        local pName = if coop ~= nil then (coop.playerName or "PLAYER") else "PLAYER"
+        local pSkin = if coop ~= nil then (coop.skinId or 1) else 1
+        local pInfo = string.format("NAME: %s    |    SKIN: %s", pName, names[pSkin] or "REMY")
+        drawTextCentered(makeText(self, pInfo, 22, Color.rgb(218, 206, 154)), renderer, w / 2, h * 0.60)
         if self.nightmare then
-            drawTextCentered(makeText(self, "NIGHTMARE: NO CHECKPOINTS  |  +15% SPEED  |  LOCKERS UNSAFE IF CHASED", 20, Color.rgb(225, 78, 65)), renderer, w / 2, h * 0.62)
+            drawTextCentered(makeText(self, "NIGHTMARE: NO CHECKPOINTS  |  +15% SPEED  |  LOCKERS UNSAFE IF CHASED", 20, Color.rgb(225, 78, 65)), renderer, w / 2, h * 0.64)
         end
         drawMenuButtons(self, renderer)
     else
@@ -546,10 +647,25 @@ function UiMod.drawMenu(self: any, renderer: Renderer)
             end
             drawTextCentered(makeText(self, lineA, 38, Color.rgb(235, 220, 150)), renderer, w * 0.5, h * 0.49)
         end
-        drawTextCentered(makeText(self, lineB, 26, if self.netStatus == "connected" then Color.rgb(120, 220, 120) else Color.rgb(200, 195, 180)), renderer, w / 2, h * 0.60)
+        drawTextCentered(makeText(self, lineB, 26, if self.netStatus == "connected" then Color.rgb(120, 220, 120) else Color.rgb(200, 195, 180)), renderer, w / 2, h * 0.57)
+        local coop = OPS.COOP
+        local names: { string } = OPS.skinNames or { "REMY", "SUIT", "DENIM", "CASUAL", "DARK" }
+        local mySkinId: number = if coop ~= nil then (coop.skinId or 1) else 1
+        local myNm: string = if coop ~= nil then (coop.playerName or "PLAYER") else "PLAYER"
+        local roster = { string.format("YOU: %s (%s)", myNm, names[mySkinId] or "REMY") }
+        local remoteFn: ((any) -> { any })? = OPS.remotePlayers
+        if remoteFn ~= nil then
+            for _, rp in remoteFn(self) do
+                local rawN: string = (rp.name :: string?) or ""
+                local rn = if rawN ~= "" then rawN else ("P" .. tostring(rp.id))
+                local rpSid: number = (rp.skinId :: number?) or 1
+                roster[#roster + 1] = string.format("%s (%s)", rn, names[rpSid] or "REMY")
+            end
+        end
+        drawTextCentered(makeText(self, table.concat(roster, "   |   "), 20, Color.rgb(172, 168, 156)), renderer, w / 2, h * 0.635)
         drawMenuButtons(self, renderer)
     end
-    if math.sin(self.time * 0.9) > 0.86 then
+    if not isChar and math.sin(self.time * 0.9) > 0.86 then
         drawTextCentered(self.tFlick, renderer, w / 2, h * 0.14)
     end
 end
@@ -647,6 +763,195 @@ function UiMod.drawPaused(self: any, renderer: Renderer)
             drawTextCentered(makeText(self, "NIGHTMARE MODE ACTIVE", 20, Color.rgb(225, 78, 65)), renderer, w / 2, h * 0.28)
         end
         drawMenuButtons(self, renderer)
+    end
+end
+
+function UiMod.handleMenuKey(self: any, key: number): boolean
+    local KEY = OPS.KEY
+    local coop = OPS.COOP
+    if self.menuSub == "character" and coop ~= nil then
+        if coop.editingName then
+            if key == KEY.esc then
+                coop.editingName = false
+            elseif key == KEY.enter or key == KEY.kpEnter then
+                coop.playerName = coop.sanitizeName(coop.playerName, "PLAYER")
+                coop.editingName = false
+                coop.saveLocalProfile(self)
+            elseif key == KEY.bs then
+                if #coop.playerName > 0 then
+                    coop.playerName = string.sub(coop.playerName, 1, #coop.playerName - 1)
+                end
+            else
+                local ch = OPS.keyToNameChar(key)
+                if ch ~= nil and #coop.playerName < 14 then
+                    if not (ch == " " and #coop.playerName == 0) then
+                        coop.playerName ..= ch
+                    end
+                end
+            end
+            return true
+        end
+        local nSkins = #(OPS.skinNames or { "REMY" })
+        if key == KEY.esc then
+            coop.playerName = coop.sanitizeName(coop.playerName, "PLAYER")
+            coop.saveLocalProfile(self)
+            self.menuSub = "main"
+            self.menuHoverId = ""
+        elseif key == KEY.left or key == KEY.a then
+            coop.applyLocalSkin(self, ((coop.skinId - 2) % nSkins) + 1)
+            coop.saveLocalProfile(self)
+        elseif key == KEY.right or key == KEY.d then
+            coop.applyLocalSkin(self, (coop.skinId % nSkins) + 1)
+            coop.saveLocalProfile(self)
+        elseif key >= KEY.k1 and key <= KEY.k1 + nSkins - 1 then
+            coop.applyLocalSkin(self, key - KEY.k1 + 1)
+            coop.saveLocalProfile(self)
+        end
+        return true
+    end
+    if self.menuSub ~= "main" then
+        if key == KEY.esc then
+            self.menuSub = "main"
+            self.dragSlider = ""
+            self.menuHoverId = ""
+        end
+        return true
+    end
+    if self.lobbySub == "root" then
+        if key == KEY.space or key == KEY.enter or key == KEY.kpEnter or key == KEY.k1 then
+            self.coopMode = false; self.netRole = ""
+            OPS.setNetCmd(self, "leave", ""); OPS.resetGame(self, false)
+        elseif key == KEY.h or key == KEY.k2 then
+            local code = OPS.genRoomCode()
+            self.lobbySub = "host"; self.coopMode = true; self.netRole = "host"
+            OPS.rebuildMaze(self, true); OPS.setNetCmd(self, "host:" .. code, code)
+        elseif key == KEY.j or key == KEY.k3 then
+            self.lobbySub = "join"; self.coopMode = true; self.netRole = "guest"; self.joinInput = ""
+            OPS.rebuildMaze(self, true); OPS.setNetCmd(self, "leave", "")
+        end
+    elseif self.lobbySub == "host" then
+        if key == KEY.esc then
+            self.lobbySub = "root"; self.coopMode = false; self.netRole = ""
+            OPS.setNetCmd(self, "leave", ""); OPS.rebuildMaze(self, false)
+        elseif key == KEY.c then
+            OPS.setNetCmd(self, "copy:" .. self.netRoom, self.netRoom)
+        elseif (key == KEY.space or key == KEY.enter or key == KEY.kpEnter)
+            and (self.netStatus == "connected" or self.devMode) then
+            OPS.resetGame(self, false)
+            if self.netStatus == "connected" then OPS.sendHostSnapshot(self) end
+        end
+    elseif self.lobbySub == "join" then
+        if key == KEY.esc then
+            self.lobbySub = "root"; self.coopMode = false; self.netRole = ""
+            OPS.setNetCmd(self, "leave", ""); OPS.rebuildMaze(self, false)
+        elseif key == KEY.bs then
+            if #self.joinInput > 0 then
+                self.joinInput = string.sub(self.joinInput, 1, #self.joinInput - 1)
+            end
+        elseif key == KEY.enter or key == KEY.kpEnter then
+            if #self.joinInput >= 4 then
+                OPS.setNetCmd(self, "join:" .. self.joinInput, self.joinInput)
+            end
+        else
+            local ch = OPS.keyToChar(key)
+            if ch ~= nil and #self.joinInput < 6 then
+                self.joinInput ..= ch
+            end
+        end
+    end
+    return true
+end
+
+function UiMod.handleMenuClick(self: any, x: number, y: number)
+    self.hoverX, self.hoverY = x, y
+    local hs = UiMod.hitSlider(self, x, y)
+    if hs ~= nil then
+        self.dragSlider = hs.id; self.menuHoverId = hs.id
+        UiMod.applySliderX(self, hs.id, x)
+        return
+    end
+    local coop = OPS.COOP
+    local hb = UiMod.hitMenuButton(self, x, y)
+    if hb == nil then
+        if coop ~= nil and coop.editingName then
+            coop.playerName = coop.sanitizeName(coop.playerName, "PLAYER")
+            coop.editingName = false
+            coop.saveLocalProfile(self)
+        end
+        return
+    end
+    local id = hb.id
+    local P = OPS.PHASE
+    local nSkins = #(OPS.skinNames or { "REMY" })
+    if id == "resume" then
+        OPS.resumeGame(self)
+    elseif id == "controls" then
+        self.pauseSub = "controls"; self.menuHoverId = ""
+    elseif id == "settings" then
+        if self.phase == P.menu then self.menuSub = "settings" else self.pauseSub = "settings" end
+        self.menuHoverId = ""
+    elseif id == "character" then
+        self.menuSub = "character"; if coop ~= nil then coop.editingName = false end; self.menuHoverId = ""
+    elseif id == "edit_name" and coop ~= nil then
+        coop.editingName = true
+        if coop.playerName == "PLAYER" then coop.playerName = "" end
+    elseif id == "skin_prev" and coop ~= nil then
+        coop.editingName = false
+        coop.applyLocalSkin(self, ((coop.skinId - 2) % nSkins) + 1)
+        coop.saveLocalProfile(self)
+    elseif id == "skin_next" and coop ~= nil then
+        coop.editingName = false
+        coop.applyLocalSkin(self, (coop.skinId % nSkins) + 1)
+        coop.saveLocalProfile(self)
+    elseif string.sub(id, 1, 5) == "skin_" and coop ~= nil then
+        local sid = tonumber(string.sub(id, 6))
+        if sid ~= nil then
+            coop.editingName = false
+            coop.applyLocalSkin(self, sid)
+            coop.saveLocalProfile(self)
+        end
+    elseif id == "invert_y" then
+        self.invertY = not self.invertY
+    elseif id == "nightmare" then
+        self.nightmare = not self.nightmare
+    elseif id == "sub_back" then
+        if coop ~= nil then
+            coop.playerName = coop.sanitizeName(coop.playerName, "PLAYER")
+            coop.editingName = false
+            if self.phase == P.menu and self.menuSub == "character" then coop.saveLocalProfile(self) end
+        end
+        if self.phase == P.menu then self.menuSub = "main" else self.pauseSub = "main" end
+        self.dragSlider = ""; self.menuHoverId = ""
+    elseif id == "restart_cp" then
+        if self.netRole ~= "guest" then
+            OPS.resetGame(self, self.checkpointLevel >= 2 and not self.nightmare)
+            if self.coopMode then OPS.sendHostSnapshot(self) end
+        end
+    elseif id == "quit_title" then
+        OPS.stopAll(self)
+        self.pauseSub = "main"; self.menuSub = "main"; self.lobbySub = "root"
+        self.coopMode = false; self.netRole = ""; self.menuHoverId = ""
+        OPS.setNetCmd(self, "leave", ""); OPS.rebuildMaze(self, false)
+        self.phase = P.menu
+    elseif id == "solo" then
+        self.coopMode = false; self.netRole = ""; OPS.setNetCmd(self, "leave", ""); OPS.resetGame(self, false)
+    elseif id == "host" then
+        local code = OPS.genRoomCode()
+        self.lobbySub = "host"; self.coopMode = true; self.netRole = "host"; self.menuHoverId = ""
+        OPS.rebuildMaze(self, true); OPS.setNetCmd(self, "host:" .. code, code)
+    elseif id == "join" then
+        self.lobbySub = "join"; self.coopMode = true; self.netRole = "guest"; self.joinInput = ""; self.menuHoverId = ""
+        OPS.rebuildMaze(self, true); OPS.setNetCmd(self, "leave", "")
+    elseif id == "copy" then
+        OPS.setNetCmd(self, "copy:" .. self.netRoom, self.netRoom)
+    elseif id == "start" then
+        OPS.resetGame(self, false)
+        if self.netStatus == "connected" then OPS.sendHostSnapshot(self) end
+    elseif id == "connect" then
+        if #self.joinInput >= 4 then OPS.setNetCmd(self, "join:" .. self.joinInput, self.joinInput) end
+    elseif id == "back" then
+        self.lobbySub = "root"; self.coopMode = false; self.netRole = ""; self.menuHoverId = ""
+        OPS.setNetCmd(self, "leave", ""); OPS.rebuildMaze(self, false)
     end
 end
 

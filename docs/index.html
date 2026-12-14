@@ -563,6 +563,15 @@
           }
           copyToastUntil = Date.now() + 1800;
           syncLockState();
+        } else if (cmd.startsWith("pref:")) {
+          const rest = cmd.slice(5);
+          const idx = rest.indexOf(":");
+          if (idx > 0) {
+            try {
+              localStorage.setItem("ktl_skin", rest.slice(0, idx));
+              localStorage.setItem("ktl_name", rest.slice(idx + 1));
+            } catch (_) {}
+          }
         } else if (cmd === "leave") {
           closePeer();
         }
@@ -616,7 +625,7 @@
       };
 
       r = new rive.Rive({
-        src: "./horror.riv?v=20261214c",
+        src: "./horror.riv?v=20261214d",
         canvas,
         stateMachine: "FocusMachine",
         autoplay: true,
@@ -661,6 +670,13 @@
             if (netCmdProp && typeof netCmdProp.on === "function") {
               netCmdProp.on(flushNetCmd);
             }
+            try {
+              const savedSkin = parseInt(localStorage.getItem("ktl_skin") || "1", 10) || 1;
+              const savedName = (localStorage.getItem("ktl_name") || "").trim();
+              if (savedSkin > 1 || savedName) {
+                enqueueIn("PREF;" + savedSkin + ";" + savedName);
+              }
+            } catch (_) {}
           }
           syncLockState();
         },

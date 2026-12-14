@@ -893,7 +893,9 @@ fn fsM(v: WMOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fsP(v: WMOut) -> @location(0) vec4<f32> {
-    let tex = textureSampleLevel(wTex, wSamp, v.uv, 0.0).rgb;
+    let texS = textureSampleLevel(wTex, wSamp, v.uv, 0.0);
+    if (texS.a < 0.25) { discard; }
+    let tex = texS.rgb;
     let n = normalize(v.normal);
     let dvec = v.wp - u.eye.xyz;
     let d = max(length(dvec), 0.01);

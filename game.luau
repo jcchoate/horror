@@ -3121,7 +3121,7 @@ local function drawScene(self: any, renderer: Renderer)
     end
     local fwd, right, up = camBasis(yaw, pitch)
 
-    local flash = self.flashOn and self.phase == PHASE.play
+    local flash = self.flashOn and (self.phase == PHASE.play or (self.phase == PHASE.menu and self.menuSub == "character"))
     local flicker = 1
     if flash then
         flicker = 0.9 + 0.1 * math.sin(self.time * 31) + 0.06 * math.sin(self.time * 7.1)
@@ -3287,7 +3287,8 @@ local function drawScene(self: any, renderer: Renderer)
         self.armsUbo:write(self.armsUboStag, 0, 0, WRAITH_UBO_SIZE)
     end
     addViewModel(self, eye, fwd, right, up, yaw)
-    local drawRemotes: { GPUBindGroup } = COOP.prepareRemoteMeshes(self, Anim, emitGripTransformed, WRAITH_UBO_SIZE)
+    local drawRemotes: { any } = COOP.prepareRemoteMeshes(self, Anim, emitGripTransformed, WRAITH_UBO_SIZE)
+    CoopMod.populatePreviewAndTags(self, Anim, drawRemotes, WRAITH_UBO_SIZE, FOGD, eye, fwd, right, up, focal, w, h)
     local useWraithMesh = self.pipeM ~= nil and self.wraithVBuf ~= nil and self.wraithIBuf ~= nil and self.wraithIdxCount > 0
     if useWraithMesh and self.wraithImg ~= nil and self.wraithImg.width > 0
         and self.wraithLayout ~= nil and self.wraithSampler ~= nil then
@@ -3437,13 +3438,13 @@ local function drawScene(self: any, renderer: Renderer)
         pass:setIndexBuffer(self.armsIBuf, 'uint16')
         pass:drawIndexed(self.armsIdxCount)
     end
-    if #drawRemotes > 0 and self.pipeP ~= nil and self.partnerVBuf ~= nil and self.partnerIBuf ~= nil then
+    if #drawRemotes > 0 and self.pipeP ~= nil then
         pass:setPipeline(self.pipeP)
-        pass:setVertexBuffer(0, self.partnerVBuf)
-        pass:setIndexBuffer(self.partnerIBuf, 'uint16')
-        for _, rbg in drawRemotes do
-            pass:setBindGroup(1, rbg)
-            pass:drawIndexed(self.partnerIdxCount)
+        for _, rm in drawRemotes do
+            pass:setVertexBuffer(0, rm.vBuf)
+            pass:setIndexBuffer(rm.iBuf, 'uint16')
+            pass:setBindGroup(1, rm.bg)
+            pass:drawIndexed(rm.idxCount)
         end
     end
     pass:setPipeline(pipeE)
@@ -3790,6 +3791,7 @@ local function buildGpu(self: any, context: Context): boolean
                     })
                 end
             end
+            CoopMod.initSkins(self, context, loadWraithSkel, pBones, pImg)
         end
     end
 
@@ -6183,6 +6185,37 @@ function L3.applyPointerLockLook(self: Game)
     end
 end
 
+local function setNetCmd(self: any, cmd: string, room: string)
+    if cmd == "leave" then
+        CoopMod.myPlayerId = 1
+        CoopMod.connectedGuests = 0
+    end
+    self.netRoom = room
+    if self.vmNetRoom ~= nil then self.vmNetRoom.value = room end
+    if self.vmNetCmd ~= nil then self.vmNetCmd.value = cmd end
+end
+
+local function keyToChar(key: number): string?
+    if key >= 48 and key <= 57 then
+        return string.char(key)
+    elseif key >= 320 and key <= 329 then
+        return string.char(48 + (key - 320))
+    elseif key >= 65 and key <= 90 then
+        return string.char(key)
+    end
+    return nil
+end
+
+local function keyToNameChar(key: number): string?
+    local c = keyToChar(key)
+    if c ~= nil then return c end
+    if key == 32 then return " "
+    elseif key == 45 or key == 333 then return "-"
+    elseif key == 95 then return "_"
+    end
+    return nil
+end
+
 CoopMod.bind({
     MAT = MAT, PHASE = PHASE, MSTATE = MSTATE, L3 = L3,
     camBasis = camBasis, floorForY = floorForY, dist2 = dist2, pointInBox = pointInBox, collide = collide,
@@ -6200,10 +6233,12 @@ CoopMod.bind({
     getHeld = COOP.getHeld, setHeld = COOP.setHeld, pickUpItemFor = COOP.pickUpItemFor,
     playWorldSfx = COOP.playWorldSfx, isL3Z = COOP.isL3Z, triggerGrab = L3.triggerGrab,
     myId = COOP.myId, netCount = COOP.netCount, segmentBlocked = segmentBlocked,
+    segmentBlocked3D = segmentBlocked3D,
     onLocalDowned = L3.onLocalDowned, onLocalRevived = L3.onLocalRevived,
+    setLocalProfile = COOP.setLocalProfile,
 })
 UiMod.bind({
-    PHASE = PHASE,
+    PHASE = PHASE, KEY = KEY, COOP = CoopMod,
     drawScene = drawScene, dist2 = dist2, rect = rect, addRect = addRect,
     oval = oval, addOval = addOval, clampN = clampN,
     makeText = makeText, drawTextLeft = drawTextLeft,
@@ -6211,6 +6246,11 @@ UiMod.bind({
     escapeLocksCleared = escapeLocksCleared, interactOrPrompt = interactOrPrompt,
     myId = COOP.myId, netCount = COOP.netCount, countAlivePlayers = COOP.countAlivePlayers,
     hideOrPrompt = COOP.hideOrPrompt,
+    skinNames = COOP.SKIN_NAMES, remotePlayers = COOP.remotePlayers, sanitizeName = COOP.sanitizeName,
+    keyToChar = keyToChar, keyToNameChar = keyToNameChar,
+    setNetCmd = setNetCmd,
+    genRoomCode = COOP.genRoomCode, rebuildMaze = COOP.rebuildMaze, resetGame = resetGame,
+    sendHostSnapshot = COOP.sendHostSnapshot, resumeGame = L3.resumeGame, stopAll = stopAll,
 })
 
 function L3.advance(self: any, seconds: number): boolean
@@ -6376,27 +6416,6 @@ function L3.draw(self: Game, renderer: Renderer)
     end
 end
 
-local function setNetCmd(self: Game, cmd: string, room: string)
-    if cmd == "leave" then
-        CoopMod.myPlayerId = 1
-        CoopMod.connectedGuests = 0
-    end
-    self.netRoom = room
-    if self.vmNetRoom ~= nil then self.vmNetRoom.value = room end
-    if self.vmNetCmd ~= nil then self.vmNetCmd.value = cmd end
-end
-
-local function keyToChar(key: number): string?
-    if key >= 48 and key <= 57 then
-        return string.char(key)
-    elseif key >= 320 and key <= 329 then
-        return string.char(48 + (key - 320))
-    elseif key >= 65 and key <= 90 then
-        return string.char(key)
-    end
-    return nil
-end
-
 function L3.keyboardEvent(self: any, event: KeyboardEvent): boolean
     local key = event.key
     if event.phase == "down" or event.phase == "repeat" then
@@ -6447,74 +6466,7 @@ function L3.keyboardEvent(self: any, event: KeyboardEvent): boolean
         return true
     end
     if self.phase == PHASE.menu then
-        if self.menuSub ~= "main" then
-            if key == KEY.esc then
-                self.menuSub = "main"
-                self.dragSlider = ""
-                self.menuHoverId = ""
-            end
-            return true
-        end
-        if self.lobbySub == "root" then
-            if key == KEY.space or key == KEY.enter or key == KEY.kpEnter or key == KEY.k1 then
-                self.coopMode = false
-                self.netRole = ""
-                setNetCmd(self, "leave", "")
-                resetGame(self, false)
-            elseif key == KEY.h or key == KEY.k2 then
-                local code = COOP.genRoomCode()
-                self.lobbySub = "host"
-                self.coopMode = true
-                self.netRole = "host"
-                COOP.rebuildMaze(self, true)
-                setNetCmd(self, "host:" .. code, code)
-            elseif key == KEY.j or key == KEY.k3 then
-                self.lobbySub = "join"
-                self.coopMode = true
-                self.netRole = "guest"
-                self.joinInput = ""
-                COOP.rebuildMaze(self, true)
-                setNetCmd(self, "leave", "")
-            end
-        elseif self.lobbySub == "host" then
-            if key == KEY.esc then
-                self.lobbySub = "root"
-                self.coopMode = false
-                self.netRole = ""
-                setNetCmd(self, "leave", "")
-                COOP.rebuildMaze(self, false)
-            elseif key == KEY.c then
-                setNetCmd(self, "copy:" .. self.netRoom, self.netRoom)
-            elseif (key == KEY.space or key == KEY.enter or key == KEY.kpEnter)
-                and (self.netStatus == "connected" or self.devMode) then
-                resetGame(self, false)
-                if self.netStatus == "connected" then
-                    COOP.sendHostSnapshot(self)
-                end
-            end
-        elseif self.lobbySub == "join" then
-            if key == KEY.esc then
-                self.lobbySub = "root"
-                self.coopMode = false
-                self.netRole = ""
-                setNetCmd(self, "leave", "")
-                COOP.rebuildMaze(self, false)
-            elseif key == KEY.bs then
-                if #self.joinInput > 0 then
-                    self.joinInput = string.sub(self.joinInput, 1, #self.joinInput - 1)
-                end
-            elseif key == KEY.enter or key == KEY.kpEnter then
-                if #self.joinInput >= 4 then
-                    setNetCmd(self, "join:" .. self.joinInput, self.joinInput)
-                end
-            else
-                local ch = keyToChar(key)
-                if ch ~= nil and #self.joinInput < 6 then
-                    self.joinInput ..= ch
-                end
-            end
-        end
-        return true
+        return UiMod.handleMenuKey(self, key)
     end
     if key == KEY.esc then
         L3.pauseGame(self)
@@ -6632,67 +6584,7 @@ end
 function L3.pointerDown(self: any, event: PointerEvent)
     if self.phase == PHASE.menu or self.phase == PHASE.paused then
         event:hit()
-        local x, y = event.position.x, event.position.y
-        self.hoverX, self.hoverY = x, y
-        local hs = UiMod.hitSlider(self, x, y)
-        if hs ~= nil then
-            self.dragSlider = hs.id
-            self.menuHoverId = hs.id
-            UiMod.applySliderX(self, hs.id, x)
-            return
-        end
-        local hb = UiMod.hitMenuButton(self, x, y)
-        if hb == nil then return end
-        local id = hb.id
-        if id == "resume" then
-            L3.resumeGame(self)
-        elseif id == "controls" then
-            self.pauseSub = "controls"; self.menuHoverId = ""
-        elseif id == "settings" then
-            if self.phase == PHASE.menu then self.menuSub = "settings" else self.pauseSub = "settings" end
-            self.menuHoverId = ""
-        elseif id == "invert_y" then
-            self.invertY = not self.invertY
-        elseif id == "nightmare" then
-            self.nightmare = not self.nightmare
-        elseif id == "sub_back" then
-            if self.phase == PHASE.menu then self.menuSub = "main" else self.pauseSub = "main" end
-            self.dragSlider = ""; self.menuHoverId = ""
-        elseif id == "restart_cp" then
-            if self.netRole ~= "guest" then
-                resetGame(self, self.checkpointLevel >= 2 and not self.nightmare)
-                if self.coopMode then COOP.sendHostSnapshot(self) end
-            end
-        elseif id == "quit_title" then
-            stopAll(self)
-            self.pauseSub = "main"; self.menuSub = "main"; self.lobbySub = "root"
-            self.coopMode = false; self.netRole = ""; self.menuHoverId = ""
-            setNetCmd(self, "leave", ""); COOP.rebuildMaze(self, false)
-            self.phase = PHASE.menu
-        elseif id == "solo" then
-            self.coopMode = false; self.netRole = ""; setNetCmd(self, "leave", ""); resetGame(self, false)
-        elseif id == "host" then
-            local code = COOP.genRoomCode()
-            self.lobbySub = "host"; self.coopMode = true; self.netRole = "host"; self.menuHoverId = ""
-            COOP.rebuildMaze(self, true); setNetCmd(self, "host:" .. code, code)
-        elseif id == "join" then
-            self.lobbySub = "join"; self.coopMode = true; self.netRole = "guest"; self.joinInput = ""; self.menuHoverId = ""
-            COOP.rebuildMaze(self, true); setNetCmd(self, "leave", "")
-        elseif id == "copy" then
-            setNetCmd(self, "copy:" .. self.netRoom, self.netRoom)
-        elseif id == "start" then
-            resetGame(self, false)
-            if self.netStatus == "connected" then
-                COOP.sendHostSnapshot(self)
-            end
-        elseif id == "connect" then
-            if #self.joinInput >= 4 then
-                setNetCmd(self, "join:" .. self.joinInput, self.joinInput)
-            end
-        elseif id == "back" then
-            self.lobbySub = "root"; self.coopMode = false; self.netRole = ""; self.menuHoverId = ""
-            setNetCmd(self, "leave", ""); COOP.rebuildMaze(self, false)
-        end
+        UiMod.handleMenuClick(self, event.position.x, event.position.y)
         return
     end
     if self.phase ~= PHASE.play or self.downed then
