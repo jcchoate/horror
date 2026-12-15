@@ -62,6 +62,9 @@ CoopMod.Maps = RaidMod.Maps
 CoopMod.Lobby = LobbyMod
 CoopMod.inLobby = LobbyMod.isActive
 CoopMod.pickupSeq = 0
+CoopMod.lanUrl = ""
+CoopMod.lanMode = false
+CoopMod.lanLobbies = {} :: { { code: string, name: string, players: number, map: number } }
 CoopMod.Voice = VoiceMod
 CoopMod.stepVoice = VoiceMod.step
 CoopMod.bindVoiceVM = VoiceMod.bindVM
@@ -1401,6 +1404,29 @@ function CoopMod.applyIncoming(self: any, raw: string)
     local tag = string.sub(raw, 1, 2)
     local p3 = string.sub(raw, 1, 3)
     local p4 = string.sub(raw, 1, 4)
+    local p7 = string.sub(raw, 1, 8)
+    if p7 == "LANINFO|" then
+        CoopMod.lanUrl = string.sub(raw, 9)
+        return
+    elseif p7 == "LANLIST|" then
+        local body = string.sub(raw, 9)
+        local list: { { code: string, name: string, players: number, map: number } } = {}
+        if body ~= "" then
+            for _, row in string.split(body, "~") do
+                local f = string.split(row, ",")
+                if #f >= 4 and f[1] ~= "" then
+                    list[#list + 1] = {
+                        code = f[1],
+                        name = f[2],
+                        players = math.clamp(math.floor(tonumber(f[3]) or 1), 1, 4),
+                        map = math.clamp(math.floor(tonumber(f[4]) or 1), 1, 3),
+                    }
+                end
+            end
+        end
+        CoopMod.lanLobbies = list
+        return
+    end
     local p5 = string.sub(raw, 1, 5)
     if p5 == "PREF;" then
         local pf = string.split(raw, ";")

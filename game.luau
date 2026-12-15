@@ -4175,7 +4175,7 @@ local function buildHud(self: Game)
         makeText(self, "K I L L   T H E   L I G H T", 64, Color.rgb(215, 205, 180)),
         makeText(self, "THREE ZONES. BLIND THREATS. ONE WAY OUT.", 24, dim),
         makeText(self, "WASD  MOVE      ARROWS / MOUSE  LOOK      SHIFT  SPRINT", 24, dim),
-        makeText(self, "CLICK / F  FLASHLIGHT    RMB / R  GLOWSTICK    E  USE    G  DROP", 24, dim),
+        makeText(self, "LMB / F  FLASHLIGHT    E  HIDE / USE    RMB  TAKE    R  GLOWSTICK    G  DROP", 24, dim),
         makeText(self, "THEY ARE BLIND. STAND STILL OR STAY DRY IN THE FLOOD.", 24, dim),
         makeText(self, "", 22, Color.rgb(220, 210, 180)),
     }

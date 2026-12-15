@@ -549,22 +549,53 @@ function UiMod.menuButtons(self: any): { MenuBtn }
     if self.lobbySub == "root" then
         local coop = OPS.COOP
         local mCnt = if coop ~= nil then coop.modCount(self) else 0
-        local bw, bh, gap = 228, 52, 28
-        local sx = w * 0.5 - (bw * 3 + gap * 2) * 0.5
+        local bw, bh, gap = 264, 54, 34
+        local sx = w * 0.5 - (bw * 2 + gap) * 0.5
         local by = h * 0.72 - bh * 0.5
         local modeLabel = if self.nightmare then "MODE: NIGHTMARE" else "MODE: NORMAL"
         local modLabel = if mCnt > 0 then string.format("MODIFIERS (%d)", mCnt) else "MODIFIERS"
         local rw, rGap = 192, 14
         local rsx = w * 0.5 - (rw * 4 + rGap * 3) * 0.5
         return {
-            { id = "solo",      label = "SOLO",             x = sx,                   y = by,      w = bw, h = bh, enabled = true, ready = false,       danger = false },
-            { id = "host",      label = "HOST CO-OP",       x = sx + bw + gap,       y = by,      w = bw, h = bh, enabled = true, ready = false,       danger = false },
-            { id = "join",      label = "JOIN CO-OP",       x = sx + (bw + gap) * 2, y = by,      w = bw, h = bh, enabled = true, ready = false,       danger = false },
-            { id = "nightmare", label = modeLabel,          x = rsx,                  y = by + 68, w = rw, h = 46, enabled = true, ready = false,       danger = self.nightmare == true },
-            { id = "modifiers", label = modLabel,           x = rsx + rw + rGap,      y = by + 68, w = rw, h = 46, enabled = true, ready = mCnt > 0,    danger = false },
-            { id = "character", label = "NAME / SKIN",      x = rsx + (rw + rGap)*2,  y = by + 68, w = rw, h = 46, enabled = true, ready = false,       danger = false },
-            { id = "settings",  label = "SETTINGS",         x = rsx + (rw + rGap)*3,  y = by + 68, w = rw, h = 46, enabled = true, ready = false,       danger = false },
+            { id = "solo",        label = "SOLO",          x = sx,                  y = by,      w = bw, h = bh, enabled = true, ready = false,       danger = false },
+            { id = "multiplayer", label = "MULTIPLAYER",   x = sx + bw + gap,       y = by,      w = bw, h = bh, enabled = true, ready = false,       danger = false },
+            { id = "nightmare",   label = modeLabel,       x = rsx,                 y = by + 68, w = rw, h = 46, enabled = true, ready = false,       danger = self.nightmare == true },
+            { id = "modifiers",   label = modLabel,        x = rsx + rw + rGap,     y = by + 68, w = rw, h = 46, enabled = true, ready = mCnt > 0,    danger = false },
+            { id = "character",   label = "NAME / SKIN",   x = rsx + (rw + rGap)*2, y = by + 68, w = rw, h = 46, enabled = true, ready = false,       danger = false },
+            { id = "settings",    label = "SETTINGS",      x = rsx + (rw + rGap)*3, y = by + 68, w = rw, h = 46, enabled = true, ready = false,       danger = false },
         }
+    elseif self.lobbySub == "mp" then
+        local bw, bh, gap = 236, 52, 22
+        local sx = w * 0.5 - (bw * 3 + gap * 2) * 0.5
+        local by = h * 0.56
+        return {
+            { id = "host", label = "HOST ONLINE",     x = sx,                   y = by,      w = bw,  h = bh, enabled = true, ready = false, danger = false },
+            { id = "join", label = "JOIN ONLINE",     x = sx + bw + gap,        y = by,      w = bw,  h = bh, enabled = true, ready = false, danger = false },
+            { id = "lan",  label = "SAME WI-FI (LAN)",x = sx + (bw + gap) * 2,  y = by,      w = bw,  h = bh, enabled = true, ready = true,  danger = false },
+            { id = "back", label = "BACK",            x = w * 0.5 - 110,        y = by + 76, w = 220, h = 46, enabled = true, ready = false, danger = false },
+        }
+    elseif self.lobbySub == "lan" then
+        local coop = OPS.COOP
+        local canLan = (self.vmNetAvail ~= nil and self.vmNetAvail.value == true) or (coop ~= nil and type(coop.lanUrl) == "string" and coop.lanUrl ~= "")
+        local out: { MenuBtn } = {}
+        local by = h * 0.77
+        if canLan then
+            local list: { any } = if coop ~= nil and type(coop.lanLobbies) == "table" then coop.lanLobbies else {}
+            local secNames = { "SECTOR A", "SECTOR B", "SECTOR C" }
+            for i = 1, math.min(4, #list) do
+                local item = list[i]
+                local lbl = string.format("%s'S ROOM  (%d/4)  •  %s  —  JOIN", tostring(item.name), tonumber(item.players) or 1, secNames[tonumber(item.map) or 1] or "SECTOR A")
+                out[#out + 1] = { id = "lan_join_" .. tostring(i), label = lbl, x = w * 0.5 - 310, y = h * 0.38 + (i - 1) * 50, w = 620, h = 42, enabled = true, ready = true, danger = false }
+            end
+            out[#out + 1] = { id = "mp_back",     label = "BACK",           x = w * 0.5 - 305, y = by, w = 155, h = 48, enabled = true, ready = false, danger = false }
+            out[#out + 1] = { id = "lan_refresh", label = "SEARCH LOBBIES", x = w * 0.5 - 130, y = by, w = 215, h = 48, enabled = true, ready = false, danger = false }
+            out[#out + 1] = { id = "lan_host",    label = "HOST LAN LOBBY", x = w * 0.5 + 105, y = by, w = 210, h = 48, enabled = true, ready = true,  danger = false }
+        else
+            out[#out + 1] = { id = "mp_back", label = "BACK",        x = w * 0.5 - 295, y = by, w = 175, h = 48, enabled = true, ready = false, danger = false }
+            out[#out + 1] = { id = "host",    label = "HOST ONLINE", x = w * 0.5 - 95,  y = by, w = 190, h = 48, enabled = true, ready = false, danger = false }
+            out[#out + 1] = { id = "join",    label = "JOIN ONLINE", x = w * 0.5 + 115, y = by, w = 190, h = 48, enabled = true, ready = false, danger = false }
+        end
+        return out
     elseif self.lobbySub == "host" then
         local coop = OPS.COOP
         local mCnt = if coop ~= nil then coop.modCount(self) else 0
@@ -803,16 +834,18 @@ function UiMod.drawMenu(self: any, renderer: Renderer)
         local headCol = if self.netStatus == "connected" then Color.rgb(130, 228, 138)
             elseif string.sub(self.netStatus, 1, 3) == "err" then Color.rgb(235, 110, 90)
             else Color.rgb(235, 218, 152)
+        local isLanHost = lobbyCoop ~= nil and lobbyCoop.lanMode == true
+        local hostRoomLabel = if isLanHost then ("LAN LOBBY: " .. self.netRoom) else ("JOIN CODE: " .. self.netRoom)
         local statusTxt = if self.lobbySub == "host" then
             (if self.netStatus == "connected"
-                then string.format("ROOM: %s   |   %d/4 IN LOBBY: %s", self.netRoom, OPS.netCount(self), table.concat(roster, ", "))
+                then string.format("%s   |   %d/4 IN LOBBY: %s", hostRoomLabel, OPS.netCount(self), table.concat(roster, ", "))
                 elseif not netOk
-                then string.format("STAGING LOBBY (%s)   |   OFFLINE PREVIEW (OPEN GITHUB PAGES FOR ONLINE CO-OP)", myNm)
+                then string.format("STAGING LOBBY (%s)   |   OFFLINE PREVIEW (OPEN IN BROWSER FOR CO-OP)", myNm)
                 elseif string.sub(self.netStatus, 1, 3) == "err"
-                then string.format("ROOM: %s   |   RELAY ERROR (%s) — TRY AGAIN", self.netRoom, self.netStatus)
-                else string.format("JOIN CODE: %s   |   WAITING (%d/4)   |   %s", self.netRoom, OPS.netCount(self), table.concat(roster, ", ")))
+                then string.format("%s   |   RELAY ERROR (%s) — TRY AGAIN", hostRoomLabel, self.netStatus)
+                else string.format("%s   |   WAITING (%d/4)   |   %s", hostRoomLabel, OPS.netCount(self), table.concat(roster, ", ")))
         else
-            string.format("ROOM: %s   |   CONNECTED (%d/4): %s   |   WAITING FOR HOST TO START", self.netRoom, OPS.netCount(self), table.concat(roster, ", "))
+            string.format("%s   |   CONNECTED (%d/4): %s   |   WAITING FOR HOST TO START", if isLanHost then ("LAN LOBBY: " .. self.netRoom) else ("ROOM: " .. self.netRoom), OPS.netCount(self), table.concat(roster, ", "))
         drawTextCentered(makeText(self, statusTxt, 21, headCol), renderer, w * 0.5, 26)
         if not lobbyCoop.Lobby.lookLock then
             drawMenuButtons(self, renderer)
@@ -903,6 +936,29 @@ function UiMod.drawMenu(self: any, renderer: Renderer)
             drawTextCentered(makeText(self, "ACTIVE: " .. table.concat(parts, "  |  "), 20, Color.rgb(225, 118, 86)), renderer, w / 2, h * 0.64)
         end
         drawMenuButtons(self, renderer)
+    elseif self.lobbySub == "mp" then
+        drawTextCentered(makeText(self, "M U L T I P L A Y E R", 52, Color.rgb(225, 214, 184)), renderer, w / 2, h * 0.28)
+        drawTextCentered(makeText(self, "PLAY ONLINE BY CODE OR DIRECTLY WITH DEVICES ON YOUR SAME WI-FI", 22, Color.rgb(178, 174, 162)), renderer, w / 2, h * 0.39)
+        drawMenuButtons(self, renderer)
+    elseif self.lobbySub == "lan" then
+        local coop = OPS.COOP
+        local canLan = (self.vmNetAvail ~= nil and self.vmNetAvail.value == true) or (coop ~= nil and type(coop.lanUrl) == "string" and coop.lanUrl ~= "")
+        drawTextCentered(makeText(self, "S A M E   W I - F I   ( L A N )", 48, Color.rgb(225, 214, 184)), renderer, w / 2, h * 0.16)
+        if canLan then
+            if math.floor(self.time * 0.5) ~= math.floor((self.time - 0.02) * 0.5) then
+                OPS.setNetCmd(self, "lanlist", "")
+            end
+            drawTextCentered(makeText(self, "AUTOMATICALLY DISCOVERS PLAYERS ON YOUR SAME WI-FI NETWORK", 22, Color.rgb(130, 228, 138)), renderer, w / 2, h * 0.255)
+            local list: { any } = if coop ~= nil and type(coop.lanLobbies) == "table" then coop.lanLobbies else {}
+            if #list == 0 then
+                drawTextCentered(makeText(self, "NO LOBBIES FOUND ON THIS WI-FI YET — CLICK 'SEARCH LOBBIES' OR 'HOST LAN LOBBY'", 22, Color.rgb(185, 182, 170)), renderer, w / 2, h * 0.48)
+            else
+                drawTextCentered(makeText(self, "ACTIVE LOBBIES ON YOUR WI-FI (CLICK TO JOIN):", 20, Color.rgb(218, 206, 154)), renderer, w / 2, h * 0.335)
+            end
+        else
+            drawTextCentered(makeText(self, "WI-FI / MULTIPLAYER REQUIRES OPENING THE GAME IN A BROWSER (GITHUB PAGES)", 23, Color.rgb(235, 214, 145)), renderer, w / 2, h * 0.44)
+        end
+        drawMenuButtons(self, renderer)
     else
         drawTextCentered(self.tLobby[1], renderer, w / 2, h * 0.21)
         drawTextCentered(self.tLobby[2], renderer, w / 2, h * 0.30)
@@ -953,7 +1009,7 @@ function UiMod.drawMenu(self: any, renderer: Renderer)
         drawTextCentered(makeText(self, table.concat(roster, "   |   "), 20, Color.rgb(172, 168, 156)), renderer, w / 2, h * 0.635)
         drawMenuButtons(self, renderer)
     end
-    if self.menuSub == "main" and math.sin(self.time * 0.9) > 0.86 then
+    if self.menuSub == "main" and self.lobbySub == "root" and math.sin(self.time * 0.9) > 0.86 then
         drawTextCentered(self.tFlick, renderer, w / 2, h * 0.14)
     end
 end
@@ -1177,13 +1233,31 @@ function UiMod.handleMenuKey(self: any, key: number): boolean
             self.coopMode = false; self.netRole = ""
             OPS.setNetCmd(self, "leave", ""); OPS.resetGame(self, false)
         elseif key == KEY.h or key == KEY.k2 then
-            local code = OPS.genRoomCode()
-            self.lobbySub = "host"; self.coopMode = true; self.netRole = "host"
-            if coop ~= nil and coop.Lobby ~= nil then coop.Lobby.enter(self, true) end
-            OPS.setNetCmd(self, "host:" .. code, code)
+            self.lobbySub = "mp"; self.menuHoverId = ""
         elseif key == KEY.j or key == KEY.k3 then
             self.lobbySub = "join"; self.coopMode = true; self.netRole = "guest"; self.joinInput = ""
             OPS.rebuildMaze(self, true); OPS.setNetCmd(self, "leave", "")
+        end
+    elseif self.lobbySub == "mp" then
+        if key == KEY.esc then
+            self.lobbySub = "root"; self.menuHoverId = ""
+        elseif key == KEY.h or key == KEY.k1 then
+            local code = OPS.genRoomCode()
+            if coop ~= nil then coop.lanMode = false end
+            self.lobbySub = "host"; self.coopMode = true; self.netRole = "host"
+            if coop ~= nil and coop.Lobby ~= nil then coop.Lobby.enter(self, true) end
+            OPS.setNetCmd(self, "host:" .. code, code)
+        elseif key == KEY.j or key == KEY.k2 then
+            if coop ~= nil then coop.lanMode = false end
+            self.lobbySub = "join"; self.coopMode = true; self.netRole = "guest"; self.joinInput = ""
+            OPS.rebuildMaze(self, true); OPS.setNetCmd(self, "leave", "")
+        elseif key == KEY.l or key == KEY.k3 then
+            self.lobbySub = "lan"; self.menuHoverId = ""
+            OPS.setNetCmd(self, "lanlist", "")
+        end
+    elseif self.lobbySub == "lan" then
+        if key == KEY.esc then
+            self.lobbySub = "mp"; self.menuHoverId = ""
         end
     elseif self.lobbySub == "host" then
         if key == KEY.esc then
@@ -1279,7 +1353,13 @@ function UiMod.handleMenuClick(self: any, x: number, y: number)
         self.nightmare = not self.nightmare
     elseif id == "cycle_map" and coop ~= nil then
         coop.cycleMapOption(self)
-        OPS.rebuildMaze(self, self.coopMode == true)
+        local inLobFn: ((any) -> boolean)? = coop.inLobby
+        if inLobFn == nil or not inLobFn(self) then
+            OPS.rebuildMaze(self, self.coopMode == true)
+        elseif coop.lanMode == true then
+            local pNm = coop.sanitizeName(coop.playerName or "HOST", "HOST")
+            OPS.setNetCmd(self, "lanhost:" .. tostring(self.netRoom) .. "|" .. pNm .. "|" .. tostring(math.floor(self.mapPreset or 1)), self.netRoom)
+        end
     elseif id == "sub_back" then
         if coop ~= nil then
             coop.playerName = coop.sanitizeName(coop.playerName, "PLAYER")
@@ -1301,13 +1381,44 @@ function UiMod.handleMenuClick(self: any, x: number, y: number)
         self.phase = P.menu
     elseif id == "solo" then
         if coop ~= nil and coop.Lobby ~= nil then coop.Lobby.leaveLobby(self) end
+        if coop ~= nil then coop.lanMode = false end
         self.coopMode = false; self.netRole = ""; OPS.setNetCmd(self, "leave", ""); OPS.resetGame(self, false)
+    elseif id == "multiplayer" then
+        self.lobbySub = "mp"; self.menuHoverId = ""
+    elseif id == "lan" then
+        self.lobbySub = "lan"; self.menuHoverId = ""
+        OPS.setNetCmd(self, "lanlist", "")
+    elseif id == "lan_refresh" then
+        OPS.setNetCmd(self, "lanlist", "")
+    elseif id == "copy_lan" and coop ~= nil and type(coop.lanUrl) == "string" and coop.lanUrl ~= "" then
+        OPS.setNetCmd(self, "copy:" .. coop.lanUrl, coop.lanUrl)
+    elseif id == "lan_host" then
+        local code = OPS.genRoomCode()
+        if coop ~= nil then coop.lanMode = true end
+        self.lobbySub = "host"; self.coopMode = true; self.netRole = "host"; self.menuHoverId = ""
+        if coop ~= nil and coop.Lobby ~= nil then coop.Lobby.enter(self, true) end
+        local pNm = if coop ~= nil then coop.sanitizeName(coop.playerName or "HOST", "HOST") else "HOST"
+        OPS.setNetCmd(self, "lanhost:" .. code .. "|" .. pNm .. "|" .. tostring(math.floor(self.mapPreset or 1)), code)
+    elseif string.sub(id, 1, 9) == "lan_join_" and coop ~= nil then
+        local idx = tonumber(string.sub(id, 10))
+        local list: { any } = if type(coop.lanLobbies) == "table" then coop.lanLobbies else {}
+        local chosen: { code: string }? = if idx ~= nil then list[idx] else nil
+        if chosen ~= nil and chosen.code ~= nil then
+            coop.lanMode = true
+            self.lobbySub = "join"; self.coopMode = true; self.netRole = "guest"; self.joinInput = chosen.code; self.menuHoverId = ""
+            OPS.rebuildMaze(self, true)
+            OPS.setNetCmd(self, "lanjoin:" .. chosen.code, chosen.code)
+        end
+    elseif id == "mp_back" then
+        self.lobbySub = "mp"; self.menuHoverId = ""
     elseif id == "host" then
         local code = OPS.genRoomCode()
+        if coop ~= nil then coop.lanMode = false end
         self.lobbySub = "host"; self.coopMode = true; self.netRole = "host"; self.menuHoverId = ""
         if coop ~= nil and coop.Lobby ~= nil then coop.Lobby.enter(self, true) end
         OPS.setNetCmd(self, "host:" .. code, code)
     elseif id == "join" then
+        if coop ~= nil then coop.lanMode = false end
         self.lobbySub = "join"; self.coopMode = true; self.netRole = "guest"; self.joinInput = ""; self.menuHoverId = ""
         OPS.rebuildMaze(self, true); OPS.setNetCmd(self, "leave", "")
     elseif id == "look_toggle" and coop ~= nil and coop.Lobby ~= nil then
@@ -1323,6 +1434,7 @@ function UiMod.handleMenuClick(self: any, x: number, y: number)
         if #self.joinInput >= 4 then OPS.setNetCmd(self, "join:" .. self.joinInput, self.joinInput) end
     elseif id == "back" then
         if coop ~= nil and coop.Lobby ~= nil then coop.Lobby.leaveLobby(self) end
+        if coop ~= nil then coop.lanMode = false end
         self.lobbySub = "root"; self.coopMode = false; self.netRole = ""; self.menuHoverId = ""
         OPS.setNetCmd(self, "leave", ""); OPS.rebuildMaze(self, false)
     end

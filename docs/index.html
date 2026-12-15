@@ -128,6 +128,13 @@
       let lastSeqOut = 0;
       let seqInCounter = 0;
       let copyToastUntil = 0;
+      let copyToastMsg = "Join code copied to clipboard";
+      let lanGroupId = "";
+      let lanRoomCode = "";
+      let lanHostName = "HOST";
+      let lanMapPreset = 1;
+      let lanBeatTimer = null;
+      const lanRooms = new Map();
       const inQueue = [];
       const hostGuests = new Map();
       const voicePeers = new Map();
@@ -144,6 +151,208 @@
           { urls: "stun:stun.cloudflare.com:3478" },
         ],
       };
+
+      // Lightweight dependency-free MQTT 3.1.1 over WebSocket client (zero rate limits, retained Wi-Fi lobbies)
+      const MQTT_BROKERS = [
+        "wss://broker.emqx.io:8084/mqtt",
+        "wss://broker.hivemq.com:8884/mqtt",
+      ];
+      let mqttWs = null;
+      let mqttReady = false;
+      let mqttBrokerIdx = 0;
+      let mqttPktId = 1;
+      let mqttPingTimer = null;
+      let mqttConnTimer = null;
+      let mqttRx = new Uint8Array(0);
+      const mqttSubs = new Set();
+      const mqttHandlers = new Map();
+      const mqttPendPub = [];
+      const txtEnc = new TextEncoder();
+      const txtDec = new TextDecoder();
+
+      const mqttPushRemLen = (out, n) => {
+        do {
+          let d = n & 0x7f;
+          n >>= 7;
+          if (n > 0) d |= 0x80;
+          out.push(d);
+        } while (n > 0);
+      };
+      const mqttPushStr = (out, str) => {
+        const b = txtEnc.encode(str);
+        out.push((b.length >> 8) & 0xff, b.length & 0xff);
+        for (let i = 0; i < b.length; i++) out.push(b[i]);
+      };
+      const mqttSendRaw = (arr) => {
+        if (mqttWs && mqttWs.readyState === 1) {
+          try { mqttWs.send(new Uint8Array(arr)); return true; } catch (_) {}
+        }
+        return false;
+      };
+      const mqttPublish = (topic, payloadStr, retain = false) => {
+        const body = [];
+        mqttPushStr(body, topic);
+        const pb = txtEnc.encode(payloadStr);
+        for (let i = 0; i < pb.length; i++) body.push(pb[i]);
+        const pkt = [0x30 | (retain ? 1 : 0)];
+        mqttPushRemLen(pkt, body.length);
+        for (let i = 0; i < body.length; i++) pkt.push(body[i]);
+        if (mqttReady) {
+          return mqttSendRaw(pkt);
+        }
+        if (mqttPendPub.length < 24) mqttPendPub.push(pkt);
+        ensureMqtt();
+        return false;
+      };
+      const mqttSubscribe = (filter) => {
+        mqttSubs.add(filter);
+        if (!mqttReady) {
+          ensureMqtt();
+          return;
+        }
+        mqttPktId = (mqttPktId % 65000) + 1;
+        const body = [(mqttPktId >> 8) & 0xff, mqttPktId & 0xff];
+        mqttPushStr(body, filter);
+        body.push(0x00);
+        const pkt = [0x82];
+        mqttPushRemLen(pkt, body.length);
+        for (let i = 0; i < body.length; i++) pkt.push(body[i]);
+        mqttSendRaw(pkt);
+      };
+
+      const emitLanList = () => {
+        const now = Date.now();
+        const out = [];
+        for (const [k, it] of Array.from(lanRooms.entries())) {
+          if (!it || now - (it.ts || 0) > 25000) {
+            lanRooms.delete(k);
+            continue;
+          }
+          out.push([it.code, it.name, it.players, it.map].join(","));
+        }
+        enqueueIn("LANLIST|" + out.join("~"));
+      };
+
+      const handleMqttPacket = (hdr, payload) => {
+        const ptype = hdr & 0xf0;
+        if (ptype === 0x20) {
+          if (payload.length >= 2 && payload[1] === 0) {
+            mqttReady = true;
+            if (mqttConnTimer) { clearTimeout(mqttConnTimer); mqttConnTimer = null; }
+            for (const sub of mqttSubs) mqttSubscribe(sub);
+            while (mqttPendPub.length > 0) mqttSendRaw(mqttPendPub.shift());
+          }
+        } else if (ptype === 0x30) {
+          if (payload.length < 2) return;
+          const tLen = (payload[0] << 8) | payload[1];
+          let pos = 2 + tLen;
+          if (pos > payload.length) return;
+          const topic = txtDec.decode(payload.slice(2, pos));
+          if ((hdr & 0x06) !== 0) pos += 2;
+          if (pos > payload.length) return;
+          const bodyStr = txtDec.decode(payload.slice(pos));
+          if (lanGroupId && topic.startsWith("ktl2/lan/" + lanGroupId + "/")) {
+            const code = topic.slice(("ktl2/lan/" + lanGroupId + "/").length);
+            if (!bodyStr) {
+              lanRooms.delete(code);
+            } else {
+              try {
+                const it = JSON.parse(bodyStr);
+                if (it && it.code) lanRooms.set(code, it);
+              } catch (_) {}
+            }
+            emitLanList();
+            return;
+          }
+          const fn = mqttHandlers.get(topic);
+          if (fn) {
+            try { fn(JSON.parse(bodyStr)); } catch (_) {}
+          }
+        }
+      };
+
+      function ensureMqtt() {
+        if (mqttWs && (mqttWs.readyState === 0 || mqttWs.readyState === 1)) return Promise.resolve(mqttReady);
+        if (typeof WebSocket !== "function") return Promise.resolve(false);
+        return new Promise((resolve) => {
+          mqttReady = false;
+          mqttRx = new Uint8Array(0);
+          const url = MQTT_BROKERS[mqttBrokerIdx % MQTT_BROKERS.length];
+          let ws;
+          try {
+            ws = new WebSocket(url, "mqtt");
+            ws.binaryType = "arraybuffer";
+          } catch (_) {
+            resolve(false);
+            return;
+          }
+          mqttWs = ws;
+          let done = false;
+          const finish = (ok) => { if (!done) { done = true; resolve(ok); } };
+          if (mqttConnTimer) clearTimeout(mqttConnTimer);
+          mqttConnTimer = setTimeout(() => {
+            if (mqttWs === ws && !mqttReady) {
+              mqttBrokerIdx += 1;
+              try { ws.close(); } catch (_) {}
+              finish(false);
+            }
+          }, 3000);
+          ws.onopen = () => {
+            if (mqttWs !== ws) return;
+            const vh = [0x00, 0x04, 0x4d, 0x51, 0x54, 0x54, 0x04, 0x02, 0x00, 0x3c];
+            const pl = [];
+            mqttPushStr(pl, "ktl_" + Math.random().toString(36).slice(2, 10));
+            const pkt = [0x10];
+            mqttPushRemLen(pkt, vh.length + pl.length);
+            for (const x of vh) pkt.push(x);
+            for (const x of pl) pkt.push(x);
+            mqttSendRaw(pkt);
+            if (mqttPingTimer) clearInterval(mqttPingTimer);
+            mqttPingTimer = setInterval(() => {
+              if (mqttWs === ws && mqttReady) mqttSendRaw([0xc0, 0x00]);
+            }, 24000);
+          };
+          ws.onmessage = (ev) => {
+            if (mqttWs !== ws || !(ev.data instanceof ArrayBuffer)) return;
+            const chunk = new Uint8Array(ev.data);
+            const merged = new Uint8Array(mqttRx.length + chunk.length);
+            merged.set(mqttRx, 0);
+            merged.set(chunk, mqttRx.length);
+            let pos = 0;
+            while (pos + 2 <= merged.length) {
+              const hdr = merged[pos];
+              let mult = 1, rem = 0, idx = pos + 1, complete = false;
+              while (idx < merged.length) {
+                const b = merged[idx++];
+                rem += (b & 0x7f) * mult;
+                mult *= 128;
+                if ((b & 0x80) === 0) { complete = true; break; }
+                if (mult > 2097152) break;
+              }
+              if (!complete || idx + rem > merged.length) break;
+              handleMqttPacket(hdr, merged.slice(idx, idx + rem));
+              if (mqttReady) finish(true);
+              pos = idx + rem;
+            }
+            mqttRx = pos < merged.length ? merged.slice(pos) : new Uint8Array(0);
+          };
+          ws.onerror = () => {
+            if (mqttWs === ws) {
+              mqttReady = false;
+              mqttBrokerIdx += 1;
+              finish(false);
+            }
+          };
+          ws.onclose = () => {
+            if (mqttWs === ws) {
+              mqttWs = null;
+              mqttReady = false;
+              if (mqttPingTimer) { clearInterval(mqttPingTimer); mqttPingTimer = null; }
+              finish(false);
+            }
+          };
+        });
+      }
 
       const setNetStatus = (status) => {
         if (netStatusProp) netStatusProp.value = status;
@@ -183,6 +392,77 @@
           clearTimeout(sigRetryTimer);
           sigRetryTimer = null;
         }
+        if (lanBeatTimer) {
+          clearInterval(lanBeatTimer);
+          lanBeatTimer = null;
+        }
+      };
+
+      const lanLeave = () => {
+        if (!lanRoomCode) return;
+        const c = lanRoomCode;
+        lanRoomCode = "";
+        if (lanGroupId) mqttPublish("ktl2/lan/" + lanGroupId + "/" + c, "", true);
+      };
+
+      const lanPostLobby = () => {
+        if (!lanRoomCode || !lanGroupId) return;
+        const body = JSON.stringify({
+          code: lanRoomCode,
+          name: lanHostName,
+          players: 1 + openGuestCount(),
+          map: lanMapPreset,
+          ts: Date.now(),
+        });
+        mqttPublish("ktl2/lan/" + lanGroupId + "/" + lanRoomCode, body, true);
+      };
+
+      const hashWifiIp = (ip) => {
+        let h = 2166136261;
+        for (let i = 0; i < ip.length; i++) {
+          h ^= ip.charCodeAt(i);
+          h = Math.imul(h, 16777619);
+        }
+        return "w" + (h >>> 0).toString(16);
+      };
+
+      const probeLanInfo = async () => {
+        if (lanGroupId) {
+          enqueueIn("LANINFO|" + lanGroupId);
+          return lanGroupId;
+        }
+        let ip = "";
+        try {
+          const res = await fetch("https://api.ipify.org", { cache: "no-store" });
+          if (res.ok) ip = (await res.text()).trim();
+        } catch (_) {}
+        if (!ip && typeof RTCPeerConnection === "function") {
+          try {
+            const tp = new RTCPeerConnection(RTC_CFG);
+            tp.createDataChannel("p");
+            const off = await tp.createOffer();
+            await tp.setLocalDescription(off);
+            await new Promise((r) => {
+              const tm = setTimeout(r, 1500);
+              tp.onicecandidate = (ev) => {
+                const c = ev.candidate && ev.candidate.candidate ? ev.candidate.candidate : "";
+                const m = c.match(/(\d+\.\d+\.\d+\.\d+)\s+\d+\s+typ srflx/);
+                if (m) { ip = m[1]; clearTimeout(tm); r(); }
+              };
+            });
+            tp.close();
+          } catch (_) {}
+        }
+        lanGroupId = ip ? hashWifiIp(ip) : "wlocal";
+        enqueueIn("LANINFO|" + lanGroupId);
+        return lanGroupId;
+      };
+
+      const refreshLanLobbies = async () => {
+        await probeLanInfo();
+        await ensureMqtt();
+        mqttSubscribe("ktl2/lan/" + lanGroupId + "/+");
+        emitLanList();
       };
 
       const openGuestCount = () => {
@@ -518,6 +798,7 @@
       const closePeer = () => {
         sessionGen += 1;
         stopSignaling();
+        lanLeave();
         closeAllVoicePeers();
         inQueue.length = 0;
         peerRole = "";
@@ -623,7 +904,11 @@
 
       const sigErrCode = (err) => (err && err.code) ? err.code : "err:sig";
 
-      const postSignal = async (topic, payload) => {
+      const postSignal = async (topic, payload, useMqtt = false) => {
+        if (useMqtt || mqttReady) {
+          mqttPublish("ktl2/sig/" + topic, JSON.stringify(payload), false);
+          return;
+        }
         let res;
         try {
           res = await fetch("https://ntfy.sh/" + topic, {
@@ -642,8 +927,20 @@
         }
       };
 
-      const listenSignals = (topic, gen, onMsg) => {
+      const listenSignals = async (topic, gen, onMsg, preferMqtt = true) => {
         stopSignaling();
+        if (preferMqtt) {
+          const ok = await ensureMqtt();
+          if (gen !== sessionGen) return;
+          if (ok) {
+            const mTopic = "ktl2/sig/" + topic;
+            mqttHandlers.set(mTopic, (msg) => {
+              if (gen === sessionGen) onMsg(msg);
+            });
+            mqttSubscribe(mTopic);
+            return;
+          }
+        }
         const seen = new Set();
         const handleLine = (raw) => {
           if (gen !== sessionGen || !raw) return;
@@ -703,7 +1000,7 @@
         return opened;
       };
 
-      const startHost = (code) => {
+      const startHost = async (code, useLan = false, hostName = "HOST", mapPreset = 1) => {
         closePeer();
         if (typeof RTCPeerConnection !== "function") {
           setNetStatus("err:nowebrtc");
@@ -711,11 +1008,23 @@
         }
         const gen = sessionGen;
         const clean = code.toLowerCase().replace(/[^a-z0-9]/g, "");
-        const hostTopic = "ktl2-room-" + clean + "-h";
-        const guestTopic = "ktl2-room-" + clean + "-g";
+        if (useLan && !lanGroupId) await probeLanInfo();
+        if (gen !== sessionGen) return;
+        const hostTopic = (useLan ? ("lan-" + lanGroupId + "-") : "ktl2-room-") + clean + "-h";
+        const guestTopic = (useLan ? ("lan-" + lanGroupId + "-") : "ktl2-room-") + clean + "-g";
         peerRole = "host";
         if (netRoomProp) netRoomProp.value = code;
         setNetStatus("waiting");
+        if (useLan) {
+          lanRoomCode = code;
+          lanHostName = hostName || "HOST";
+          lanMapPreset = mapPreset || 1;
+          await ensureMqtt();
+          lanPostLobby();
+          lanBeatTimer = setInterval(() => {
+            if (gen === sessionGen) lanPostLobby();
+          }, 7000);
+        }
 
           const dropHostGuest = (sid) => {
           const g = hostGuests.get(sid);
@@ -742,6 +1051,7 @@
             enqueueIn("CNT;" + n);
             setNetStatus("connected");
             if (n >= 3) stopSignaling();
+            if (lanRoomCode) lanPostLobby();
           };
           c.onopen = onOpen;
           c.onmessage = (ev) => {
@@ -785,7 +1095,7 @@
           const existing = hostGuests.get(msg.sid);
           if (existing) {
             if (existing.lastAnswer) {
-              try { await postSignal(guestTopic, existing.lastAnswer); } catch (_) {}
+              try { await postSignal(guestTopic, existing.lastAnswer, useLan || mqttReady); } catch (_) {}
             }
             return;
           }
@@ -799,6 +1109,7 @@
             if (gen !== sessionGen || hostGuests.get(msg.sid) !== g) return;
             if (p.iceConnectionState === "failed" || p.iceConnectionState === "closed") {
               dropHostGuest(msg.sid);
+              if (lanRoomCode) lanPostLobby();
             }
           };
           try {
@@ -806,20 +1117,20 @@
             if (gen !== sessionGen || hostGuests.get(msg.sid) !== g) return;
             const ans = await p.createAnswer();
             await p.setLocalDescription(ans);
-            await waitIceComplete(p, 3200);
+            await waitIceComplete(p, useLan ? 1500 : 3200);
             if (gen !== sessionGen || hostGuests.get(msg.sid) !== g) return;
             g.lastAnswer = { type: "answer", sid: msg.sid, slot, sdp: p.localDescription };
-            await postSignal(guestTopic, g.lastAnswer);
+            await postSignal(guestTopic, g.lastAnswer, useLan || mqttReady);
           } catch (err) {
             if (gen === sessionGen) {
               dropHostGuest(msg.sid);
               if (openGuestCount() === 0) setNetStatus(sigErrCode(err));
             }
           }
-        });
+        }, true);
       };
 
-      const startJoin = async (code) => {
+      const startJoin = async (code, useLan = false) => {
         closePeer();
         if (typeof RTCPeerConnection !== "function") {
           setNetStatus("err:nowebrtc");
@@ -827,8 +1138,10 @@
         }
         const gen = sessionGen;
         const clean = code.toLowerCase().replace(/[^a-z0-9]/g, "");
-        const hostTopic = "ktl2-room-" + clean + "-h";
-        const guestTopic = "ktl2-room-" + clean + "-g";
+        if (useLan && !lanGroupId) await probeLanInfo();
+        if (gen !== sessionGen) return;
+        const hostTopic = (useLan ? ("lan-" + lanGroupId + "-") : "ktl2-room-") + clean + "-h";
+        const guestTopic = (useLan ? ("lan-" + lanGroupId + "-") : "ktl2-room-") + clean + "-g";
         const sid = randId();
         peerRole = "guest";
         if (netRoomProp) netRoomProp.value = code;
@@ -857,23 +1170,23 @@
                 if (gen === sessionGen) setNetStatus("err:sig");
               }
             }
-          });
+          }, true);
           const offer = await p.createOffer();
           await p.setLocalDescription(offer);
-          await waitIceComplete(p, 3200);
+          await waitIceComplete(p, useLan ? 1500 : 3200);
           await listenReady;
           if (gen !== sessionGen) return;
           const offerPayload = { type: "offer", sid, sdp: p.localDescription };
-          await postSignal(hostTopic, offerPayload);
+          await postSignal(hostTopic, offerPayload, true);
           sigRetryTimer = setTimeout(async () => {
             if (gen !== sessionGen || (conn && conn.readyState === "open")) return;
-            try { await postSignal(hostTopic, offerPayload); } catch (_) {}
+            try { await postSignal(hostTopic, offerPayload, true); } catch (_) {}
             sigRetryTimer = setTimeout(() => {
               if (gen === sessionGen && (!conn || conn.readyState !== "open")) {
                 setNetStatus("err:timeout");
               }
             }, 12000);
-          }, 3500);
+          }, 2500);
         } catch (err) {
           if (gen === sessionGen) setNetStatus(sigErrCode(err));
         }
@@ -904,15 +1217,23 @@
         const cmd = netCmdProp.value;
         if (!cmd) return;
         netCmdProp.value = "";
-        if (cmd.startsWith("host:")) {
-          startHost(cmd.slice(5).trim().toUpperCase());
+        if (cmd.startsWith("lanhost:")) {
+          const parts = cmd.slice(8).split("|");
+          startHost((parts[0] || "").trim().toUpperCase(), true, (parts[1] || "HOST").trim(), parseInt(parts[2] || "1", 10) || 1);
+        } else if (cmd.startsWith("lanjoin:")) {
+          startJoin(cmd.slice(8).trim().toUpperCase(), true);
+        } else if (cmd === "lanlist") {
+          refreshLanLobbies();
+        } else if (cmd.startsWith("host:")) {
+          startHost(cmd.slice(5).trim().toUpperCase(), false);
         } else if (cmd.startsWith("join:")) {
-          startJoin(cmd.slice(5).trim().toUpperCase());
+          startJoin(cmd.slice(5).trim().toUpperCase(), false);
         } else if (cmd.startsWith("copy:")) {
           const code = cmd.slice(5).trim();
           if (navigator.clipboard && navigator.clipboard.writeText) {
             navigator.clipboard.writeText(code).catch(() => {});
           }
+          copyToastMsg = code.startsWith("http") ? "Wi-Fi URL copied to clipboard" : "Join code copied to clipboard";
           copyToastUntil = Date.now() + 1800;
           syncLockState();
         } else if (cmd.startsWith("pref:")) {
@@ -951,7 +1272,7 @@
         const phase = phaseProp ? phaseProp.value : null;
         const lobbyLocked = phase === "menu" && cursorProp && cursorProp.value === "hidden";
         if (Date.now() < copyToastUntil && phase === "menu") {
-          hint.textContent = "Join code copied to clipboard";
+          hint.textContent = copyToastMsg;
           hint.classList.add("visible");
         } else if ((phase === "play" || lobbyLocked) && !locked) {
           hint.textContent = "Click game to lock mouse (ESC to unlock)";
@@ -980,7 +1301,7 @@
       };
 
       r = new rive.Rive({
-        src: "./horror.riv?v=20261215c",
+        src: "./horror.riv?v=20261215d",
         canvas,
         stateMachine: "FocusMachine",
         autoplay: true,
@@ -1012,6 +1333,7 @@
                 syncLockState();
                 if (phaseProp.value === "play" && peerRole === "host") {
                   stopSignaling();
+                  lanLeave();
                 }
               });
             }
@@ -1037,6 +1359,8 @@
             if (netCmdProp && typeof netCmdProp.on === "function") {
               netCmdProp.on(flushNetCmd);
             }
+            probeLanInfo();
+        ensureMqtt();
             try {
               const savedSkin = parseInt(localStorage.getItem("ktl_skin") || "1", 10) || 1;
               const savedName = (localStorage.getItem("ktl_name") || "").trim();
