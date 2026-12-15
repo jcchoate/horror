@@ -132,6 +132,7 @@
     <AudioAsset file="assets/sfx/waterWade.wav" name="waterWade" id="0:107"/>
     <AudioAsset file="assets/sfx/monWade.wav" name="monWade" id="0:108"/>
     <AudioAsset file="assets/sfx/waterStep.wav" name="waterStep" id="0:109"/>
+    <AudioAsset file="assets/sfx/titlePiano.wav" name="titlePiano" id="0:235"/>
     <ImageAsset file="assets/wraith_albedo.jpg" format="jpeg" name="wraithAlbedo" id="0:110"/>
     <BlobAsset file="assets/wraith_verts.bin" name="wraithVerts" id="0:111"/>
     <BlobAsset file="assets/wraith_idx.bin" name="wraithIdx" id="0:112"/>

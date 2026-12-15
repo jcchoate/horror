@@ -43,7 +43,15 @@ function RaidMod.loadComputerMesh(blobData: buffer)
 end
 
 function RaidMod.emitWorldExtras(self: any, eye: any, inView: (number, number, number, number) -> boolean, emitWorldMesh: any)
-    if not self.coopMode or RaidMod.computerMesh == nil or OPS.floorForY(eye.y) ~= 1 then return end
+    if RaidMod.computerMesh == nil or OPS.floorForY(eye.y) ~= 1 then return end
+    local inLobbyFn: ((any) -> boolean)? = COOP.inLobby
+    if inLobbyFn ~= nil and inLobbyFn(self) then
+        if inView(2.35, 1.25, 8.20, 28.0) then
+            emitWorldMesh(self, RaidMod.computerMesh, 2.35, 0.84, 8.20, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0.28)
+        end
+        return
+    end
+    if not self.coopMode then return end
     local mp = self.cfg.raidMonitor
     if mp ~= nil and inView(mp.x, 1.25, mp.z - 0.68, 28.0) then
         emitWorldMesh(self, RaidMod.computerMesh, mp.x, 0.84, mp.z - 0.68, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0.28)

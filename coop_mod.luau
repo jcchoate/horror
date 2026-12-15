@@ -3,6 +3,7 @@
 local CoopMod: any = {}
 local RaidMod: any = require("raid_mod")
 local VoiceMod: any = require("voice_mod")
+local LobbyMod: any = require("lobby_mod")
 local OPS: any = {}
 
 local CELL = 3
@@ -58,6 +59,8 @@ CoopMod.syncMonitorDisplay = RaidMod.syncMonitorDisplay
 CoopMod.loadComputerMesh = RaidMod.loadComputerMesh
 CoopMod.emitWorldExtras = RaidMod.emitWorldExtras
 CoopMod.Maps = RaidMod.Maps
+CoopMod.Lobby = LobbyMod
+CoopMod.inLobby = LobbyMod.isActive
 CoopMod.Voice = VoiceMod
 CoopMod.stepVoice = VoiceMod.step
 CoopMod.bindVoiceVM = VoiceMod.bindVM
@@ -205,6 +208,7 @@ function CoopMod.bind(ops: any)
     OPS = ops
     RaidMod.bind(ops, CoopMod)
     VoiceMod.bind(ops, CoopMod)
+    LobbyMod.bind(ops, CoopMod, RaidMod)
 end
 
 function CoopMod.cellCenter(c: number, r: number): (number, number)
@@ -1520,8 +1524,8 @@ function CoopMod.applyIncoming(self: any, raw: string)
         local tSeq = math.floor(tonumber(f[17]) or 0)
         if tSeq ~= gp.lastThrowSeq then
             gp.lastThrowSeq = tSeq
-            if self.glowSticks > 0 then
-                self.glowSticks -= 1
+            if self.glowSticks > 0 or LobbyMod.isActive(self) then
+                if self.glowSticks > 0 then self.glowSticks -= 1 end
                 local fwd, right, up = OPS.camBasis(gp.yaw, gp.pitch)
                 local sp = v3(gp.pos.x + fwd.x * 0.44 - right.x * 0.14 - up.x * 0.08,
                     gp.pos.y + 1.56 + fwd.y * 0.44 - right.y * 0.14 - up.y * 0.08,
@@ -1535,19 +1539,24 @@ function CoopMod.applyIncoming(self: any, raw: string)
         local h = string.split(sec[2], ";")
         if #h < 33 then return end
         local netPreset = if #h >= 43 then math.clamp(math.floor(tonumber(h[43]) or 1), 1, 3) else (self.mapPreset or 1)
-        if not self.coopMode or netPreset ~= (self.builtMapPreset or 1) then
+        local newPhase = math.floor(tonumber(h[1]) or PHASE.menu)
+        local prevPhase = self.phase
+        self.checkpointLevel = math.floor(tonumber(h[2]) or 1)
+        self.cpDoorOpen = (tonumber(h[3]) or 0) > 0.5
+        if newPhase == PHASE.menu and LobbyMod.isActive(self) then
+            self.mapPreset = netPreset
+            self.coopMode = true
+            LobbyMod.ensureEntered(self)
+        elseif not self.coopMode or netPreset ~= (self.builtMapPreset or 1) then
             self.mapPreset = netPreset
             self.coopMode = true
             OPS.rebuildMaze(self, true)
         else
             self.mapPreset = netPreset
         end
-        local newPhase = math.floor(tonumber(h[1]) or PHASE.menu)
-        local prevPhase = self.phase
-        self.checkpointLevel = math.floor(tonumber(h[2]) or 1)
-        self.cpDoorOpen = (tonumber(h[3]) or 0) > 0.5
         local startedPlay = newPhase == PHASE.play and (prevPhase == PHASE.menu or prevPhase == PHASE.dead or prevPhase == PHASE.won)
         if startedPlay then
+            LobbyMod.leaveLobby(self)
             OPS.resetGame(self, prevPhase == PHASE.dead)
         end
         local brMask = math.floor(tonumber(h[4]) or 0)
@@ -1559,7 +1568,11 @@ function CoopMod.applyIncoming(self: any, raw: string)
         self.breakersOn = brCount
         local wasSignOn = self.signOn
         self.doorUnlocked = (tonumber(h[5]) or 0) > 0.5
-        self.signOn = self.doorUnlocked
+        if newPhase == PHASE.menu and LobbyMod.isActive(self) then
+            self.signOn = LobbyMod.lightsOn
+        else
+            self.signOn = self.doorUnlocked
+        end
         if not wasSignOn and self.signOn and self.breakersOn >= self.cfg.breakerGoal then
             self.powerSurgeT = 2.0
             self.netWarnText = "POWER SURGE — LIGHTS ON (FREEZE OR HIDE!)"
@@ -1577,7 +1590,9 @@ function CoopMod.applyIncoming(self: any, raw: string)
         local gpMask = math.floor(tonumber(h[10]) or 0)
         for i, gp in self.glowPickups do gp.taken = bit32.btest(gpMask, bit32.lshift(1, i - 1)) end
         self.keycardsHeld = math.floor(tonumber(h[11]) or 0)
-        self.glowSticks = math.floor(tonumber(h[12]) or 0)
+        if newPhase ~= PHASE.menu or not LobbyMod.isActive(self) then
+            self.glowSticks = math.floor(tonumber(h[12]) or 0)
+        end
         self.swStair[1] = if (tonumber(h[13]) or 0) > 0.5 then self.time else 0
         self.swStair[2] = if (tonumber(h[14]) or 0) > 0.5 then self.time else 0
         self.swEscape[1] = if (tonumber(h[15]) or 0) > 0.5 then self.time else 0
@@ -1802,6 +1817,9 @@ function CoopMod.tickNet(self: any, dt: number)
             self.netStatus = st
             if st == "connected" and self.coopMode and self.netRole == "guest" then
                 CoopMod.getPartner(self, 1).connected = true
+                if self.phase == OPS.PHASE.menu and self.lobbySub == "join" then
+                    LobbyMod.enter(self, true)
+                end
             elseif st == "waiting" or st == "offline" then
                 CoopMod.connectedGuests = 0
                 for pid = 1, 4 do
@@ -2670,7 +2688,7 @@ end
 -- Overlays & keypad UI logic live in raid_mod.luau
 
 function CoopMod.hideOrPrompt(self: any, actorId: number, px: number, py: number, pz: number, act: boolean): (string, string)
-    if self.phase ~= OPS.PHASE.play or self.downed then
+    if (self.phase ~= OPS.PHASE.play and not LobbyMod.isActive(self)) or self.downed then
         return "", ""
     end
     if self.hidden then
@@ -3093,10 +3111,10 @@ function CoopMod.stepPartner(self: any, dt: number)
         if rp.id == 2 then
             L3.p2CrouchT = rp.crouchT
         end
-        if rp.walkAmp > 0.02 and not rp.hidden and self.phase == OPS.PHASE.play then
+        if rp.walkAmp > 0.02 and not rp.hidden and (self.phase == OPS.PHASE.play or LobbyMod.isActive(self)) then
             rp.walkT += rp.walkAmp * dt * 0.85
         end
-        if rp.walkAmp > 0.25 and not rp.hidden and self.phase == OPS.PHASE.play then
+        if rp.walkAmp > 0.25 and not rp.hidden and (self.phase == OPS.PHASE.play or LobbyMod.isActive(self)) then
             local bobR = if rp.sprinting then 13.5 else 7.6
             rp.walkBobPhase += bobR * dt
             rp.stepT += dt
@@ -3217,7 +3235,7 @@ end
 function CoopMod.prepareRemoteMeshes(self: any, AnimMod: any, emitGripFn: any, uboSize: number): { any }
     local drawRemotes: { any } = {}
     local canDrawPartner = self.coopMode
-        and (self.phase == OPS.PHASE.play or self.phase == OPS.PHASE.paused or self.phase == OPS.PHASE.dead)
+        and (self.phase == OPS.PHASE.play or self.phase == OPS.PHASE.paused or self.phase == OPS.PHASE.dead or LobbyMod.isActive(self))
         and self.pipeP ~= nil and self.partnerVBuf ~= nil and self.partnerIBuf ~= nil and self.partnerIdxCount > 0
         and self.playerBones ~= nil
     if not canDrawPartner then
@@ -4440,7 +4458,7 @@ function CoopMod.populatePreviewAndTags(self: any, AnimMod: any, drawRemotes: { 
             end
             pushTag(px, py + 1.92, pz, safePlayerName(CoopMod.playerName, "PLAYER"), false)
         end
-    elseif self.coopMode and (self.phase == OPS.PHASE.play or self.phase == OPS.PHASE.paused or self.phase == OPS.PHASE.dead) then
+    elseif self.coopMode and (self.phase == OPS.PHASE.play or self.phase == OPS.PHASE.paused or self.phase == OPS.PHASE.dead or LobbyMod.isActive(self)) then
         for _, rp in CoopMod.remotePlayers(self) do
             local rpSpot = if not rp.downed and rp.hidden and rp.hiddenSlot > 0 then self.closets[rp.hiddenSlot] else nil
             if rpSpot ~= nil and rpSpot.kind ~= "bench" then continue end
@@ -4456,6 +4474,7 @@ function CoopMod.populatePreviewAndTags(self: any, AnimMod: any, drawRemotes: { 
         end
     end
     RaidMod.pushWorldTags(self, eye, pushTag)
+    LobbyMod.pushTags(self, eye, pushTag)
 end
 
 CoopMod.pickSafeExit = RaidMod.pickSafeExit

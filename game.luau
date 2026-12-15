@@ -647,6 +647,7 @@ end
 -- Level 3 state & helpers packed into a single top-level table to stay well under Luau's 200-local limit
 local L3: any = {}
 L3.masterVol = 1.0
+L3.pianoVoice = newVoice(0.55)
 
 -- keep a looping voice alive at the target volume; recycles when its buffer ends
 local function updateVoice(v: Voice, target: number, dt: number)
@@ -676,10 +677,10 @@ local function stopVoice(v: Voice)
 end
 
 local function allVoices(self: Game): { Voice }
-    if L3 ~= nil and L3.wadeVoice ~= nil then
-        return { self.hum, self.breath, self.heartbeat, self.sprint, self.playerBreath, self.stepPatrol, self.stepFast, self.tension, L3.wadeVoice }
-    end
-    return { self.hum, self.breath, self.heartbeat, self.sprint, self.playerBreath, self.stepPatrol, self.stepFast, self.tension }
+    local list: { Voice } = { self.hum, self.breath, self.heartbeat, self.sprint, self.playerBreath, self.stepPatrol, self.stepFast, self.tension }
+    if L3 ~= nil and L3.wadeVoice ~= nil then list[#list + 1] = L3.wadeVoice end
+    if L3 ~= nil and L3.pianoVoice ~= nil then list[#list + 1] = L3.pianoVoice end
+    return list
 end
 
 local function stopAll(self: Game)
@@ -3008,12 +3009,13 @@ local function drawScene(self: any, renderer: Renderer)
     local eyeY = self.pos.y + (if hiddenSpot ~= nil then (if hiddenSpot.kind == "bench" then 0.42 else 1.54) else 1.6)
     local yaw, pitch = self.yaw, self.pitch
     local bobSwayX = 0
+    local inWorld = self.phase == PHASE.play or self.phase == PHASE.paused or COOP.inLobby(self)
     if self.phase == PHASE.play and self.downed then
         local fallK = clampN((self.downT or 0) / 2.2, 0, 1)
         local ease = fallK * fallK
         eyeY = lerp(self.pos.y + 1.56, self.pos.y + 0.18, ease)
         pitch = clampN(pitch + 0.35 * ease, -0.25, 1.30)
-    elseif self.phase == PHASE.play and not self.hidden then
+    elseif inWorld and not self.hidden then
         local sprintFrac = if self.sprinting then 1 else 0
         local vBob = lerp(0.028, 0.056, sprintFrac) * self.walkBobAmp
         local hSway = lerp(0.008, 0.018, sprintFrac) * self.walkBobAmp
@@ -3023,14 +3025,14 @@ local function drawScene(self: any, renderer: Renderer)
         eyeY += math.sin(self.walkBobPhase) * vBob + breathe - (self.landDip or 0) + sh * 0.016
         bobSwayX = math.cos(self.walkBobPhase * 0.5) * hSway + (self.stepShake or 0) * (self.stepShakeDir or 1) * 0.012 * math.cos(self.time * 47)
         pitch = clampN(pitch + math.sin(self.walkBobPhase) * pBob + math.sin(self.time * 3.4) * 0.005 * exhaust - (self.landDip or 0) * 0.35 + sh * 0.011, -PITCH_MAX, PITCH_MAX)
-    elseif self.phase == PHASE.play and self.hidden then
+    elseif inWorld and self.hidden then
         local sh = (self.stepShake or 0) * math.sin(self.time * 54)
         eyeY += sh * 0.014
         bobSwayX = (self.stepShake or 0) * (self.stepShakeDir or 1) * 0.010 * math.cos(self.time * 47)
         pitch = clampN(pitch + sh * 0.009, -PITCH_MAX, PITCH_MAX)
     end
     local eye = v3(self.pos.x + math.cos(yaw) * bobSwayX, eyeY, self.pos.z - math.sin(yaw) * bobSwayX)
-    if (self.phase == PHASE.play or self.phase == PHASE.paused) and not self.hidden then
+    if inWorld and not self.hidden then
         -- Collide camera position directly against walls/props/furniture + clamp vertically within room/stair bounds
         eye.x, eye.z = collide(self, eye.x, eye.z, CAM_R, eye.y)
         local floorBase = groundY(self, eye.x, eye.z, self.pos.y)
@@ -3079,7 +3081,7 @@ local function drawScene(self: any, renderer: Renderer)
     end
     local fwd, right, up = camBasis(yaw, pitch)
 
-    local flash = self.flashOn and (self.phase == PHASE.play or (self.phase == PHASE.menu and self.menuSub == "character"))
+    local flash = self.flashOn and (inWorld or (self.phase == PHASE.menu and self.menuSub == "character"))
     local flicker = 1
     if flash then
         flicker = (0.9 + 0.1 * math.sin(self.time * 31) + 0.06 * math.sin(self.time * 7.1)) * COOP.batteryFlicker(self)
@@ -3114,7 +3116,7 @@ local function drawScene(self: any, renderer: Renderer)
                 Vector.xyz(0, 0, 0):writeVec4(uboStag, off, 0)
             end
         elseif i == 5 then
-            if self.glowHolding and self.phase == PHASE.play and not self.hidden then
+            if self.glowHolding and inWorld and not self.hidden then
                 Vector.xyz(eye.x + fwd.x * 0.36 - right.x * 0.16 - up.x * 0.12,
                     eye.y + fwd.y * 0.36 - right.y * 0.16 - up.y * 0.12,
                     eye.z + fwd.z * 0.36 - right.z * 0.16 - up.z * 0.12):writeVec4(uboStag, off, 0.72)
@@ -3122,7 +3124,7 @@ local function drawScene(self: any, renderer: Renderer)
                 Vector.xyz(0, 0, 0):writeVec4(uboStag, off, 0)
             end
         else
-            local rg = if self.phase == PHASE.play then COOP.bestRemoteGlow(self, eye) else nil
+            local rg = if inWorld then COOP.bestRemoteGlow(self, eye) else nil
             if rg ~= nil then
                 local rgf = camBasis(rg.smoothYaw, rg.smoothPitch)
                 Vector.xyz(rg.smoothPos.x + rgf.x * 0.32, rg.smoothPos.y + 1.32, rg.smoothPos.z + rgf.z * 0.32):writeVec4(uboStag, off, 0.72)
@@ -3155,7 +3157,7 @@ local function drawScene(self: any, renderer: Renderer)
         else (ATT_OUT + 1.0)
 
     -- Nearest remote partner flashlight cone uniforms (352..384)
-    local rf = if self.phase == PHASE.play then COOP.bestRemoteFlash(self, eye) else nil
+    local rf = if inWorld then COOP.bestRemoteFlash(self, eye) else nil
     local p2ShowFlash = rf ~= nil
     local p2EyeVec = if rf ~= nil then v3(rf.smoothPos.x, rf.smoothPos.y + 1.48, rf.smoothPos.z) else v3(0, 0, 0)
     local p2FwdVec = if rf ~= nil then camBasis(rf.smoothYaw, rf.smoothPitch) else v3(0, 0, 1)
@@ -3184,7 +3186,7 @@ local function drawScene(self: any, renderer: Renderer)
     end
     L3.emitRotBoxes(self, eye, fwd, right, up, w, h, focal, flash, flicker)
     addWorldItems(self, eye, fwd, right, up, w, h, focal)
-    local usePlayerMesh = (self.phase == PHASE.play or self.phase == PHASE.paused) and not self.hidden
+    local usePlayerMesh = inWorld and not self.hidden
         and self.pipeP ~= nil and self.playerVBuf ~= nil and self.playerIBuf ~= nil and self.playerIdxCount > 0
     if usePlayerMesh and self.playerUbo ~= nil then
         local pSy, pCy = math.sin(yaw), math.cos(yaw)
@@ -3226,7 +3228,7 @@ local function drawScene(self: any, renderer: Renderer)
         })
     end
     local benchHide = hiddenSpot ~= nil and hiddenSpot.kind == "bench"
-    local showArms = (self.phase == PHASE.play or self.phase == PHASE.paused) and (not self.hidden or benchHide) and not self.downed
+    local showArms = inWorld and (not self.hidden or benchHide) and not self.downed
     local useArmsMesh = showArms
         and self.pipeP ~= nil and self.armsBG ~= nil and self.armsVBuf ~= nil and self.armsIBuf ~= nil
         and self.armsIdxCount > 0 and (self.flashRaise > 0.01 or self.itemRaise > 0.01
@@ -4618,7 +4620,7 @@ function L3.stepClosetDoors(self: Game, dt: number)
 end
 
 local function updatePlayer(self: any, dt: number)
-    if self.phase ~= PHASE.play then
+    if self.phase ~= PHASE.play and not COOP.inLobby(self) then
         return
     end
     if self.grabT > 0 then
@@ -4797,6 +4799,9 @@ local NOISE_DECAY = 1.0           -- seconds to quiet back down when walking/sti
         self.walkSplashT = 0.25
     end
     L3.updateGlowsticks(self, dt)
+    if COOP.inLobby(self) then
+        return
+    end
     COOP.stepToolAction(self, dt)
     -- Subtle spatial hiss/drip pulse when walking right under a leaking ceiling pipe
     for _, pl in self.pipeLeaks do
@@ -5757,7 +5762,7 @@ function COOP.spawnGlowstick(self: Game, startPos: Vec3, vx: number, vy: number,
 end
 
 function L3.handleGlowstickAction(self: Game)
-    if self.phase ~= PHASE.play or self.downed then return end
+    if (self.phase ~= PHASE.play and not COOP.inLobby(self)) or self.downed then return end
     if self.glowSticks <= 0 and not self.glowHolding then
         return
     end
@@ -5993,12 +5998,17 @@ local function updateLoops(self: any, dt: number)
             end
         end
     else
-        updateVoice(self.hum, if self.phase == PHASE.menu then 0.55 else 0.30, dt)
+        updateVoice(self.hum, if self.phase == PHASE.menu then 0 else 0.30, dt)
         updateVoice(self.tension, 0, dt)
         updateVoice(self.breath, 0, dt)
         updateVoice(self.playerBreath, 0, dt)
         updateVoice(self.heartbeat, 0, dt)
         L3.wadeVolTarget = 0
+    end
+    local menuPianoTarget = if self.phase == PHASE.menu then (if COOP.inLobby(self) then 0.55 else 1.0) else 0
+    updateVoice(L3.pianoVoice, menuPianoTarget, dt)
+    if isLoopDone(L3.pianoVoice) then
+        restartVoice(L3.pianoVoice)
     end
     updateVoice(L3.wadeVoice, if self.phase == PHASE.play and not self.hidden then L3.wadeVolTarget else 0, dt)
     if isLoopDone(L3.wadeVoice) then
@@ -6073,7 +6083,7 @@ function L3.writeVm(self: Game)
     local dy = self.mpos.y - self.pos.y
     local dz = self.mpos.z - self.pos.z
     local pd = math.sqrt(dx * dx + dy * dy + dz * dz)
-    self.vmCursor.value = if self.phase == PHASE.play then "hidden"
+    self.vmCursor.value = if self.phase == PHASE.play or (COOP.inLobby(self) and COOP.Lobby.lookLock) then "hidden"
         elseif (self.phase == PHASE.menu or self.phase == PHASE.paused) and (self.menuHoverId ~= "" or self.dragSlider ~= "") then "pointer"
         else "arrow"
     local ph = self.vmPhase
@@ -6236,7 +6246,7 @@ UiMod.bind({
     drawTextCentered = drawTextCentered, drawTextRight = drawTextRight,
     escapeLocksCleared = escapeLocksCleared, interactOrPrompt = interactOrPrompt,
     myId = COOP.myId, netCount = COOP.netCount, countAlivePlayers = COOP.countAlivePlayers,
-    hideOrPrompt = COOP.hideOrPrompt,
+    hideOrPrompt = COOP.hideOrPrompt, handleGlowstick = L3.handleGlowstickAction,
     skinNames = COOP.SKIN_NAMES, remotePlayers = COOP.remotePlayers, sanitizeName = COOP.sanitizeName,
     keyToChar = keyToChar, keyToNameChar = keyToNameChar,
     setNetCmd = setNetCmd,
@@ -6336,6 +6346,16 @@ function L3.advance(self: any, seconds: number): boolean
         end
     elseif self.phase == PHASE.won then
         self.wonT += dt
+    elseif self.phase == PHASE.menu and COOP.inLobby(self) then
+        L3.applyPointerLockLook(self)
+        local rc = self.vmRightClick
+        if rc ~= nil and rc.value ~= self.lastRightClick then
+            self.lastRightClick = rc.value
+            self.suppressLeftClick = true
+            L3.handleGlowstickAction(self)
+        end
+        updatePlayer(self, dt)
+        COOP.Lobby.step(self, dt)
     end
     L3.stepClosetDoors(self, dt)
     updateLoops(self, dt)
@@ -6531,7 +6551,7 @@ end
 
 
 function L3.pointerMove(self: any, event: PointerEvent)
-    if self.phase == PHASE.menu or self.phase == PHASE.paused then
+    if (self.phase == PHASE.menu or self.phase == PHASE.paused) and not COOP.inLobby(self) then
         local x, y = event.position.x, event.position.y
         self.hoverX, self.hoverY = x, y
         if self.dragSlider ~= "" then
@@ -6540,6 +6560,33 @@ function L3.pointerMove(self: any, event: PointerEvent)
         else
             local hid = UiMod.hitUiId(self, x, y)
             self.menuHoverId = hid
+        end
+        return
+    end
+    if COOP.inLobby(self) then
+        local px, py = event.position.x, event.position.y
+        self.hoverX, self.hoverY = px, py
+        if self.vmPtrLock ~= nil and self.vmPtrLock.value == true then
+            self.menuHoverId = ""
+            self.lastPointerX, self.lastPointerY = nil, nil
+            return
+        end
+        if not COOP.Lobby.lookLock and not COOP.Lobby.dragDown then
+            self.menuHoverId = UiMod.hitUiId(self, px, py)
+            self.lastPointerX, self.lastPointerY = nil, nil
+            return
+        end
+        if COOP.Lobby.dragDown and not COOP.Lobby.dragMoved then
+            local dx = px - COOP.Lobby.dragStartX
+            local dy = py - COOP.Lobby.dragStartY
+            if dx * dx + dy * dy > 25 then
+                COOP.Lobby.dragMoved = true
+            end
+        end
+        local lx, ly = self.lastPointerX, self.lastPointerY
+        self.lastPointerX, self.lastPointerY = px, py
+        if lx ~= nil and ly ~= nil then
+            L3.applyLookDelta(self, px - lx, py - ly, 120)
         end
         return
     end
@@ -6567,9 +6614,36 @@ end
 
 function L3.pointerUp(self: Game, event: PointerEvent)
     self.dragSlider = ""
+    if COOP.inLobby(self) and COOP.Lobby.dragDown then
+        local wasMoved = COOP.Lobby.dragMoved
+        COOP.Lobby.dragDown = false
+        COOP.Lobby.dragMoved = false
+        if not wasMoved then
+            COOP.Lobby.clickAt(self, event.position.x, event.position.y)
+        end
+    end
 end
 
 function L3.pointerDown(self: any, event: PointerEvent)
+    if COOP.inLobby(self) then
+        event:hit()
+        local x, y = event.position.x, event.position.y
+        if not COOP.Lobby.lookLock and UiMod.hitMenuButton(self, x, y) ~= nil then
+            UiMod.handleMenuClick(self, x, y)
+            return
+        end
+        if COOP.Lobby.lookLock or (self.vmPtrLock ~= nil and self.vmPtrLock.value == true) then
+            COOP.Lobby.interact(self)
+        else
+            COOP.Lobby.dragDown = true
+            COOP.Lobby.dragMoved = false
+            COOP.Lobby.dragStartX = x
+            COOP.Lobby.dragStartY = y
+            self.lastPointerX = x
+            self.lastPointerY = y
+        end
+        return
+    end
     if self.phase == PHASE.menu or self.phase == PHASE.paused then
         event:hit()
         UiMod.handleMenuClick(self, event.position.x, event.position.y)
@@ -6608,6 +6682,7 @@ function L3.init(self: Game, context: Context): boolean
     self.stepFast.src = context:audio("monStepFast")
     self.patrolSrc = context:audio("monPatrol")
     L3.wadeVoice.src = context:audio("waterWade")
+    L3.pianoVoice.src = context:audio("titlePiano")
     if self.canvas == nil then
         buildGpu(self, context)
     end

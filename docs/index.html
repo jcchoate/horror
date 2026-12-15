@@ -102,6 +102,7 @@
       let ptrLock = null;
       let rightClickProp = null;
       let phaseProp = null;
+      let cursorProp = null;
 
       // Co-op WebRTC DataChannel + ntfy.sh signaling ViewModel bridge
       let netAvailProp = null;
@@ -948,10 +949,11 @@
           ptrLock.value = locked;
         }
         const phase = phaseProp ? phaseProp.value : null;
+        const lobbyLocked = phase === "menu" && cursorProp && cursorProp.value === "hidden";
         if (Date.now() < copyToastUntil && phase === "menu") {
           hint.textContent = "Join code copied to clipboard";
           hint.classList.add("visible");
-        } else if (phase === "play" && !locked) {
+        } else if ((phase === "play" || lobbyLocked) && !locked) {
           hint.textContent = "Click game to lock mouse (ESC to unlock)";
           hint.classList.add("visible");
         } else {
@@ -965,7 +967,8 @@
       const requestLock = () => {
         if (isLocked() || !canvas.requestPointerLock) return;
         const phase = phaseProp ? phaseProp.value : null;
-        if (phase !== "play") return;
+        const lobbyLocked = phase === "menu" && cursorProp && cursorProp.value === "hidden";
+        if (phase !== "play" && !lobbyLocked) return;
         try {
           const maybePromise = canvas.requestPointerLock();
           if (maybePromise && typeof maybePromise.catch === "function") {
@@ -977,7 +980,7 @@
       };
 
       r = new rive.Rive({
-        src: "./horror.riv?v=20261215a",
+        src: "./horror.riv?v=20261215b",
         canvas,
         stateMachine: "FocusMachine",
         autoplay: true,
@@ -994,6 +997,15 @@
             lookDY = vmi.number("lookDY");
             ptrLock = vmi.boolean("pointerLock");
             rightClickProp = vmi.number("rightClick");
+            cursorProp = vmi.string("cursor");
+            if (cursorProp && typeof cursorProp.on === "function") {
+              cursorProp.on(() => {
+                if (cursorProp.value !== "hidden" && isLocked() && document.exitPointerLock) {
+                  try { document.exitPointerLock(); } catch (_) {}
+                }
+                syncLockState();
+              });
+            }
             phaseProp = vmi.enum("phase");
             if (phaseProp && typeof phaseProp.on === "function") {
               phaseProp.on(() => {
@@ -1060,7 +1072,7 @@
       });
 
       window.addEventListener("mousedown", (e) => {
-        if (e.button === 2 && phaseProp && phaseProp.value === "play") {
+        if (e.button === 2 && ((phaseProp && phaseProp.value === "play") || (cursorProp && cursorProp.value === "hidden"))) {
           e.preventDefault();
           if (rightClickProp) {
             rightClickProp.value += 1;

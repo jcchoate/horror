@@ -567,17 +567,34 @@ function UiMod.menuButtons(self: any): { MenuBtn }
     elseif self.lobbySub == "host" then
         local coop = OPS.COOP
         local mCnt = if coop ~= nil then coop.modCount(self) else 0
-        local modLabel = if mCnt > 0 then string.format("MODIFIERS (%d)", mCnt) else "MODIFIERS"
+        local modLabel = if mCnt > 0 then string.format("MODS (%d)", mCnt) else "MODIFIERS"
         local canStart = self.netStatus == "connected" or self.devMode
-        local cy = h * 0.49 - 21
-        local by = h * 0.73 - 24
         local mapLab = if coop ~= nil then coop.mapMenuLabel(self) else "MAP: AUTO (SECTOR A)"
+        local lookLab = if coop ~= nil and coop.Lobby ~= nil and coop.Lobby.lookLock then "CURSOR [TAB]" else "FPS LOOK [TAB]"
+        local specs = {
+            { id = "back",        label = "BACK",      w = 92,  enabled = true,     ready = false,    danger = false },
+            { id = "copy",        label = "COPY CODE", w = 118, enabled = true,     ready = false,    danger = false },
+            { id = "cycle_map",   label = mapLab,      w = 248, enabled = true,     ready = false,    danger = false },
+            { id = "modifiers",   label = modLabel,    w = 138, enabled = true,     ready = mCnt > 0, danger = false },
+            { id = "look_toggle", label = lookLab,     w = 152, enabled = true,     ready = false,    danger = false },
+            { id = "start",       label = "START RUN", w = 152, enabled = canStart, ready = canStart, danger = false },
+        }
+        local gap = 10
+        local totalW = gap * (#specs - 1)
+        for _, sp in specs do totalW += sp.w end
+        local cx = w * 0.5 - totalW * 0.5
+        local out: { MenuBtn } = {}
+        for _, sp in specs do
+            out[#out + 1] = { id = sp.id, label = sp.label, x = cx, y = 52, w = sp.w, h = 34, enabled = sp.enabled, ready = sp.ready, danger = sp.danger }
+            cx += sp.w + gap
+        end
+        return out
+    elseif self.lobbySub == "join" and self.netStatus == "connected" then
+        local coop = OPS.COOP
+        local lookLab = if coop ~= nil and coop.Lobby ~= nil and coop.Lobby.lookLock then "CURSOR [TAB]" else "FPS LOOK [TAB]"
         return {
-            { id = "cycle_map", label = mapLab,        x = w * 0.5 - 165, y = h * 0.415 - 18, w = 330, h = 38, enabled = true,     ready = false,    danger = false },
-            { id = "copy",      label = "COPY CODE",   x = w * 0.5 + 110, y = cy, w = 152, h = 42, enabled = true,     ready = false,    danger = false },
-            { id = "back",      label = "BACK",        x = w * 0.5 - 320, y = by, w = 175, h = 48, enabled = true,     ready = false,    danger = false },
-            { id = "modifiers", label = modLabel,      x = w * 0.5 - 115, y = by, w = 215, h = 48, enabled = true,     ready = mCnt > 0, danger = false },
-            { id = "start",     label = "START CO-OP", x = w * 0.5 + 125, y = by, w = 205, h = 48, enabled = canStart, ready = canStart, danger = false },
+            { id = "look_toggle", label = lookLab,       x = w * 0.5 - 180, y = 52, w = 170, h = 34, enabled = true, ready = false, danger = false },
+            { id = "back",        label = "LEAVE LOBBY", x = w * 0.5 + 10,  y = 52, w = 170, h = 34, enabled = true, ready = false, danger = false },
         }
     else
         local canConn = #self.joinInput >= 4
@@ -627,7 +644,7 @@ local function drawMenuButtons(self: any, renderer: Renderer)
             elseif b.danger then Color.rgb(240, 145, 130)
             elseif b.ready then Color.rgb(120, 220, 120)
             else Color.rgb(218, 212, 194)
-        local fontSize = if string.sub(b.id, 1, 4) == "mod_" then 20 elseif b.w <= 200 and b.h <= 46 then 22 elseif b.h <= 46 then 24 else 28
+        local fontSize = if b.h <= 38 then 18 elseif string.sub(b.id, 1, 4) == "mod_" then 20 elseif b.w <= 200 and b.h <= 46 then 22 elseif b.h <= 46 then 24 else 28
         drawTextCentered(makeText(self, b.label, fontSize, tCol), renderer, b.x + b.w * 0.5, b.y + b.h * 0.52)
     end
 end
@@ -741,9 +758,96 @@ local function drawModifiersPanel(self: any, renderer: Renderer)
     drawMenuButtons(self, renderer)
 end
 
--- the title: slow orbiting camera over dark maze + clickable Solo / Co-op Host & Join buttons
+-- the title: slow orbiting camera over dark maze, or live confined 3D Co-op staging lobby
 function UiMod.drawMenu(self: any, renderer: Renderer)
     local drawScene, rect, makeText, drawTextCentered = OPS.drawScene, OPS.rect, OPS.makeText, OPS.drawTextCentered
+    local lobbyCoop = OPS.COOP
+    local inLobbyFn: ((any) -> boolean)? = if lobbyCoop ~= nil then lobbyCoop.inLobby else nil
+    local inLobby = lobbyCoop ~= nil and inLobbyFn ~= nil and inLobbyFn(self)
+    if inLobby then
+        lobbyCoop.Lobby.ensureEntered(self)
+        drawScene(self, renderer)
+        drawFloatingNames(self, renderer)
+
+        local w, h = self.size.x, self.size.y
+        -- Center crosshair dot
+        self.dotPaint.color = Color.rgb(185, 183, 175)
+        renderer:save()
+        rect(self.crossRect, w * 0.5 - 1.5, h * 0.5 - 1.5, 3, 3)
+        renderer:modulateOpacity(0.82)
+        renderer:drawPath(self.crossRect, self.dotPaint)
+        renderer:restore()
+
+        -- Top staging header + compact action buttons
+        renderer:save()
+        rect(self.blackRect, 0, 0, w, 98)
+        renderer:modulateOpacity(0.62)
+        renderer:drawPath(self.blackRect, self.overlay)
+        renderer:restore()
+
+        local names: { string } = OPS.skinNames or { "REMY", "SUIT", "DENIM", "CASUAL", "DARK" }
+        local mySkinId: number = lobbyCoop.skinId or 1
+        local myNm: string = lobbyCoop.playerName or "PLAYER"
+        local roster = { string.format("%s (%s)", myNm, names[mySkinId] or "REMY") }
+        local remoteFn: ((any) -> { any })? = OPS.remotePlayers
+        if remoteFn ~= nil then
+            for _, rp in remoteFn(self) do
+                local rawN: string = (rp.name :: string?) or ""
+                local rn = if rawN ~= "" then rawN else ("P" .. tostring(rp.id))
+                local rpSid: number = (rp.skinId :: number?) or 1
+                roster[#roster + 1] = string.format("%s (%s)", rn, names[rpSid] or "REMY")
+            end
+        end
+        local netOk = self.vmNetAvail ~= nil and self.vmNetAvail.value == true
+        local headCol = if self.netStatus == "connected" then Color.rgb(130, 228, 138)
+            elseif string.sub(self.netStatus, 1, 3) == "err" then Color.rgb(235, 110, 90)
+            else Color.rgb(235, 218, 152)
+        local statusTxt = if self.lobbySub == "host" then
+            (if self.netStatus == "connected"
+                then string.format("ROOM: %s   |   %d/4 IN LOBBY: %s", self.netRoom, OPS.netCount(self), table.concat(roster, ", "))
+                elseif not netOk
+                then string.format("STAGING LOBBY (%s)   |   OFFLINE PREVIEW (OPEN GITHUB PAGES FOR ONLINE CO-OP)", myNm)
+                elseif string.sub(self.netStatus, 1, 3) == "err"
+                then string.format("ROOM: %s   |   RELAY ERROR (%s) — TRY AGAIN", self.netRoom, self.netStatus)
+                else string.format("JOIN CODE: %s   |   WAITING (%d/4)   |   %s", self.netRoom, OPS.netCount(self), table.concat(roster, ", ")))
+        else
+            string.format("ROOM: %s   |   CONNECTED (%d/4): %s   |   WAITING FOR HOST TO START", self.netRoom, OPS.netCount(self), table.concat(roster, ", "))
+        drawTextCentered(makeText(self, statusTxt, 21, headCol), renderer, w * 0.5, 26)
+        if not lobbyCoop.Lobby.lookLock then
+            drawMenuButtons(self, renderer)
+        end
+
+        if lobbyCoop.Lobby.toastT > 0 and lobbyCoop.Lobby.toastText ~= "" then
+            renderer:modulateOpacity(OPS.clampN(lobbyCoop.Lobby.toastT / 0.5, 0, 1))
+            drawTextCentered(makeText(self, lobbyCoop.Lobby.toastText, 24, Color.rgb(245, 224, 148)), renderer, w * 0.5, 122)
+            renderer:modulateOpacity(1)
+        end
+
+        local _, pStr, pTone = lobbyCoop.Lobby.aimTarget(self, 3.8)
+        local hStr, hTone = "", ""
+        if not self.hidden then
+            hStr, hTone = OPS.hideOrPrompt(self, OPS.myId(self), self.pos.x, self.pos.y, self.pos.z, false)
+        end
+        if pStr ~= "" then
+            local col = if pTone == "green" then Color.rgb(120, 220, 120)
+                elseif pTone == "red" then Color.rgb(225, 85, 70)
+                else Color.rgb(205, 202, 190)
+            drawTextCentered(makeText(self, pStr, 25, col), renderer, w * 0.5, h - 72)
+        elseif hStr ~= "" then
+            local hCol = if hTone == "red" then Color.rgb(225, 85, 70) else Color.rgb(205, 202, 190)
+            drawTextCentered(makeText(self, hStr, 24, hCol), renderer, w * 0.5, h - 72)
+        end
+
+        local glStr = if self.glowHolding
+            then string.format("GLOWSTICK READY (%d) [R/RMB THROW]", self.glowSticks)
+            else string.format("GLOWSTICKS: %d [R]", self.glowSticks)
+        OPS.drawTextRight(makeText(self, glStr, 20, Color.rgb(135, 225, 150)), renderer, w - 24, h - 54)
+        local flStr = if self.flashOn then "FLASHLIGHT: ON [F]" else "FLASHLIGHT: OFF [F]"
+        OPS.drawTextRight(makeText(self, flStr, 20, Color.rgb(218, 212, 192)), renderer, w - 24, h - 30)
+        drawTextCentered(makeText(self, "WASD MOVE • DRAG / ARROWS LOOK • CLICK / [E] INTERACT • [C] HIDE • [TAB] CURSOR", 18, Color.rgb(172, 168, 158)), renderer, w * 0.5, h - 24)
+        return
+    end
+
     local t = self.time * 0.06
     local savePos = self.pos
     local saveYaw, savePitch, saveFlash, saveHidden = self.yaw, self.pitch, self.flashOn, self.hidden
@@ -1039,6 +1143,36 @@ function UiMod.handleMenuKey(self: any, key: number): boolean
         end
         return true
     end
+    local inLobbyFn: ((any) -> boolean)? = if coop ~= nil then coop.inLobby else nil
+    if coop ~= nil and inLobbyFn ~= nil and inLobbyFn(self) then
+        if key == KEY.tab then
+            coop.Lobby.lookLock = not coop.Lobby.lookLock
+            self.menuHoverId = ""
+        elseif key == KEY.esc then
+            if coop.Lobby.lookLock then
+                coop.Lobby.lookLock = false
+            else
+                coop.Lobby.leaveLobby(self)
+                self.lobbySub = "root"; self.coopMode = false; self.netRole = ""
+                OPS.setNetCmd(self, "leave", ""); OPS.rebuildMaze(self, false)
+            end
+        elseif key == KEY.e then
+            coop.Lobby.interact(self)
+        elseif key == KEY.c then
+            OPS.hideOrPrompt(self, OPS.myId(self), self.pos.x, self.pos.y, self.pos.z, true)
+        elseif key == KEY.f then
+            coop.toggleFlash(self)
+        elseif key == KEY.r or key == KEY.t then
+            local glowFn: ((any) -> ())? = OPS.handleGlowstick
+            if glowFn ~= nil then glowFn(self) end
+        elseif (key == KEY.enter or key == KEY.kpEnter) and self.lobbySub == "host"
+            and (self.netStatus == "connected" or self.devMode) then
+            coop.Lobby.leaveLobby(self)
+            OPS.resetGame(self, false)
+            if self.netStatus == "connected" then OPS.sendHostSnapshot(self) end
+        end
+        return true
+    end
     if self.lobbySub == "root" then
         if key == KEY.space or key == KEY.enter or key == KEY.kpEnter or key == KEY.k1 then
             self.coopMode = false; self.netRole = ""
@@ -1046,7 +1180,8 @@ function UiMod.handleMenuKey(self: any, key: number): boolean
         elseif key == KEY.h or key == KEY.k2 then
             local code = OPS.genRoomCode()
             self.lobbySub = "host"; self.coopMode = true; self.netRole = "host"
-            OPS.rebuildMaze(self, true); OPS.setNetCmd(self, "host:" .. code, code)
+            if coop ~= nil and coop.Lobby ~= nil then coop.Lobby.enter(self, true) end
+            OPS.setNetCmd(self, "host:" .. code, code)
         elseif key == KEY.j or key == KEY.k3 then
             self.lobbySub = "join"; self.coopMode = true; self.netRole = "guest"; self.joinInput = ""
             OPS.rebuildMaze(self, true); OPS.setNetCmd(self, "leave", "")
@@ -1166,22 +1301,29 @@ function UiMod.handleMenuClick(self: any, x: number, y: number)
         OPS.setNetCmd(self, "leave", ""); OPS.rebuildMaze(self, false)
         self.phase = P.menu
     elseif id == "solo" then
+        if coop ~= nil and coop.Lobby ~= nil then coop.Lobby.leaveLobby(self) end
         self.coopMode = false; self.netRole = ""; OPS.setNetCmd(self, "leave", ""); OPS.resetGame(self, false)
     elseif id == "host" then
         local code = OPS.genRoomCode()
         self.lobbySub = "host"; self.coopMode = true; self.netRole = "host"; self.menuHoverId = ""
-        OPS.rebuildMaze(self, true); OPS.setNetCmd(self, "host:" .. code, code)
+        if coop ~= nil and coop.Lobby ~= nil then coop.Lobby.enter(self, true) end
+        OPS.setNetCmd(self, "host:" .. code, code)
     elseif id == "join" then
         self.lobbySub = "join"; self.coopMode = true; self.netRole = "guest"; self.joinInput = ""; self.menuHoverId = ""
         OPS.rebuildMaze(self, true); OPS.setNetCmd(self, "leave", "")
+    elseif id == "look_toggle" and coop ~= nil and coop.Lobby ~= nil then
+        coop.Lobby.lookLock = not coop.Lobby.lookLock
+        self.menuHoverId = ""
     elseif id == "copy" then
         OPS.setNetCmd(self, "copy:" .. self.netRoom, self.netRoom)
     elseif id == "start" then
+        if coop ~= nil and coop.Lobby ~= nil then coop.Lobby.leaveLobby(self) end
         OPS.resetGame(self, false)
         if self.netStatus == "connected" then OPS.sendHostSnapshot(self) end
     elseif id == "connect" then
         if #self.joinInput >= 4 then OPS.setNetCmd(self, "join:" .. self.joinInput, self.joinInput) end
     elseif id == "back" then
+        if coop ~= nil and coop.Lobby ~= nil then coop.Lobby.leaveLobby(self) end
         self.lobbySub = "root"; self.coopMode = false; self.netRole = ""; self.menuHoverId = ""
         OPS.setNetCmd(self, "leave", ""); OPS.rebuildMaze(self, false)
     end
