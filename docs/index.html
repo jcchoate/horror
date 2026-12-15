@@ -223,11 +223,18 @@
       const emitLanList = () => {
         const now = Date.now();
         const out = [];
+        const entries = [];
         for (const [k, it] of Array.from(lanRooms.entries())) {
-          if (!it || now - (it.ts || 0) > 25000) {
+          if (!it || now - (it.rxAt || 0) > 28000) {
             lanRooms.delete(k);
             continue;
           }
+          const sameNet = (it.lan && lanGroupId && it.lan === lanGroupId) ? 1 : 0;
+          entries.push({ it, sameNet });
+        }
+        entries.sort((a, b) => b.sameNet - a.sameNet);
+        for (const entry of entries) {
+          const it = entry.it;
           out.push([it.code, it.name, it.players, it.map].join(","));
         }
         enqueueIn("LANLIST|" + out.join("~"));
@@ -239,7 +246,7 @@
           if (payload.length >= 2 && payload[1] === 0) {
             mqttReady = true;
             if (mqttConnTimer) { clearTimeout(mqttConnTimer); mqttConnTimer = null; }
-            for (const sub of mqttSubs) mqttSubscribe(sub);
+            for (const sub of Array.from(mqttSubs)) mqttSubscribe(sub);
             while (mqttPendPub.length > 0) mqttSendRaw(mqttPendPub.shift());
           }
         } else if (ptype === 0x30) {
@@ -251,14 +258,22 @@
           if ((hdr & 0x06) !== 0) pos += 2;
           if (pos > payload.length) return;
           const bodyStr = txtDec.decode(payload.slice(pos));
-          if (lanGroupId && topic.startsWith("ktl2/lan/" + lanGroupId + "/")) {
-            const code = topic.slice(("ktl2/lan/" + lanGroupId + "/").length);
+          if (topic.startsWith("ktl2/lan2/")) {
+            const code = topic.slice("ktl2/lan2/".length);
+            const isRetained = (hdr & 0x01) !== 0;
             if (!bodyStr) {
               lanRooms.delete(code);
             } else {
               try {
                 const it = JSON.parse(bodyStr);
-                if (it && it.code) lanRooms.set(code, it);
+                if (it && it.code) {
+                  const clockDiff = Math.abs(Date.now() - (it.ts || 0));
+                  // Live heartbeats (RETAIN=0) bypass clock skew completely; stale retained zombies (>90s old) are ignored until a live heartbeat lands
+                  if (!isRetained || !it.ts || clockDiff < 90000) {
+                    it.rxAt = Date.now();
+                    lanRooms.set(code, it);
+                  }
+                }
               } catch (_) {}
             }
             emitLanList();
@@ -271,10 +286,12 @@
         }
       };
 
+      let mqttConnectPromise = null;
       function ensureMqtt() {
-        if (mqttWs && (mqttWs.readyState === 0 || mqttWs.readyState === 1)) return Promise.resolve(mqttReady);
+        if (mqttReady && mqttWs && mqttWs.readyState === 1) return Promise.resolve(true);
+        if (mqttConnectPromise) return mqttConnectPromise;
         if (typeof WebSocket !== "function") return Promise.resolve(false);
-        return new Promise((resolve) => {
+        mqttConnectPromise = new Promise((resolve) => {
           mqttReady = false;
           mqttRx = new Uint8Array(0);
           const url = MQTT_BROKERS[mqttBrokerIdx % MQTT_BROKERS.length];
@@ -283,12 +300,19 @@
             ws = new WebSocket(url, "mqtt");
             ws.binaryType = "arraybuffer";
           } catch (_) {
+            mqttConnectPromise = null;
             resolve(false);
             return;
           }
           mqttWs = ws;
           let done = false;
-          const finish = (ok) => { if (!done) { done = true; resolve(ok); } };
+          const finish = (ok) => {
+            if (!done) {
+              done = true;
+              mqttConnectPromise = null;
+              resolve(ok);
+            }
+          };
           if (mqttConnTimer) clearTimeout(mqttConnTimer);
           mqttConnTimer = setTimeout(() => {
             if (mqttWs === ws && !mqttReady) {
@@ -296,7 +320,7 @@
               try { ws.close(); } catch (_) {}
               finish(false);
             }
-          }, 3000);
+          }, 8000);
           ws.onopen = () => {
             if (mqttWs !== ws) return;
             const vh = [0x00, 0x04, 0x4d, 0x51, 0x54, 0x54, 0x04, 0x02, 0x00, 0x3c];
@@ -392,29 +416,30 @@
           clearTimeout(sigRetryTimer);
           sigRetryTimer = null;
         }
+      };
+
+      const lanLeave = () => {
         if (lanBeatTimer) {
           clearInterval(lanBeatTimer);
           lanBeatTimer = null;
         }
-      };
-
-      const lanLeave = () => {
         if (!lanRoomCode) return;
         const c = lanRoomCode;
         lanRoomCode = "";
-        if (lanGroupId) mqttPublish("ktl2/lan/" + lanGroupId + "/" + c, "", true);
+        mqttPublish("ktl2/lan2/" + c, "", true);
       };
 
       const lanPostLobby = () => {
-        if (!lanRoomCode || !lanGroupId) return;
+        if (!lanRoomCode) return;
         const body = JSON.stringify({
           code: lanRoomCode,
           name: lanHostName,
           players: 1 + openGuestCount(),
           map: lanMapPreset,
+          lan: lanGroupId || "wlocal",
           ts: Date.now(),
         });
-        mqttPublish("ktl2/lan/" + lanGroupId + "/" + lanRoomCode, body, true);
+        mqttPublish("ktl2/lan2/" + lanRoomCode, body, true);
       };
 
       const hashWifiIp = (ip) => {
@@ -459,9 +484,9 @@
       };
 
       const refreshLanLobbies = async () => {
-        await probeLanInfo();
+        if (!lanGroupId) probeLanInfo();
         await ensureMqtt();
-        mqttSubscribe("ktl2/lan/" + lanGroupId + "/+");
+        mqttSubscribe("ktl2/lan2/+");
         emitLanList();
       };
 
@@ -1008,10 +1033,8 @@
         }
         const gen = sessionGen;
         const clean = code.toLowerCase().replace(/[^a-z0-9]/g, "");
-        if (useLan && !lanGroupId) await probeLanInfo();
-        if (gen !== sessionGen) return;
-        const hostTopic = (useLan ? ("lan-" + lanGroupId + "-") : "ktl2-room-") + clean + "-h";
-        const guestTopic = (useLan ? ("lan-" + lanGroupId + "-") : "ktl2-room-") + clean + "-g";
+        const hostTopic = (useLan ? "lan2-" : "ktl2-room-") + clean + "-h";
+        const guestTopic = (useLan ? "lan2-" : "ktl2-room-") + clean + "-g";
         peerRole = "host";
         if (netRoomProp) netRoomProp.value = code;
         setNetStatus("waiting");
@@ -1022,8 +1045,8 @@
           await ensureMqtt();
           lanPostLobby();
           lanBeatTimer = setInterval(() => {
-            if (gen === sessionGen) lanPostLobby();
-          }, 7000);
+            if (gen === sessionGen && lanRoomCode === code) lanPostLobby();
+          }, 3500);
         }
 
           const dropHostGuest = (sid) => {
@@ -1138,10 +1161,8 @@
         }
         const gen = sessionGen;
         const clean = code.toLowerCase().replace(/[^a-z0-9]/g, "");
-        if (useLan && !lanGroupId) await probeLanInfo();
-        if (gen !== sessionGen) return;
-        const hostTopic = (useLan ? ("lan-" + lanGroupId + "-") : "ktl2-room-") + clean + "-h";
-        const guestTopic = (useLan ? ("lan-" + lanGroupId + "-") : "ktl2-room-") + clean + "-g";
+        const hostTopic = (useLan ? "lan2-" : "ktl2-room-") + clean + "-h";
+        const guestTopic = (useLan ? "lan2-" : "ktl2-room-") + clean + "-g";
         const sid = randId();
         peerRole = "guest";
         if (netRoomProp) netRoomProp.value = code;
@@ -1280,7 +1301,7 @@
         } else {
           hint.classList.remove("visible");
         }
-        if (locked && phase && phase !== "play" && document.exitPointerLock) {
+        if (locked && phase && phase !== "play" && !lobbyLocked && document.exitPointerLock) {
           document.exitPointerLock();
         }
       };
@@ -1301,7 +1322,7 @@
       };
 
       r = new rive.Rive({
-        src: "./horror.riv?v=20261215d",
+        src: "./horror.riv?v=20261215e",
         canvas,
         stateMachine: "FocusMachine",
         autoplay: true,
@@ -1375,6 +1396,8 @@
           showError("Failed to load horror.riv or initialize WebGPU (" + String(err) + ").");
         },
       });
+
+      window.addEventListener("beforeunload", lanLeave);
 
       window.addEventListener("resize", () => {
         if (r) r.resizeDrawingSurfaceToCanvas();

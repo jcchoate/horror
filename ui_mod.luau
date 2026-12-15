@@ -655,6 +655,8 @@ function UiMod.hitUiId(self: any, x: number, y: number): string
     return ""
 end
 
+local uiLanPollAt = 0
+
 local function drawMenuButtons(self: any, renderer: Renderer)
     local rect, makeText, drawTextCentered = OPS.rect, OPS.makeText, OPS.drawTextCentered
     for _, b in UiMod.menuButtons(self) do
@@ -945,7 +947,8 @@ function UiMod.drawMenu(self: any, renderer: Renderer)
         local canLan = (self.vmNetAvail ~= nil and self.vmNetAvail.value == true) or (coop ~= nil and type(coop.lanUrl) == "string" and coop.lanUrl ~= "")
         drawTextCentered(makeText(self, "S A M E   W I - F I   ( L A N )", 48, Color.rgb(225, 214, 184)), renderer, w / 2, h * 0.16)
         if canLan then
-            if math.floor(self.time * 0.5) ~= math.floor((self.time - 0.02) * 0.5) then
+            if self.time >= uiLanPollAt or self.time < uiLanPollAt - 5.0 then
+                uiLanPollAt = self.time + 2.0
                 OPS.setNetCmd(self, "lanlist", "")
             end
             drawTextCentered(makeText(self, "AUTOMATICALLY DISCOVERS PLAYERS ON YOUR SAME WI-FI NETWORK", 22, Color.rgb(130, 228, 138)), renderer, w / 2, h * 0.255)
