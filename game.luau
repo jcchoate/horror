@@ -1632,7 +1632,7 @@ local function buildMaze(self: Game)
 
     -- Utility lockers: Floor 1 + Floor 2
     addLocker(self, 3.6, 10.5, 1, 0, 1)    -- C1 west wall
-    addLocker(self, 14.4, 4.5, 0, 0, 1)    -- C1 north-east
+    addLocker(self, 14.4, 10.5, 0, 0, 1)    -- C1 east wall (clear of north-east desk)
     addLocker(self, 22.5, 3.6, 3, 0, 1)    -- R1 north wall
     addLocker(self, 34.0, 3.6, 3, 0, 1)    -- R2 north wall (clear of R2 rack)
     addLocker(self, 9.0, 23.4, 2, 0, 1)    -- C2 south wall (clear of C2 rack)
@@ -2858,6 +2858,7 @@ local function addWorldItems(self: any, eye: Vec3, fwd: Vec3, right: Vec3, up: V
             end
         end
     end
+    COOP.emitWorldExtras(self, eye, inView, emitWorldMesh)
 end
 
 -- Shared rigged-hand grip transform helper (used by both local FPS arms and remote 3P partner hands)
@@ -3750,6 +3751,10 @@ local function buildGpu(self: any, context: Context): boolean
             end
             CoopMod.initSkins(self, context, loadWraithSkel, pBones, pImg)
         end
+    end
+    local compBlob = context:blob("computerMesh")
+    if compBlob ~= nil then
+        COOP.loadComputerMesh(compBlob.data)
     end
 
     self.imgSampler = ImageSampler('clamp', 'clamp', 'bilinear')
@@ -5722,7 +5727,7 @@ local function doLeave(self: Game)
     L3.dryStepT = 0.35
     L3.wadeVolTarget = 0
     if cl ~= nil then
-        local ex = cl.exitPos
+        local ex = COOP.pickSafeExit(self, cl)
         if cl.kind == "bench" then
             L3.leaveFromX, L3.leaveFromY, L3.leaveFromZ = cl.pos.x, cl.pos.y + 0.42, cl.pos.z
             L3.leaveBenchT = 0

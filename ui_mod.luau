@@ -138,11 +138,22 @@ function UiMod.drawPlay(self: any, renderer: Renderer)
     else
         local bIdx = clampN(self.breakersOn + 1, 1, #self.tBreakers)
         if self.cfg.coop then
-            local bStr = if self.breakersOn >= self.cfg.breakerGoal
-                then "BREAKERS 6/6 — CHECK SW MONITOR & BUTTONS #1-#4"
-                else string.format("BREAKERS %d/%d", self.breakersOn, self.cfg.breakerGoal)
+            local r: any = self.raid
+            local rLen: number = if r ~= nil then math.floor(tonumber(r.len) or 2) else 2
+            local rStep: number = if r ~= nil then math.floor(tonumber(r.step) or 0) else 0
+            local bStr = string.format("BREAKERS %d/%d", self.breakersOn, self.cfg.breakerGoal)
+            local bCol = Color.rgb(170, 168, 158)
+            if self.breakersOn >= self.cfg.breakerGoal then
+                if rStep > 0 and r ~= nil then
+                    local remT: number = math.max(1, math.ceil(tonumber(r.stepT) or 1))
+                    bStr = string.format("STAIR OVERRIDE %d/%d — %ds LEFT", rStep, rLen, remT)
+                    bCol = Color.rgb(240, 212, 110)
+                else
+                    bStr = "BREAKERS " .. tostring(self.breakersOn) .. "/" .. tostring(self.cfg.breakerGoal) .. " — OVERRIDE LOCKED (" .. tostring(rLen) .. " BUTTONS)"
+                    bCol = Color.rgb(120, 220, 120)
+                end
+            end
             if bStr ~= self.tKeycardKey then
-                local bCol = if self.breakersOn >= self.cfg.breakerGoal then Color.rgb(120, 220, 120) else Color.rgb(170, 168, 158)
                 self.tKeycardText = makeText(self, bStr, 26, bCol)
                 self.tKeycardKey = bStr
             end
@@ -168,40 +179,6 @@ function UiMod.drawPlay(self: any, renderer: Renderer)
         renderer:modulateOpacity(a)
         drawTextCentered(self.tCpNotice, renderer, w / 2, 26)
         renderer:modulateOpacity(1)
-    end
-
-    -- Co-op Floor 1 Rolling Raid Monitor HUD (shown when near Control Monitor)
-    if coop ~= nil and coop.isRaidMonitorNear(self) then
-        local r = self.raid
-        if r ~= nil then
-            renderer:save()
-            rect(self.rect, w * 0.5 - 260, 82, 520, 134)
-            renderer:modulateOpacity(0.84)
-            renderer:drawPath(self.rect, self.overlay)
-            renderer:restore()
-            drawTextCentered(makeText(self, "SECURITY OVERRIDE TERMINAL", 22, Color.rgb(135, 225, 165)), renderer, w * 0.5, 96)
-            if not self.doorUnlocked then
-                drawTextCentered(makeText(self, string.format("OFFLINE — NEED %d/%d BREAKERS FIRST", self.breakersOn, self.cfg.breakerGoal), 24, Color.rgb(220, 85, 70)), renderer, w * 0.5, 136)
-            elseif self.puz.swStairDone then
-                drawTextCentered(makeText(self, "SEQUENCE COMPLETE — STAIR DOOR UNLOCKED", 24, Color.rgb(120, 230, 130)), renderer, w * 0.5, 136)
-            elseif r.failT > 0 then
-                drawTextCentered(makeText(self, "ALARM TRIPPED! RESETTING SEQUENCE...", 28, Color.rgb(235, 75, 65)), renderer, w * 0.5, 136)
-                drawTextCentered(makeText(self, string.format("NEW TARGET COMING IN %.1fs", r.failT), 20, Color.rgb(225, 175, 155)), renderer, w * 0.5, 174)
-            else
-                local curTarget = (r.seq and r.seq[r.step + 1]) or 1
-                local header = string.format("PRESS NOW:  [ #%d ]   (STEP %d/%d)", curTarget, r.step + 1, r.len)
-                drawTextCentered(makeText(self, header, 32, Color.rgb(245, 232, 135)), renderer, w * 0.5, 134)
-                local aliveN: number = math.max(1, tonumber(OPS.countAlivePlayers(self)) or 1)
-                local shiftSec: number = math.max(0, tonumber(r.shiftT) or 0)
-                local winSec: number = tonumber(r.window) or 5
-                local stepSec: number = math.max(0, tonumber(r.stepT) or 0)
-                local sub = if r.step == 0
-                    then string.format("ROLLING IN %.1fs  |  STEP WINDOW: %.0fs  |  %dP", shiftSec, winSec, aliveN)
-                    else string.format("HURRY! NEXT PRESS WITHIN: %.1fs", stepSec)
-                local sCol = if r.step > 0 and r.stepT < 2.2 then Color.rgb(235, 90, 75) else Color.rgb(175, 215, 180)
-                drawTextCentered(makeText(self, sub, 21, sCol), renderer, w * 0.5, 176)
-            end
-        end
     end
 
     -- Note Inspection Overlay & Safe 4-Digit Keypad Overlay

@@ -10,6 +10,45 @@ RaidMod.cycleMapOption = MapsMod.cycleOption
 RaidMod.mapMenuLabel = MapsMod.menuLabel
 RaidMod.advanceAutoMap = MapsMod.advanceAutoMap
 RaidMod.sectorLabel = MapsMod.sectorLabel
+RaidMod.computerMesh = nil
+
+function RaidMod.loadComputerMesh(blobData: buffer)
+    if blobData == nil then return end
+    local vCount = buffer.readu32(blobData, 0)
+    local tCount = buffer.readu32(blobData, 4)
+    local vBase = 8
+    local iBase = vBase + vCount * 24
+    local mBase = iBase + tCount * 6
+    local verts: { number } = {}
+    local mf: { number } = {}
+    for t = 0, tCount - 1 do
+        local matId = buffer.readu8(blobData, mBase + t)
+        mf[t * 2 + 1] = matId
+        mf[t * 2 + 2] = 0
+        for k = 0, 2 do
+            local vi = buffer.readu16(blobData, iBase + (t * 3 + k) * 2)
+            local vo = vBase + vi * 24
+            local o = t * 24 + k * 8
+            verts[o + 1] = buffer.readf32(blobData, vo + 0)
+            verts[o + 2] = buffer.readf32(blobData, vo + 4)
+            verts[o + 3] = buffer.readf32(blobData, vo + 8)
+            verts[o + 4] = buffer.readf32(blobData, vo + 12)
+            verts[o + 5] = buffer.readf32(blobData, vo + 16)
+            verts[o + 6] = buffer.readf32(blobData, vo + 20)
+            verts[o + 7] = 0
+            verts[o + 8] = 0
+        end
+    end
+    RaidMod.computerMesh = { v = verts, mf = mf, count = tCount }
+end
+
+function RaidMod.emitWorldExtras(self: any, eye: any, inView: (number, number, number, number) -> boolean, emitWorldMesh: any)
+    if not self.coopMode or RaidMod.computerMesh == nil or OPS.floorForY(eye.y) ~= 1 then return end
+    local mp = self.cfg.raidMonitor
+    if mp ~= nil and inView(mp.x, 1.25, mp.z - 0.68, 28.0) then
+        emitWorldMesh(self, RaidMod.computerMesh, mp.x, 0.84, mp.z - 0.68, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0.28)
+    end
+end
 
 local FLOOR_H = 3.6
 local _WALLH = 3.0
@@ -395,8 +434,86 @@ local function pushDigitSegs(self: any, x: number, y: number, z: number, digit: 
     end
 end
 
+local DIGIT_MASKS: { [number]: { boolean } } = {
+    [1] = { false, true,  true,  false, false, false, false },
+    [2] = { true,  true,  false, true,  true,  false, true },
+    [3] = { true,  true,  true,  true,  false, false, true },
+    [4] = { false, true,  true,  false, false, true,  true },
+}
+
+local MON_SEG_SPECS = {
+    { 0,      0.082, 0.082, 0.020 }, -- a (top)
+    { 0.036,  0.041, 0.020, 0.072 }, -- b (top-right)
+    { 0.036, -0.041, 0.020, 0.072 }, -- c (bot-right)
+    { 0,     -0.082, 0.082, 0.020 }, -- d (bottom)
+    { -0.036,-0.041, 0.020, 0.072 }, -- e (bot-left)
+    { -0.036, 0.041, 0.020, 0.072 }, -- f (top-left)
+    { 0,      0,     0.082, 0.020 }, -- g (mid)
+}
+
+local monDisplay: any = nil
+
+function RaidMod.syncMonitorDisplay(self: any)
+    if monDisplay == nil or self.boxes == nil then return end
+    local r: any = self.raid
+    local doorUnl = self.doorUnlocked == true
+    local done = self.puz ~= nil and self.puz.swStairDone == true
+    local fail = doorUnl and not done and r ~= nil and (r.failT or 0) > 0
+    local len = if r ~= nil then math.clamp(math.floor(tonumber(r.len) or 2), 2, 3) else 2
+    local step = if r ~= nil then math.floor(tonumber(r.step) or 0) else 0
+    local seq = if r ~= nil and r.seq ~= nil then r.seq else { 1, 2, 3 }
+
+    local tint = self.boxes[monDisplay.tintIdx]
+    if tint ~= nil then
+        tint.flag = if fail then 0.02 elseif doorUnl then 0.08 else 0.055
+    end
+
+    for _, abIdx in monDisplay.alarmBars do
+        local ab = self.boxes[abIdx]
+        if ab ~= nil then
+            ab.sz = if fail then 0.016 else 0
+            ab.flag = if fail then 2 else 0
+        end
+    end
+
+    local slotCenters = if len == 2 then { -0.085, 0.085, 0.14 } else { -0.135, 0, 0.135 }
+    local dashCenters = if len == 2 then { 0, 0 } else { -0.068, 0.068 }
+    for di = 1, 2 do
+        local db = self.boxes[monDisplay.dashes[di]]
+        if db ~= nil then
+            local showDash = not fail and ((len == 2 and di == 1) or len == 3)
+            db.x = monDisplay.cx + dashCenters[di]
+            db.sz = if showDash then 0.014 else 0
+            db.flag = if showDash then 0.65 else 0
+        end
+    end
+
+    for slot = 1, 3 do
+        local dVal = math.floor(tonumber(seq[slot]) or slot)
+        local mask = DIGIT_MASKS[dVal] or DIGIT_MASKS[1]
+        local showSlot = not fail and slot <= len
+        local bright = if not doorUnl then 0.92 elseif done then 0.95 elseif slot <= step then 0.22 elseif slot == step + 1 then 1.28 else 0.92
+        local baseC = monDisplay.cx + slotCenters[slot]
+        for si = 1, 7 do
+            local bx = self.boxes[monDisplay.segs[slot][si]]
+            if bx ~= nil then
+                local sp = MON_SEG_SPECS[si]
+                bx.x = baseC + sp[1]
+                if showSlot and mask[si] then
+                    bx.sz = 0.014
+                    bx.flag = bright
+                else
+                    bx.sz = 0
+                    bx.flag = 0
+                end
+            end
+        end
+    end
+end
+
 function RaidMod.addRaidHardware(self: any)
     local MAT = OPS.MAT
+    monDisplay = nil
     local btns = self.cfg.raidBtns
     if btns ~= nil then
         for k = 1, 4 do
@@ -412,9 +529,40 @@ function RaidMod.addRaidHardware(self: any)
     end
     local mp = self.cfg.raidMonitor
     if mp ~= nil then
-        OPS.addBox(self, mp.x, 0.42, mp.z - 0.25, 1.24, 0.84, 0.68, MAT.door, 0, true, "low", 1)
-        OPS.addBox(self, mp.x, 1.15, mp.z - 0.22, 0.86, 0.62, 0.46, MAT.closet, 0, false, "raidMonBox", 1)
-        OPS.addBox(self, mp.x, 1.16, mp.z - 0.46, 0.72, 0.46, 0.04, MAT.sign, 0, false, "raidMonScr", 1)
+        -- Desk supporting Computer.fbx + aligned live phosphor CRT screen digits
+        local deskZ = mp.z - 0.68
+        OPS.addBox(self, mp.x, 0.80, deskZ, 2.00, 0.08, 1.26, MAT.door, 0, true, "low", 1)
+        OPS.addBox(self, mp.x, 0.40, mp.z - 0.08, 1.84, 0.72, 0.04, MAT.door, 0, false, "", 1)
+        for _, lx in { -0.90, 0.90 } do
+            for _, lz in { -0.12, -1.24 } do
+                OPS.addBox(self, mp.x + lx, 0.40, mp.z + lz, 0.07, 0.72, 0.07, MAT.frame, 0, false, "", 1)
+            end
+        end
+        local cx = mp.x + 0.1455 * 0.28
+        local cy = 0.84 + 1.7982 * 0.28
+        local fz = deskZ - 0.6840 * 0.28
+        local tintIdx = OPS.addBox(self, cx, cy, fz - 0.004, 0.44, 0.28, 0.006, MAT.glow, 0.055, false, "", 1)
+        local scrZ = fz - 0.010
+        local alarmBars = {
+            OPS.addBox(self, cx, cy + 0.045, scrZ, 0.36, 0.028, 0.0, MAT.sign, 2, false, "", 1),
+            OPS.addBox(self, cx, cy - 0.045, scrZ, 0.36, 0.028, 0.0, MAT.sign, 2, false, "", 1),
+        }
+        local dashes = {
+            OPS.addBox(self, cx, cy, scrZ, 0.032, 0.016, 0.0, MAT.glow, 0, false, "", 1),
+            OPS.addBox(self, cx, cy, scrZ, 0.032, 0.016, 0.0, MAT.glow, 0, false, "", 1),
+        }
+        local segs: { { number } } = { {}, {}, {} }
+        for slot = 1, 3 do
+            for si = 1, 7 do
+                local sp = MON_SEG_SPECS[si]
+                segs[slot][si] = OPS.addBox(self, cx + sp[1], cy + sp[2], scrZ, sp[3], sp[4], 0.0, MAT.glow, 0, false, "", 1)
+            end
+        end
+        monDisplay = {
+            cx = cx, tintIdx = tintIdx,
+            alarmBars = alarmBars, dashes = dashes, segs = segs,
+        }
+        RaidMod.syncMonitorDisplay(self)
     end
 end
 
@@ -454,11 +602,10 @@ function RaidMod.buildLivedInBoxes(self: any)
         addDeskClutter(self, 13.5, 5.2, FLOOR_H, 2, 5)
         addDeskClutter(self, 32.5, 5.0, FLOOR_H, 2, 6)
         addDeskClutter(self, 49.5, 14.2, FLOOR_H, 2, 7)
-        OPS.addDesk(self, 16.5, 6.2, true, 0, 1)
-        addNoteBox(self, 16.5, 0.85, 6.2, 1, false)
+        OPS.addDesk(self, 11.0, 13.8, true, 0, 1)
+        addNoteBox(self, 11.0, 0.85, 13.8, 1, false)
         addNoteBox(self, 28.5, 1.42, 29.88, 1, true)
         addNoteBox(self, 4.8, 0.85, 12.2, 1, false)
-        addNoteBox(self, 12.1, 0.87, 29.55, 1, false)
         addNoteBox(self, 21.6, FLOOR_H + 1.45, 7.08, 2, true)
         addNoteBox(self, 49.5, FLOOR_H + 0.85, 14.2, 2, false)
     else
@@ -508,7 +655,7 @@ function RaidMod.refreshNotesAndCode(self: any)
             "Changed the upstairs iron safe keypad after the east blowout.",
             "First two digits of safe combination:  [ " .. halfA .. " _ _ ]",
             "Maintenance scribbled the other half near the south gallery pipe.",
-        }, 16.5, 0.85, 6.2, 1, false)
+        }, 11.0, 0.85, 13.8, 1, false)
         pushNote("WALL WRITING", "SCRATCHED ON CONCRETE WALL", {
             "Chalked over old paint:",
             "\"LAST TWO:  _ _ " .. halfB .. "\"",
@@ -519,11 +666,6 @@ function RaidMod.refreshNotesAndCode(self: any)
             "Latch jams if two people force the door at once.",
             "Nightmare patrols check occupied bays immediately.",
         }, 4.8, 0.85, 12.2, 1, false)
-        pushNote("TORN MEMO", "POWER GRID OVERRIDE", {
-            "Once all 6 breakers throw, Floor 1 Security locks down.",
-            "Watch the SW Control Monitor — target button rolls live.",
-            "Wrong press or timeout trips the alarm straight onto you.",
-        }, 12.1, 0.87, 29.55, 1, false)
         pushNote("CHALK NOTE", "DORMITORY WALL NOTE", {
             "Safe Key was boarded inside the Dormitory closet.",
             "Workshop chain blocks the heavy crowbar bay.",
@@ -569,11 +711,17 @@ function RaidMod.rollRaidSeq(self: any)
     r.shiftT = if RaidMod.hasMod(self, RaidMod.MOD_STRICT_RAID) then 8.5 else 11.5
 end
 
-function RaidMod.initRaidState(self: any)
+local function desiredRaidRules(self: any): (number, number)
     local strict = RaidMod.hasMod(self, RaidMod.MOD_STRICT_RAID)
-    local alive = math.max(1, COOP.countAlivePlayers(self))
-    local len = if alive >= 4 then 3 else 2
-    local win = if alive <= 2 then (if strict then 20.0 else 30.0) else (if strict then 3.5 else 5.0)
+    local active = math.max(1, COOP.countAlivePlayers(self))
+    -- 2 players: 2 buttons + 30s window; 3 players: 2 buttons (1 caller + 2 pressers); 4 players: 3 buttons (1 caller + 3 pressers)
+    local len = if active >= 4 then 3 else 2
+    local win = if active <= 2 then (if strict then 20.0 else 30.0) else (if strict then 3.5 else 5.0)
+    return len, win
+end
+
+function RaidMod.initRaidState(self: any)
+    local len, win = desiredRaidRules(self)
     self.raid = {
         seq = { 3, 1, 4 },
         len = len,
@@ -646,6 +794,8 @@ function RaidMod.pressRaidButton(self: any, actorId: number, btnIdx: number, px:
         OPS.playWorldSfx(self, "exitBuzzer", self.cfg.doorPos.x, 0, self.cfg.doorPos.z, 70, 0.78)
     else
         r.stepT = r.window
+        self.netWarnText = string.format("OVERRIDE %d/%d — NEXT BUTTON WITHIN %ds!", r.step, r.len, math.floor(r.window + 0.5))
+        self.netWarnT = 2.6
     end
 end
 
@@ -654,19 +804,16 @@ function RaidMod.stepRaid(self: any, dt: number)
     if self.raid == nil then RaidMod.initRaidState(self) end
     local r = self.raid
     if r.failT > 0 then r.failT = math.max(0, r.failT - dt) end
-    if self.doorUnlocked and not self.puz.swStairDone then
-        local strict = RaidMod.hasMod(self, RaidMod.MOD_STRICT_RAID)
-        local alive = math.max(1, COOP.countAlivePlayers(self))
-        local desiredLen = if alive >= 4 then 3 else 2
-        local desiredWin = if alive <= 2 then (if strict then 20.0 else 30.0) else (if strict then 3.5 else 5.0)
-        if r.step == 0 then
+    if not self.puz.swStairDone then
+        local desiredLen, desiredWin = desiredRaidRules(self)
+        if not self.doorUnlocked or r.step == 0 then
             r.len = desiredLen
             r.window = desiredWin
             r.shiftT -= dt
             if r.shiftT <= 0 then
                 RaidMod.rollRaidSeq(self)
                 local mp = self.cfg.raidMonitor
-                if mp ~= nil then
+                if self.doorUnlocked and mp ~= nil then
                     OPS.playWorldSfx(self, "flashClick", mp.x, mp.y, mp.z, 10, 0.35)
                 end
             end
@@ -691,11 +838,7 @@ function RaidMod.stepRaid(self: any, dt: number)
             if b.tag == tag then b.flag = if lit then 1 else 0 end
         end
     end
-    for _, b in self.boxes do
-        if b.tag == "raidMonScr" then
-            b.flag = if not self.doorUnlocked then 0 elseif self.puz.swStairDone then 3 elseif r.failT > 0 then 2 else 3
-        end
-    end
+    RaidMod.syncMonitorDisplay(self)
 end
 
 function RaidMod.onResetRun(self: any, _keepCheckpoint: boolean)
@@ -890,24 +1033,6 @@ function RaidMod.isRaidMonitorNear(self: any): boolean
 end
 
 function RaidMod.pushWorldTags(self: any, eye: any, pushTag: (number, number, number, string, boolean) -> ())
-    if self.coopMode and self.phase == OPS.PHASE.play and OPS.floorForY(self.pos.y) == 1 then
-        if self.doorUnlocked and not self.puz.swStairDone and self.cfg.raidBtns ~= nil then
-            for k = 1, 4 do
-                local bp = self.cfg.raidBtns[k]
-                if bp ~= nil and OPS.dist2(eye.x, eye.z, bp.x, bp.z) < 12.5 then
-                    if not OPS.segmentBlocked3D(self, eye.x, eye.y, eye.z, bp.x, bp.y + 0.35, bp.z) then
-                        pushTag(bp.x, bp.y + 0.42, bp.z, "BUTTON #" .. tostring(k), false)
-                    end
-                end
-            end
-        end
-        local rmp = self.cfg.raidMonitor
-        if rmp ~= nil and OPS.dist2(eye.x, eye.z, rmp.x, rmp.z) < 11.0 then
-            if not OPS.segmentBlocked3D(self, eye.x, eye.y, eye.z, rmp.x, rmp.y + 0.35, rmp.z) then
-                pushTag(rmp.x, rmp.y + 0.45, rmp.z, "SECURITY MONITOR", false)
-            end
-        end
-    end
     if self.phase == OPS.PHASE.play and self.notes ~= nil then
         local pfl = OPS.floorForY(self.pos.y)
         for _, nt in self.notes do
@@ -918,6 +1043,118 @@ function RaidMod.pushWorldTags(self: any, eye: any, pushTag: (number, number, nu
             end
         end
     end
+end
+
+local function boxHitsCircle(b: any, x: number, z: number, r: number): boolean
+    return math.abs(x - b.x) < b.sx * 0.5 + r and math.abs(z - b.z) < b.sz * 0.5 + r
+end
+
+local function isSpotFreeBoxes(self: any, cl: any, x: number, z: number, r: number): boolean
+    for _, b in self.boxes do
+        if b.collide and b.floor == cl.floor then
+            local ownWall = math.abs(b.x - cl.pos.x) < 0.72 and math.abs(b.z - cl.pos.z) < 0.72
+            if not ownWall and boxHitsCircle(b, x, z, r) then
+                return false
+            end
+        end
+    end
+    return true
+end
+
+local function hasEscapeNeighborBoxes(self: any, cl: any, x: number, z: number): boolean
+    local step = 0.52
+    return isSpotFreeBoxes(self, cl, x + step, z, 0.42)
+        or isSpotFreeBoxes(self, cl, x - step, z, 0.42)
+        or isSpotFreeBoxes(self, cl, x, z + step, 0.42)
+        or isSpotFreeBoxes(self, cl, x, z - step, 0.42)
+end
+
+-- Ensure every locker exit/prompt spot across all maps has clearance to enter & leave cleanly.
+function RaidMod.ensureLockerClearance(self: any)
+    if self.closets == nil then return end
+    for _, cl in self.closets do
+        if cl.kind == "locker" and cl.ox ~= nil and cl.tx ~= nil then
+            local fx, fz = -cl.ox, -cl.oz
+            local tx, tz = cl.tx, cl.tz
+            local px, py, pz = cl.pos.x, cl.pos.y, cl.pos.z
+            local cands: { { number } } = {
+                { px + fx * 0.95, pz + fz * 0.95 },
+                { px + fx * 1.15, pz + fz * 1.15 },
+                { px + fx * 0.80, pz + fz * 0.80 },
+                { px + fx * 1.35, pz + fz * 1.35 },
+                { px + fx * 0.95 + tx * 0.48, pz + fz * 0.95 + tz * 0.48 },
+                { px + fx * 0.95 - tx * 0.48, pz + fz * 0.95 - tz * 0.48 },
+                { px + fx * 1.18 + tx * 0.55, pz + fz * 1.18 + tz * 0.55 },
+                { px + fx * 1.18 - tx * 0.55, pz + fz * 1.18 - tz * 0.55 },
+                { px + fx * 0.85 + tx * 0.82, pz + fz * 0.85 + tz * 0.82 },
+                { px + fx * 0.85 - tx * 0.82, pz + fz * 0.85 - tz * 0.82 },
+                { px + fx * 1.45 + tx * 0.45, pz + fz * 1.45 + tz * 0.45 },
+                { px + fx * 1.45 - tx * 0.45, pz + fz * 1.45 - tz * 0.45 },
+            }
+            local chosen: { number }? = nil
+            for _, pt in cands do
+                if isSpotFreeBoxes(self, cl, pt[1], pt[2], 0.45) and hasEscapeNeighborBoxes(self, cl, pt[1], pt[2]) then
+                    chosen = pt
+                    break
+                end
+            end
+            if chosen == nil then
+                for _, pt in cands do
+                    if isSpotFreeBoxes(self, cl, pt[1], pt[2], 0.42) then
+                        chosen = pt
+                        break
+                    end
+                end
+            end
+            if chosen ~= nil then
+                cl.exitPos = v3(chosen[1], py, chosen[2])
+                cl.prompt = v3(chosen[1], py, chosen[2])
+            end
+        end
+    end
+end
+
+-- Runtime exit verification so doLeave can never place the player inside furniture or a boxed pocket.
+function RaidMod.pickSafeExit(self: any, cl: any): { x: number, y: number, z: number }
+    local ex = cl.exitPos
+    local cy = cl.pos.y
+    local function canLeaveAt(x: number, z: number): boolean
+        if OPS.collide(self, x, z, 0.42, cy) then return false end
+        local step = 0.48
+        return not OPS.collide(self, x + step, z, 0.42, cy)
+            or not OPS.collide(self, x - step, z, 0.42, cy)
+            or not OPS.collide(self, x, z + step, 0.42, cy)
+            or not OPS.collide(self, x, z - step, 0.42, cy)
+    end
+    if canLeaveAt(ex.x, ex.z) then
+        return ex
+    end
+    if cl.kind == "locker" and cl.ox ~= nil and cl.tx ~= nil then
+        local fx, fz = -cl.ox, -cl.oz
+        local tx, tz = cl.tx, cl.tz
+        local px, pz = cl.pos.x, cl.pos.z
+        for _, dist in { 0.95, 1.18, 1.42, 0.80, 1.65 } do
+            for _, lat in { 0, 0.45, -0.45, 0.80, -0.80 } do
+                local cx, cz = px + fx * dist + tx * lat, pz + fz * dist + tz * lat
+                if canLeaveAt(cx, cz) then
+                    return v3(cx, cy, cz)
+                end
+            end
+        end
+    end
+    for _, rad in { 0.95, 1.25, 1.55, 0.72 } do
+        for k = 0, 11 do
+            local ang = k * (math.pi / 6)
+            local cx, cz = cl.pos.x + math.cos(ang) * rad, cl.pos.z + math.sin(ang) * rad
+            if canLeaveAt(cx, cz) then
+                return v3(cx, cy, cz)
+            end
+        end
+    end
+    if not OPS.collide(self, ex.x, ex.z, 0.42, cy) then
+        return ex
+    end
+    return ex
 end
 
 return RaidMod

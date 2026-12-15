@@ -54,6 +54,9 @@ CoopMod.handlePlayKey = RaidMod.handlePlayKey
 CoopMod.keypadButtons = RaidMod.keypadButtons
 CoopMod.handlePlayClick = RaidMod.handlePlayClick
 CoopMod.isRaidMonitorNear = RaidMod.isRaidMonitorNear
+CoopMod.syncMonitorDisplay = RaidMod.syncMonitorDisplay
+CoopMod.loadComputerMesh = RaidMod.loadComputerMesh
+CoopMod.emitWorldExtras = RaidMod.emitWorldExtras
 CoopMod.Maps = RaidMod.Maps
 CoopMod.Voice = VoiceMod
 CoopMod.stepVoice = VoiceMod.step
@@ -816,9 +819,6 @@ function CoopMod.buildF12(self: any)
         local x, z = CoopMod.cellCenter(p[1], p[2])
         OPS.addBox(self, x, WALLH / 2, z, 1, WALLH, 1, MAT.pillar, 0, true, "", 1)
     end
-    if RaidMod.Maps.buildPresetInterior(self, true, RaidMod) then
-        return
-    end
 
     for _, p in { { 14, 5 }, { 16, 6 }, { 10, 2 }, { 3, 2 }, { 3, 8 }, { 8, 7 }, { 10, 8 } } do
         local x, z = CoopMod.cellCenter(p[1], p[2])
@@ -917,32 +917,19 @@ function CoopMod.buildF12(self: any)
     CoopMod.buildLivedInBoxes(self)
     L3.build(self)
 
-    if RaidMod.Maps.buildPresetInterior(self, true, RaidMod) then
-        return
-    end
-
     for _, p in { {13.5, 19.5}, {25.5, 7.5}, {37.5, 19.5}, {49.5, 19.5} } do
         OPS.addBox(self, p[1], 0.09, p[2], 1.5, 0.02, 1.5, MAT.floor, 1, false, "", 1)
         self.hazards[#self.hazards + 1] = { pos = v3(p[1], 0, p[2]), kind = 0, armed = true, floor = 1 }
-    end
-    if RaidMod.Maps.buildPresetInterior(self, true, RaidMod) then
-        return
     end
 
     for _, p in { {19.5, 7.5}, {25.5, 25.5}, {37.5, 7.5}, {46.5, 19.5} } do
         OPS.addBox(self, p[1], 0.095, p[2], 1.15, 0.035, 0.42, MAT.door, 0, false, "", 1)
         self.hazards[#self.hazards + 1] = { pos = v3(p[1], 0, p[2]), kind = 1, armed = true, floor = 1 }
     end
-    if RaidMod.Maps.buildPresetInterior(self, true, RaidMod) then
-        return
-    end
 
     for _, p in { {43.5, 16.5}, {25.5, 19.5}, {10.5, 19.5} } do
         OPS.addBox(self, p[1], FLOOR_H + 0.05, p[2], 1.5, 0.02, 1.5, MAT.floor, 1, false, "", 2)
         self.hazards[#self.hazards + 1] = { pos = v3(p[1], FLOOR_H, p[2]), kind = 0, armed = true, floor = 2 }
-    end
-    if RaidMod.Maps.buildPresetInterior(self, true, RaidMod) then
-        return
     end
 
     for _, p in { {31.5, 25.5}, {25.5, 7.5}, {10.5, 16.5} } do
@@ -952,6 +939,7 @@ function CoopMod.buildF12(self: any)
 end
 
 function CoopMod.bakeGridAndNav(self: any)
+    RaidMod.ensureLockerClearance(self)
     local L3 = OPS.L3
     for i, b in self.boxes do
         if b.collide then
@@ -1669,6 +1657,7 @@ function CoopMod.applyIncoming(self: any, raw: string)
                 r.failWho = rp[9] or ""
                 r.window = tonumber(rp[10]) or 5.0
             end
+            RaidMod.syncMonitorDisplay(self)
         end
         if #sec >= 8 and sec[8] ~= "" then
             local sp = string.split(sec[8], "#")
@@ -2282,15 +2271,6 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
                 return string.format("[E] PRESS OVERRIDE #%d", k), "green"
             end
         end
-    end
-    local rmp = cfg.raidMonitor
-    if cfg.coop and pfl == 1 and rmp ~= nil and dist2(px, pz, rmp.x, rmp.z) < 2.2 then
-        if not self.doorUnlocked then
-            return string.format("SECURITY MONITOR OFFLINE (%d/%d BREAKERS)", self.breakersOn, cfg.breakerGoal), "red"
-        elseif self.puz.swStairDone then
-            return "STAIRWELL OVERRIDE COMPLETE", "green"
-        end
-        return "SECURITY MONITOR ACTIVE — CALL NUMBERS FOR TEAM!", "green"
     end
 
     -- 2. Floor 1 Breaker Door -> Connecting Stairwell
@@ -3892,10 +3872,9 @@ function CoopMod.applyLevelUnlocks(self: any, level: number, openStairDoor: bool
         for _, b in self.boxes do
             if string.sub(b.tag, 1, 7) == "raidLed" or b.tag == "swStairLed1" or b.tag == "swStairLed2" then
                 b.flag = 1
-            elseif b.tag == "raidMonScr" then
-                b.flag = 3
             end
         end
+        RaidMod.syncMonitorDisplay(self)
     end
     if level < 3 then return end
     self.fuseScrewMask = 0
@@ -4478,5 +4457,7 @@ function CoopMod.populatePreviewAndTags(self: any, AnimMod: any, drawRemotes: { 
     end
     RaidMod.pushWorldTags(self, eye, pushTag)
 end
+
+CoopMod.pickSafeExit = RaidMod.pickSafeExit
 
 return CoopMod

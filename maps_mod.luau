@@ -59,7 +59,7 @@ local PRESETS: { [string]: any } = {
         lockers = {
             { 3.6, 15.0, 1, 0, 1 }, { 15.6, 7.5, 1, 0, 1 }, { 26.4, 16.5, 0, 0, 1 },
             { 29.4, 25.5, 0, 0, 1 }, { 41.4, 12.0, 0, 0, 1 }, { 31.5, 26.4, 2, 0, 1 },
-            { 41.4, 22.5, 0, FLOOR_H, 2 }, { 30.6, 4.5, 1, FLOOR_H, 2 },
+            { 41.4, 22.5, 0, FLOOR_H, 2 }, { 41.4, 7.5, 0, FLOOR_H, 2 },
             { 26.4, 7.5, 0, FLOOR_H, 2 }, { 26.4, 25.5, 0, FLOOR_H, 2 },
         },
         benches = {
@@ -75,7 +75,7 @@ local PRESETS: { [string]: any } = {
         },
         shelves = {
             { 10.5, 16.5, true, 0, 1 }, { 16.5, 19.2, true, 0, 1 }, { 39.8, 25.2, true, 0, 1 },
-            { 39.2, 16.5, true, FLOOR_H, 2 }, { 32.5, 4.8, true, FLOOR_H, 2 }, { 25.2, 24.8, true, FLOOR_H, 2 },
+            { 39.2, 16.5, true, FLOOR_H, 2 }, { 32.5, 4.8, true, FLOOR_H, 2 }, { 21.0, 25.8, true, FLOOR_H, 2 },
         },
         itemSpotsF1 = {
             { x = 5.5,  z = 5.0,  desk = true },
@@ -90,7 +90,7 @@ local PRESETS: { [string]: any } = {
             { x = 38.5, z = 5.2,  desk = true },
             { x = 32.5, z = 4.8,  desk = false },
             { x = 24.8, z = 6.2,  desk = true },
-            { x = 25.2, z = 24.8, desk = false },
+            { x = 21.0, z = 25.8, desk = false },
             { x = 22.5, z = 16.5, desk = true },
         },
         clutterDesks = {
@@ -157,7 +157,7 @@ local PRESETS: { [string]: any } = {
         },
         desks = {
             { 5.5, 5.2, true, 0, 1 }, { 19.5, 4.8, true, 0, 1 }, { 36.5, 5.2, true, 0, 1 },
-            { 39.2, 5.0, true, FLOOR_H, 2 }, { 25.2, 5.0, true, FLOOR_H, 2 }, { 23.5, 24.5, true, FLOOR_H, 2 },
+            { 39.2, 5.0, true, FLOOR_H, 2 }, { 25.2, 5.0, true, FLOOR_H, 2 }, { 21.8, 24.5, true, FLOOR_H, 2 },
         },
         shelves = {
             { 5.2, 13.5, true, 0, 1 }, { 20.5, 25.2, true, 0, 1 }, { 34.8, 25.2, true, 0, 1 },
@@ -177,7 +177,7 @@ local PRESETS: { [string]: any } = {
             { x = 32.5, z = 4.5,  desk = false },
             { x = 25.2, z = 5.0,  desk = true },
             { x = 19.5, z = 14.2, desk = false },
-            { x = 23.5, z = 24.5, desk = true },
+            { x = 21.8, z = 24.5, desk = true },
         },
         clutterDesks = {
             { 5.5, 5.2, 0, 1, 1 }, { 19.5, 4.8, 0, 1, 2 }, { 36.5, 5.2, 0, 1, 3 },
@@ -266,7 +266,7 @@ local PRESETS: { [string]: any } = {
             { 49.5, 16.5, true, FLOOR_H, 2 }, { 32.5, 5.0, true, FLOOR_H, 2 },
         },
         shelves = {
-            { 5.2, 23.0, false, 0, 1 }, { 43.2, 30.2, true, 0, 1 },
+            { 5.2, 28.5, true, 0, 1 }, { 43.2, 30.2, true, 0, 1 },
             { 5.2, 24.5, true, FLOOR_H, 2 }, { 32.5, 20.5, true, FLOOR_H, 2 },
         },
         itemSpotsF1 = {
@@ -274,7 +274,7 @@ local PRESETS: { [string]: any } = {
             { x = 20.5, z = 19.5, desk = true },
             { x = 39.5, z = 19.5, desk = true },
             { x = 32.5, z = 5.0,  desk = true },
-            { x = 5.2,  z = 23.0, desk = false },
+            { x = 5.2,  z = 28.5, desk = false },
             { x = 43.2, z = 30.2, desk = false },
         },
         itemSpotsF2 = {
@@ -291,11 +291,9 @@ local PRESETS: { [string]: any } = {
         },
         notes = {
             { kind = "LEDGER BOOK", title = "SPLIT CONDUIT LOG", half = "A", x = 5.2, y = 0.85, z = 5.2, fl = 1, wall = false,
-              msg = "First two safe digits:  [ %s _ _ ]. Maintenance left the rest near the S Cistern monitor." },
+              msg = "First two safe digits:  [ %s _ _ ]. Maintenance left the rest on the S Cistern wall." },
             { kind = "WALL WRITING", title = "CHALKED BY CISTERN", half = "B", x = 31.5, y = 1.42, z = 32.88, fl = 1, wall = true,
-              msg = "Smeared beside Security Monitor:  \"LAST TWO: _ _ %s\"" },
-            { kind = "CLIPBOARD", title = "REACTOR RAID BRIEF", half = "", x = 20.5, y = 0.85, z = 19.5, fl = 1, wall = false,
-              msg = "Watch South Cistern Monitor after 6 breakers; press #1-#4 in live order." },
+              msg = "Smeared on concrete:  \"LAST TWO: _ _ %s\"" },
             { kind = "CHALK NOTE", title = "DORMITORY WALL NOTE", half = "", x = 21.6, y = FLOOR_H + 1.45, z = 7.08, fl = 2, wall = true,
               msg = "Boarded closet on West wall holds Safe Key. Workshop chains need Bolt Cutters." },
         },
@@ -393,11 +391,9 @@ local PRESETS: { [string]: any } = {
         },
         notes = {
             { kind = "LEDGER BOOK", title = "RING SECURITY LEDGER", half = "A", x = 5.5, y = 0.85, z = 5.2, fl = 1, wall = false,
-              msg = "First two safe digits:  [ %s _ _ ]. Check the South Atrium wall behind the monitor." },
+              msg = "First two safe digits:  [ %s _ _ ]. Check the South Atrium concrete wall." },
             { kind = "WALL WRITING", title = "RING CHALK MESSAGE", half = "B", x = 26.5, y = 1.42, z = 32.88, fl = 1, wall = true,
               msg = "Scratched into concrete:  \"LAST TWO: _ _ %s\"" },
-            { kind = "CLIPBOARD", title = "RING OVERRIDE BRIEF", half = "", x = 22.5, y = 0.85, z = 12.2, fl = 1, wall = false,
-              msg = "Monitor sits at South Atrium; press #1-#4 around the outer ring in order." },
             { kind = "CHALK NOTE", title = "ARCHIVE WALL NOTE", half = "", x = 49.5, y = FLOOR_H + 0.85, z = 14.2, fl = 2, wall = false,
               msg = "Boarded closet holds Safe Key in SW Archive; iron safe sits in NW Director's Suite." },
         },

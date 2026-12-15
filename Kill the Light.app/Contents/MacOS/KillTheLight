@@ -1,0 +1,19 @@
+#!/bin/zsh
+APP_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
+GAME_DIR="$(dirname "$APP_DIR")"
+if [ ! -f "$GAME_DIR/rive.yaml" ]; then
+  GAME_DIR="/Users/jared/horror"
+fi
+
+RIVE_BIN="$HOME/.rive/bin/rive"
+if [ ! -x "$RIVE_BIN" ]; then
+  RIVE_BIN="$(command -v rive 2>/dev/null || true)"
+fi
+
+if [ -z "$RIVE_BIN" ] || [ ! -x "$RIVE_BIN" ]; then
+  osascript -e 'display alert "Kill the Light" message "Could not find the Rive CLI (~/.rive/bin/rive) required to run the game." as critical' >/dev/null 2>&1
+  exit 1
+fi
+
+mkdir -p "$GAME_DIR/build"
+exec "$RIVE_BIN" "$GAME_DIR" </dev/null >"$GAME_DIR/build/player.log" 2>&1
