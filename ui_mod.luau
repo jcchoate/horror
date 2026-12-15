@@ -222,12 +222,13 @@ function UiMod.drawPlay(self: any, renderer: Renderer)
         drawTextCentered(makeText(self, "TYPE [0-9] OR CLICK  |  [ESC] CANCEL", 18, Color.rgb(155, 152, 142)), renderer, w * 0.5, h * 0.855)
     end
 
-    -- dynamic interaction [E] + dedicated cover [C] prompts, lower centre
+    -- dynamic interaction / cover [E] + item pickup [RMB] prompts, lower centre
     if (self.actKind or "") == "" then
         local pStr, pTone = interactOrPrompt(self, false)
-        local hStr, hTone = "", ""
-        if not self.hidden then
-            hStr, hTone = OPS.hideOrPrompt(self, OPS.myId(self), self.pos.x, self.pos.y, self.pos.z, false)
+        local gStr, gTone = "", ""
+        local pickFn: ((any, boolean) -> (string, string))? = OPS.pickupOrPrompt
+        if pickFn ~= nil and not self.hidden then
+            gStr, gTone = pickFn(self, false)
         end
         if pStr ~= "" then
             local cacheKey = pStr .. "|" .. pTone
@@ -240,10 +241,10 @@ function UiMod.drawPlay(self: any, renderer: Renderer)
             end
             drawTextCentered(self.tDynPrompt, renderer, w / 2, h - 60)
         end
-        if hStr ~= "" then
-            local hCol = if hTone == "red" then Color.rgb(200, 60, 45) else Color.rgb(190, 188, 178)
-            local hy = if pStr ~= "" then h - 94 else h - 60
-            drawTextCentered(makeText(self, hStr, 24, hCol), renderer, w / 2, hy)
+        if gStr ~= "" then
+            local gCol = if gTone == "green" then Color.rgb(130, 232, 165) elseif gTone == "red" then Color.rgb(200, 60, 45) else Color.rgb(190, 188, 178)
+            local gy = if pStr ~= "" then h - 94 else h - 60
+            drawTextCentered(makeText(self, gStr, 24, gCol), renderer, w / 2, gy)
         end
     end
 
@@ -259,8 +260,8 @@ function UiMod.drawPlay(self: any, renderer: Renderer)
     local handBaseY = if self.heldItem > 0 then h - 62 else h - 42
     if showGlowHud then
         local glowStr = if self.glowHolding
-            then string.format("GLOWSTICK READY (%d LEFT) [RMB / R THROW]", self.glowSticks)
-            else string.format("GLOWSTICKS: %d  [RMB / R]", self.glowSticks)
+            then string.format("GLOWSTICK READY (%d LEFT) [R / T THROW]", self.glowSticks)
+            else string.format("GLOWSTICKS: %d  [R / T]", self.glowSticks)
         if glowStr ~= self.tGlowKey then
             local gCol = if self.glowHolding then Color.rgb(110, 245, 145) else Color.rgb(145, 205, 160)
             self.tGlowText = makeText(self, glowStr, 22, gCol)
@@ -695,10 +696,10 @@ local function drawControlsPanel(self: any, renderer: Renderer)
         { "MOUSE / ARROWS","LOOK AROUND" },
         { "SHIFT",         "SPRINT (BUILDS FOOTSTEP NOISE)" },
         { "LMB / F",       "TOGGLE FLASHLIGHT (ATTRACTS THREATS)" },
-        { "E",             "REVIVE / USE TOOLS / BREAKERS / DOORS" },
-        { "C",             "HIDE / LEAVE LOCKER OR TABLE" },
+        { "E",             "HIDE / LEAVE / USE / REVIVE" },
+        { "RMB / X",       "PICK UP OR SWAP ITEMS" },
         { "G",             "DROP HELD TOOL" },
-        { "RMB / R / T",   "READY & THROW GLOWSTICK LURE" },
+        { "R / T",         "READY & THROW GLOWSTICK LURE" },
         { "V / M",         "VOICE PUSH-TO-TALK / TOGGLE MIC MUTE" },
         { "ESC",           "PAUSE / SETTINGS" },
     }
@@ -839,12 +840,12 @@ function UiMod.drawMenu(self: any, renderer: Renderer)
         end
 
         local glStr = if self.glowHolding
-            then string.format("GLOWSTICK READY (%d) [R/RMB THROW]", self.glowSticks)
+            then string.format("GLOWSTICK READY (%d) [R THROW]", self.glowSticks)
             else string.format("GLOWSTICKS: %d [R]", self.glowSticks)
         OPS.drawTextRight(makeText(self, glStr, 20, Color.rgb(135, 225, 150)), renderer, w - 24, h - 54)
         local flStr = if self.flashOn then "FLASHLIGHT: ON [F]" else "FLASHLIGHT: OFF [F]"
         OPS.drawTextRight(makeText(self, flStr, 20, Color.rgb(218, 212, 192)), renderer, w - 24, h - 30)
-        drawTextCentered(makeText(self, "WASD MOVE • DRAG / ARROWS LOOK • CLICK / [E] INTERACT • [C] HIDE • [TAB] CURSOR", 18, Color.rgb(172, 168, 158)), renderer, w * 0.5, h - 24)
+        drawTextCentered(makeText(self, "WASD MOVE • DRAG / ARROWS LOOK • CLICK / [E] INTERACT & HIDE • [R] GLOWSTICK • [TAB] CURSOR", 18, Color.rgb(172, 168, 158)), renderer, w * 0.5, h - 24)
         return
     end
 
@@ -1158,8 +1159,6 @@ function UiMod.handleMenuKey(self: any, key: number): boolean
             end
         elseif key == KEY.e then
             coop.Lobby.interact(self)
-        elseif key == KEY.c then
-            OPS.hideOrPrompt(self, OPS.myId(self), self.pos.x, self.pos.y, self.pos.z, true)
         elseif key == KEY.f then
             coop.toggleFlash(self)
         elseif key == KEY.r or key == KEY.t then

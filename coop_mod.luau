@@ -61,6 +61,7 @@ CoopMod.emitWorldExtras = RaidMod.emitWorldExtras
 CoopMod.Maps = RaidMod.Maps
 CoopMod.Lobby = LobbyMod
 CoopMod.inLobby = LobbyMod.isActive
+CoopMod.pickupSeq = 0
 CoopMod.Voice = VoiceMod
 CoopMod.stepVoice = VoiceMod.step
 CoopMod.bindVoiceVM = VoiceMod.bindVM
@@ -1263,12 +1264,12 @@ function CoopMod.sendGuestState(self: any)
         self.pos.x :: number, self.pos.y :: number, self.pos.z :: number, self.yaw :: number, self.pitch :: number,
         b2i(self.flashOn), b2i(self.glowHolding),
         b2i(self.hidden), self.hiddenSlot :: number, self.walkBobAmp :: number, L3.playerWalkT :: number)
-    local g2 = string.format("%d;%.2f;%d;%d;%d;%.2f;%.2f;%.2f;%d;%s;%d",
+    local g2 = string.format("%d;%.2f;%d;%d;%d;%.2f;%.2f;%.2f;%d;%s;%d;%d",
         b2i(self.sprinting), self.noiseLevel :: number,
         self.guestActSeq :: number, self.guestDropSeq :: number, self.guestThrowSeq :: number,
         self.guestThrowVel.x :: number, self.guestThrowVel.y :: number, self.guestThrowVel.z :: number,
         math.floor(CoopMod.skinId or 1), safePlayerName(CoopMod.playerName, "PLAYER"),
-        math.floor(self.guestCodeSeq or 0))
+        math.floor(self.guestCodeSeq or 0), math.floor(CoopMod.pickupSeq or 0))
     self.vmNetOut.value = g1 .. ";" .. g2
     self.netSeqOut += 1
     self.vmNetSeqOut.value = self.netSeqOut
@@ -1531,6 +1532,13 @@ function CoopMod.applyIncoming(self: any, raw: string)
                     gp.pos.y + 1.56 + fwd.y * 0.44 - right.y * 0.14 - up.y * 0.08,
                     gp.pos.z + fwd.z * 0.44 - right.z * 0.14 - up.z * 0.08)
                 OPS.spawnGlowstick(self, sp, tonumber(f[18]) or 0, tonumber(f[19]) or 3, tonumber(f[20]) or 0, gp.yaw)
+            end
+        end
+        if #f >= 24 then
+            local pSeq = math.floor(tonumber(f[24]) or 0)
+            if pSeq ~= (gp.lastPickupSeq or 0) then
+                gp.lastPickupSeq = pSeq
+                CoopMod.pickupFor(self, guestSlot, gp.pos.x, gp.pos.y, gp.pos.z, gp.yaw, true)
             end
         end
     elseif tag == "S|" and self.netRole == "guest" then
@@ -2245,7 +2253,7 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
     local PHASE = OPS.PHASE
     local dist2, floorForY = OPS.dist2, OPS.floorForY
     local flipBreaker, escapeLocksCleared = OPS.flipBreaker, OPS.escapeLocksCleared
-    local itemSelectable, loudSound = OPS.itemSelectable, OPS.loudSound
+    local loudSound = OPS.loudSound
     local sfxAt, shrinkTagged, toggleIntDoor = OPS.sfxAt, OPS.shrinkTagged, OPS.toggleIntDoor
     if self.phase ~= PHASE.play or CoopMod.isPlayerDowned(self, actorId) then
         return "", ""
@@ -2617,41 +2625,6 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
                 return "[E] TAKE SECURITY KEYCARD", "green"
             end
         end
-        for _, gp in self.glowPickups do
-            if not gp.taken and gateUnlocked(gp.gateTag) and dist2(px, pz, gp.pos.x, gp.pos.z) < 2.0 then
-                if act then
-                    gp.taken = true
-                    self.glowSticks += gp.count
-                    if actorId == 1 then OPS.triggerGrab(self) end
-                    OPS.playWorldSfx(self, "flashClick", gp.pos.x, FLOOR_H, gp.pos.z, 8, 0.65)
-                end
-                return if gp.count > 1 then "[E] TAKE GLOWSTICK PACK (x5)" else "[E] TAKE GLOWSTICK", "green"
-            end
-        end
-    end
-
-    -- 8. Puzzle Items on furniture/floor (unique 1-per-map!)
-    local bestIt: any = nil
-    local bestD = 2.0
-    for _, it in self.items do
-        if itemSelectable(self, it) and math.abs(it.pos.y - py) < 2.0 then
-            local d = dist2(px, pz, it.pos.x, it.pos.z)
-            if d < bestD then
-                bestD = d
-                bestIt = it
-            end
-        end
-    end
-    if bestIt ~= nil then
-        if act then
-            if actorId == 1 then OPS.triggerGrab(self) end
-            OPS.pickUpItemFor(self, actorId, bestIt, px, py, pz, yaw)
-        end
-        if held == 0 then
-            return "[E] TAKE " .. bestIt.name, "green"
-        else
-            return "[E] SWAP FOR " .. bestIt.name, "green"
-        end
     end
 
     -- 9. Readable Books, Ledgers & Wall Notes
@@ -2687,13 +2660,77 @@ end
 
 -- Overlays & keypad UI logic live in raid_mod.luau
 
+function CoopMod.pickupFor(self: any, actorId: number, px: number, py: number, pz: number, yaw: number, act: boolean): (string, string)
+    if self.phase ~= OPS.PHASE.play or CoopMod.isPlayerDowned(self, actorId) then
+        return "", ""
+    end
+    local dist2, floorForY, itemSelectable = OPS.dist2, OPS.floorForY, OPS.itemSelectable
+    local pfl = floorForY(py)
+    local function gateUnlocked(tag: string): boolean
+        if tag == "" then return true
+        elseif tag == "l3UtilityDoor" then return self.puz.l3UtilityOpen
+        elseif tag == "l3CageDoor" then return self.puz.l3CageOpen
+        elseif tag == "l3VentDoor" then return self.puz.l3VentOpen
+        elseif tag == "l3HatchDoor" then return self.puz.l3HatchOpen
+        end
+        return false
+    end
+    if pfl == 2 then
+        for _, gp in self.glowPickups do
+            if not gp.taken and gateUnlocked(gp.gateTag) and dist2(px, pz, gp.pos.x, gp.pos.z) < 2.0 then
+                if act then
+                    gp.taken = true
+                    self.glowSticks += gp.count
+                    if actorId == CoopMod.myId(self) then OPS.triggerGrab(self) end
+                    OPS.playWorldSfx(self, "flashClick", gp.pos.x, FLOOR_H, gp.pos.z, 8, 0.65)
+                end
+                return if gp.count > 1 then "[RMB] TAKE GLOWSTICK PACK (x5)" else "[RMB] TAKE GLOWSTICK", "green"
+            end
+        end
+    end
+    local bestIt: any = nil
+    local bestD = 2.0
+    for _, it in self.items do
+        if itemSelectable(self, it) and math.abs(it.pos.y - py) < 2.0 then
+            local d = dist2(px, pz, it.pos.x, it.pos.z)
+            if d < bestD then
+                bestD = d
+                bestIt = it
+            end
+        end
+    end
+    if bestIt ~= nil then
+        if act then
+            if actorId == CoopMod.myId(self) then OPS.triggerGrab(self) end
+            OPS.pickUpItemFor(self, actorId, bestIt, px, py, pz, yaw)
+        end
+        if OPS.getHeld(self, actorId) == 0 then
+            return "[RMB] TAKE " .. bestIt.name, "green"
+        end
+        return "[RMB] SWAP FOR " .. bestIt.name, "green"
+    end
+    return "", ""
+end
+
+function CoopMod.pickupOrPrompt(self: any, act: boolean): (string, string)
+    if self.phase ~= OPS.PHASE.play or self.downed or self.hidden then
+        return "", ""
+    end
+    local myId = CoopMod.myId(self)
+    if act and self.netRole == "guest" then
+        CoopMod.pickupSeq += 1
+        return "", ""
+    end
+    return CoopMod.pickupFor(self, myId, self.pos.x, self.pos.y, self.pos.z, self.yaw, act)
+end
+
 function CoopMod.hideOrPrompt(self: any, actorId: number, px: number, py: number, pz: number, act: boolean): (string, string)
     if (self.phase ~= OPS.PHASE.play and not LobbyMod.isActive(self)) or self.downed then
         return "", ""
     end
     if self.hidden then
         if act then OPS.doLeave(self) end
-        return "[C] LEAVE", "grey"
+        return "[E] LEAVE", "grey"
     end
     local nearHideSpot, doHide, sfxAt = OPS.nearHideSpot, OPS.doHide, OPS.sfxAt
     for i, cl in self.closets do
@@ -2715,7 +2752,7 @@ function CoopMod.hideOrPrompt(self: any, actorId: number, px: number, py: number
                 return "OCCUPIED! (SPOT TAKEN)", "red"
             end
             if act then doHide(self, i) end
-            return if cl.kind == "bench" then "[C] HIDE UNDER" else "[C] HIDE IN LOCKER", "grey"
+            return if cl.kind == "bench" then "[E] HIDE UNDER" else "[E] HIDE IN LOCKER", "grey"
         end
     end
     return "", ""
@@ -3245,7 +3282,6 @@ function CoopMod.prepareRemoteMeshes(self: any, AnimMod: any, emitGripFn: any, u
     local meshes = self.viewMeshes
     for _, rp in CoopMod.remotePlayers(self) do
         local rpSpot = if not rp.downed and rp.hidden and rp.hiddenSlot > 0 then self.closets[rp.hiddenSlot] else nil
-        if rpSpot ~= nil and rpSpot.kind ~= "bench" then continue end
         if not L3.showFloor(self, OPS.floorForY(rp.smoothPos.y), rp.smoothPos.z) then continue end
         local skId = math.clamp(math.floor(rp.skinId or 1), 1, 5)
         local sk = CoopMod.SKINS[skId] or CoopMod.SKINS[1]
@@ -3284,21 +3320,30 @@ function CoopMod.prepareRemoteMeshes(self: any, AnimMod: any, emitGripFn: any, u
             Vector.xyz(rSy, rCy, self.time):writeVec4(rp.uboStag, 16, 0)
             AnimMod.evalDyingPlayer(rBones, rp.world, rp.skin, rp.uboStag, L3.playerDying, rp.downT or 0)
         else
-            local crouchK = rp.crouchT or 0
+            local inLocker = rpSpot ~= nil and rpSpot.kind == "locker"
+            local crouchK = if inLocker then 0 else (rp.crouchT or 0)
+            local walkA = if inLocker then 0 else rp.walkAmp
             local rRootY = 0
-            if L3.playerWalk ~= nil and rp.walkAmp > 0.01 and crouchK < 0.99 then
+            if L3.playerWalk ~= nil and walkA > 0.01 and crouchK < 0.99 then
                 local _, ry = AnimMod.sampleRoot(L3.playerWalk, rp.walkT)
-                rRootY = ry * math.max(0, math.min(1, rp.walkAmp)) * (1 - crouchK)
+                rRootY = ry * math.max(0, math.min(1, walkA)) * (1 - crouchK)
             end
             rRootY = rRootY + (-0.588 - rRootY) * crouchK
-            rbx = rp.smoothPos.x - rSy * 0.12 * crouchK
-            rby = rp.smoothPos.y + rRootY
-            rbz = rp.smoothPos.z - rCy * 0.12 * crouchK
+            if inLocker and rpSpot ~= nil then
+                -- Keep remote player cleanly centered inside locker behind louver slats
+                rbx = rpSpot.pos.x + (rpSpot.ox or 0) * 0.12
+                rby = rpSpot.pos.y
+                rbz = rpSpot.pos.z + (rpSpot.oz or 0) * 0.12
+            else
+                rbx = rp.smoothPos.x - rSy * 0.12 * crouchK
+                rby = rp.smoothPos.y + rRootY
+                rbz = rp.smoothPos.z - rCy * 0.12 * crouchK
+            end
             Vector.xyz(rbx, rby, rbz):writeVec4(rp.uboStag, 0, 1.0)
             Vector.xyz(rSy, rCy, self.time):writeVec4(rp.uboStag, 16, 0)
             AnimMod.evalRemotePlayer(rBones, rp.world, rp.skin, rp.uboStag,
-                L3.playerWalk, rp.walkT, rp.smoothPitch, rp.walkAmp * (1 - crouchK), rp.walkBobPhase,
-                rp.flashRaise, rp.itemRaise, crouchK)
+                L3.playerWalk, rp.walkT, rp.smoothPitch, walkA * (1 - crouchK), rp.walkBobPhase,
+                if inLocker then 0 else rp.flashRaise, if inLocker then 0 else rp.itemRaise, crouchK)
         end
         if rp.ubo == nil then
             rp.ubo = GPUBuffer.new({size = uboSize, usage = 'uniform', data = rp.uboStag})
@@ -4461,15 +4506,18 @@ function CoopMod.populatePreviewAndTags(self: any, AnimMod: any, drawRemotes: { 
     elseif self.coopMode and (self.phase == OPS.PHASE.play or self.phase == OPS.PHASE.paused or self.phase == OPS.PHASE.dead or LobbyMod.isActive(self)) then
         for _, rp in CoopMod.remotePlayers(self) do
             local rpSpot = if not rp.downed and rp.hidden and rp.hiddenSlot > 0 then self.closets[rp.hiddenSlot] else nil
-            if rpSpot ~= nil and rpSpot.kind ~= "bench" then continue end
+            local inLocker = rpSpot ~= nil and rpSpot.kind == "locker"
             if not L3.showFloor(self, OPS.floorForY(rp.smoothPos.y), rp.smoothPos.z) then continue end
             if math.abs(rp.smoothPos.y - self.pos.y) > 2.6 then continue end
-            local crouchK = rp.crouchT or 0
-            local labelY = if rp.downed then (rp.smoothPos.y + 0.62) else (rp.smoothPos.y + 1.94 + (1.38 - 1.94) * crouchK)
-            if not OPS.segmentBlocked3D(self, eye.x, eye.y, eye.z, rp.smoothPos.x, labelY - 0.16, rp.smoothPos.z) then
+            local crouchK = if inLocker then 0 else (rp.crouchT or 0)
+            local visY = if inLocker and rpSpot ~= nil then (rpSpot.pos.y + 1.54) else ((rp.smoothPos.y + 1.94 + (1.38 - 1.94) * crouchK) - 0.16)
+            local labelY = if rp.downed then (rp.smoothPos.y + 0.62) elseif inLocker and rpSpot ~= nil then (rpSpot.pos.y + 2.05) else (rp.smoothPos.y + 1.94 + (1.38 - 1.94) * crouchK)
+            local visX = if inLocker and rpSpot ~= nil then rpSpot.pos.x else rp.smoothPos.x
+            local visZ = if inLocker and rpSpot ~= nil then rpSpot.pos.z else rp.smoothPos.z
+            if not OPS.segmentBlocked3D(self, eye.x, eye.y, eye.z, visX, visY, visZ) then
                 local nm = safePlayerName(rp.name, if rp.id == 1 then "HOST" else ("P" .. tostring(rp.id)))
                 if rp.downed then nm = "[DOWNED] " .. nm end
-                pushTag(rp.smoothPos.x, labelY, rp.smoothPos.z, nm, rp.downed == true)
+                pushTag(visX, labelY, visZ, nm, rp.downed == true)
             end
         end
     end

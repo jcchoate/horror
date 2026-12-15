@@ -36,8 +36,8 @@ local MSTATE = { patrol = 0, investigate = 1, hunt = 2, search = 3, peek = 4 }
 
 -- key codes exactly as `rive schema KeyboardInput` reports
 local KEY = {
-    a = 65, c = 67, d = 68, e = 69, f = 70, g = 71, h = 72, j = 74, l = 76, n = 78, q = 81, r = 82, s = 83, t = 84, w = 87,
-    space = 32, enter = 257, kpEnter = 335, esc = 256, bs = 259, shiftL = 340, shiftR = 344,
+    a = 65, c = 67, d = 68, e = 69, f = 70, g = 71, h = 72, j = 74, l = 76, n = 78, q = 81, r = 82, s = 83, t = 84, w = 87, x = 88,
+    space = 32, enter = 257, tab = 258, kpEnter = 335, esc = 256, bs = 259, shiftL = 340, shiftR = 344,
     up = 265, down = 264, left = 263, right = 262,
     k0 = 48, k1 = 49, k2 = 50, k3 = 51,
 }
@@ -5816,19 +5816,26 @@ local function interactOrPrompt(self: Game, act: boolean): (string, string)
     end
     if self.hidden then
         if act then doLeave(self) end
-        return "[C / E] LEAVE", "grey"
+        return "[E] LEAVE", "grey"
     end
     local handled, lMsg, lTone = COOP.tryLocalOverlay(self, act)
     if handled then
         return lMsg, lTone
     end
     local myId: number = COOP.myId(self)
-    if act and self.netRole == "guest" then
-        self.guestActSeq += 1
-        return "", ""
+    local rMsg: string, rTone: string = COOP.interactPlayer(self, myId, self.pos.x, self.pos.y, self.pos.z, self.yaw, false)
+    if rMsg ~= "" then
+        if act then
+            if self.netRole == "guest" then
+                self.guestActSeq += 1
+            else
+                COOP.interactPlayer(self, myId, self.pos.x, self.pos.y, self.pos.z, self.yaw, true)
+            end
+        end
+        return rMsg, rTone
     end
-    local rMsg: string, rTone: string = COOP.interactPlayer(self, myId, self.pos.x, self.pos.y, self.pos.z, self.yaw, act)
-    return rMsg, rTone
+    local hMsg: string, hTone: string = COOP.hideOrPrompt(self, myId, self.pos.x, self.pos.y, self.pos.z, act)
+    return hMsg, hTone
 end
 
 local function interact(self: Game)
@@ -6246,7 +6253,7 @@ UiMod.bind({
     drawTextCentered = drawTextCentered, drawTextRight = drawTextRight,
     escapeLocksCleared = escapeLocksCleared, interactOrPrompt = interactOrPrompt,
     myId = COOP.myId, netCount = COOP.netCount, countAlivePlayers = COOP.countAlivePlayers,
-    hideOrPrompt = COOP.hideOrPrompt, handleGlowstick = L3.handleGlowstickAction,
+    hideOrPrompt = COOP.hideOrPrompt, pickupOrPrompt = COOP.pickupOrPrompt, handleGlowstick = L3.handleGlowstickAction,
     skinNames = COOP.SKIN_NAMES, remotePlayers = COOP.remotePlayers, sanitizeName = COOP.sanitizeName,
     keyToChar = keyToChar, keyToNameChar = keyToNameChar,
     setNetCmd = setNetCmd,
@@ -6270,11 +6277,16 @@ function L3.advance(self: any, seconds: number): boolean
         COOP.stepRunStats(self, dt)
         COOP.stepOverlays(self, dt)
         L3.applyPointerLockLook(self)
+        if (L3.suppressT or 0) > 0 then
+            L3.suppressT = math.max(0, L3.suppressT - dt)
+            if L3.suppressT == 0 then self.suppressLeftClick = false end
+        end
         local rc = self.vmRightClick
         if rc ~= nil and rc.value ~= self.lastRightClick then
             self.lastRightClick = rc.value
             self.suppressLeftClick = true
-            L3.handleGlowstickAction(self)
+            L3.suppressT = 0.12
+            COOP.pickupOrPrompt(self, true)
         end
         updatePlayer(self, dt)
         if self.netRole ~= "guest" then
@@ -6348,11 +6360,16 @@ function L3.advance(self: any, seconds: number): boolean
         self.wonT += dt
     elseif self.phase == PHASE.menu and COOP.inLobby(self) then
         L3.applyPointerLockLook(self)
+        if (L3.suppressT or 0) > 0 then
+            L3.suppressT = math.max(0, L3.suppressT - dt)
+            if L3.suppressT == 0 then self.suppressLeftClick = false end
+        end
         local rc = self.vmRightClick
         if rc ~= nil and rc.value ~= self.lastRightClick then
             self.lastRightClick = rc.value
             self.suppressLeftClick = true
-            L3.handleGlowstickAction(self)
+            L3.suppressT = 0.12
+            COOP.pickupOrPrompt(self, true)
         end
         updatePlayer(self, dt)
         COOP.Lobby.step(self, dt)
@@ -6502,8 +6519,8 @@ function L3.keyboardEvent(self: any, event: KeyboardEvent): boolean
         elseif not COOP.triggerToolAction(self) then
             interact(self)
         end
-    elseif key == KEY.c then
-        COOP.hideOrPrompt(self, COOP.myId(self), self.pos.x, self.pos.y, self.pos.z, true)
+    elseif key == KEY.x then
+        COOP.pickupOrPrompt(self, true)
     elseif key == KEY.g then
         if not self.hidden then
             dropHeldItem(self, false)

@@ -318,7 +318,7 @@ end
 function LobbyMod.aimTarget(self: any, maxD: number?): (string, string, string)
     if not LobbyMod.isActive(self) then return "", "", "" end
     if self.hidden then
-        return "locker", "[E / C / CLICK] LEAVE", "grey"
+        return "locker", "[E / CLICK] LEAVE", "grey"
     end
     local limit: number = maxD or 3.6
     local fwd = OPS.camBasis(self.yaw, self.pitch)
@@ -352,7 +352,7 @@ function LobbyMod.aimTarget(self: any, maxD: number?): (string, string, string)
     elseif bestId == "pc" then
         return bestId, "[E / CLICK] PING TERMINAL", "green"
     elseif bestId == "locker" then
-        return bestId, "[E / C] TEST LOCKER", "green"
+        return bestId, "[E / CLICK] TEST LOCKER", "green"
     elseif bestId == "door" then
         local ready = self.netRole == "host" and (self.netStatus == "connected" or self.devMode)
         if ready then
