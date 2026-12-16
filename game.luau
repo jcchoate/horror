@@ -2956,36 +2956,6 @@ local function addWorldItems(self: any, eye: Vec3, fwd: Vec3, right: Vec3, up: V
                 end
             end
         end
-        local gpM, gsM = meshes["glowPack"], meshes["item10"]
-        for i, gp in self.glowPickups do
-            if not gp.taken and inView(gp.pos.x, gp.pos.y, gp.pos.z, 18.0) then
-                local m: LocalMesh? = nil
-                if gp.count > 1 then m = gpM else m = gsM end
-                if m ~= nil then
-                    local ang = i * 1.15 + 0.4
-                    local ca, sa = math.cos(ang), math.sin(ang)
-                    emitWorldMesh(self, m, gp.pos.x, gp.pos.y, gp.pos.z,
-                        ca, 0, -sa,  0, 1, 0,  sa, 0, ca, 2.4)
-                end
-            end
-        end
-        for _, lg in self.liveGlows do
-            if lg.life > 0 and inView(lg.pos.x, lg.pos.y, lg.pos.z, 22.0) then
-                if gsM ~= nil then
-                    local ca, sa = math.cos(lg.rot.y), math.sin(lg.rot.y)
-                    local cb, sb = math.cos(lg.rot.x), math.sin(lg.rot.x)
-                    emitWorldMesh(self, gsM, lg.pos.x, lg.pos.y, lg.pos.z,
-                        ca, 0, -sa,  sa * sb, cb, ca * sb,  sa * cb, -sb, ca * cb, 2.2)
-                end
-                local intensity = clampN(lg.life / 2.5, 0.15, 1.0)
-                local halo: Box = {
-                    x = lg.pos.x, y = lg.pos.y + 0.02, z = lg.pos.z,
-                    sx = 0.09, sy = 0.09, sz = 0.09, mat = MAT.glow, flag = intensity,
-                    collide = false, tag = "", floor = 3,
-                }
-                addBoxFaces(self, halo, eye, fwd, right, up, w, h, focal, false, 1)
-            end
-        end
         -- Level 3 Door Lock Hardware
         local cp = cfg.l3CagePos
         if not self.puz.l3CageOpen and inView(cp.x, FLOOR_H + 1.15, cp.z, 18.0) then
@@ -3017,6 +2987,43 @@ local function addWorldItems(self: any, eye: Vec3, fwd: Vec3, right: Vec3, up: V
             if sf ~= nil then
                 emitWorldMesh(self, sf, hp.x + 0.14, FLOOR_H + 1.25, hp.z, 0,0,1, 0,1,0, 1,0,0, 0.9)
             end
+        end
+    end
+
+    -- Glowstick Pickups & Thrown Live Glowsticks (all floors + Staging Lobby)
+    local gpM, gsM = meshes["glowPack"], meshes["item10"]
+    for i, gp in self.glowPickups do
+        if not gp.taken then
+            local gpFl = if HospMod.isHospZ(self, gp.pos.z) and floorForY(gp.pos.y) == 2 then 4
+                elseif floorForY(gp.pos.y) == 2 and COOP.isL3Z(self, gp.pos.z) then 3
+                else floorForY(gp.pos.y)
+            if L3.showFloor(self, gpFl, gp.pos.z) and inView(gp.pos.x, gp.pos.y, gp.pos.z, 18.0) then
+                local m: LocalMesh? = nil
+                if gp.count > 1 then m = gpM else m = gsM end
+                if m ~= nil then
+                    local ang = i * 1.15 + 0.4
+                    local ca, sa = math.cos(ang), math.sin(ang)
+                    emitWorldMesh(self, m, gp.pos.x, gp.pos.y, gp.pos.z,
+                        ca, 0, -sa,  0, 1, 0,  sa, 0, ca, 2.4)
+                end
+            end
+        end
+    end
+    for _, lg in self.liveGlows do
+        if lg.life > 0 and inView(lg.pos.x, lg.pos.y, lg.pos.z, 22.0) then
+            if gsM ~= nil then
+                local ca, sa = math.cos(lg.rot.y), math.sin(lg.rot.y)
+                local cb, sb = math.cos(lg.rot.x), math.sin(lg.rot.x)
+                emitWorldMesh(self, gsM, lg.pos.x, lg.pos.y, lg.pos.z,
+                    ca, 0, -sa,  sa * sb, cb, ca * sb,  sa * cb, -sb, ca * cb, 2.2)
+            end
+            local intensity = clampN(lg.life / 2.5, 0.15, 1.0)
+            local halo: Box = {
+                x = lg.pos.x, y = lg.pos.y + 0.02, z = lg.pos.z,
+                sx = 0.09, sy = 0.09, sz = 0.09, mat = MAT.glow, flag = intensity,
+                collide = false, tag = "", floor = 1,
+            }
+            addBoxFaces(self, halo, eye, fwd, right, up, w, h, focal, false, 1)
         end
     end
     COOP.emitWorldExtras(self, eye, inView, emitWorldMesh)
@@ -3062,7 +3069,8 @@ end
 local function addViewModel(self: any, eye: Vec3, fwd: Vec3, right: Vec3, up: Vec3, yaw: number)
     local hiddenSpot = if self.hidden and self.hiddenSlot > 0 then self.closets[self.hiddenSlot] else nil
     local benchHide = hiddenSpot ~= nil and hiddenSpot.kind == "bench"
-    if (self.phase ~= PHASE.play and self.phase ~= PHASE.paused) or (self.hidden and not benchHide) then
+    local inWorld = self.phase == PHASE.play or self.phase == PHASE.paused or COOP.inLobby(self)
+    if not inWorld or (self.hidden and not benchHide) then
         return
     end
     local meshes = self.viewMeshes
