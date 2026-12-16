@@ -920,32 +920,35 @@ function UiMod.drawMenu(self: any, renderer: Renderer)
         return
     end
 
-    local t = self.time * 0.06
-    local savePos = self.pos
-    local saveYaw, savePitch, saveFlash, saveHidden = self.yaw, self.pitch, self.flashOn, self.hidden
     local isChar = self.menuSub == "character"
-    if isChar then
-        self.pos = v3(4.6, 1.02, 10.8)
-        self.yaw = 0.14
-        self.pitch = -0.06
-        self.flashOn = true
-    else
-        self.pos = v3(22.5 + math.cos(t) * 12, 2.2, 15 + math.sin(t) * 8)
-        self.yaw = math.atan2(22.5 - self.pos.x, 15 - self.pos.z)
-        self.pitch = -0.25
-        self.flashOn = false
-    end
-    self.hidden = false
-    drawScene(self, renderer)
-    self.pos, self.yaw, self.pitch, self.flashOn, self.hidden = savePos, saveYaw, savePitch, saveFlash, saveHidden
-    if isChar then
-        drawFloatingNames(self, renderer)
+    local use3dBg = isChar or (self.menuSub == "main" and self.lobbySub == "root")
+    if use3dBg then
+        local t = self.time * 0.06
+        local savePos = self.pos
+        local saveYaw, savePitch, saveFlash, saveHidden = self.yaw, self.pitch, self.flashOn, self.hidden
+        if isChar then
+            self.pos = v3(4.6, 1.02, 10.8)
+            self.yaw = 0.14
+            self.pitch = -0.06
+            self.flashOn = true
+        else
+            self.pos = v3(22.5 + math.cos(t) * 12, 2.2, 15 + math.sin(t) * 8)
+            self.yaw = math.atan2(22.5 - self.pos.x, 15 - self.pos.z)
+            self.pitch = -0.25
+            self.flashOn = false
+        end
+        self.hidden = false
+        drawScene(self, renderer)
+        self.pos, self.yaw, self.pitch, self.flashOn, self.hidden = savePos, saveYaw, savePitch, saveFlash, saveHidden
+        if isChar then
+            drawFloatingNames(self, renderer)
+        end
     end
 
     local w, h = self.size.x, self.size.y
     renderer:save()
     rect(self.blackRect, 0, 0, w, h)
-    renderer:modulateOpacity(if isChar then 0.12 else 0.65)
+    renderer:modulateOpacity(if not use3dBg then 0.96 elseif isChar then 0.12 else 0.65)
     renderer:drawPath(self.blackRect, self.overlay)
     renderer:restore()
     if isChar then
@@ -1445,7 +1448,6 @@ function UiMod.handleMenuClick(self: any, x: number, y: number)
         if chosen ~= nil and chosen.code ~= nil then
             coop.lanMode = true
             self.lobbySub = "join"; self.coopMode = true; self.netRole = "guest"; self.joinInput = chosen.code; self.menuHoverId = ""
-            OPS.rebuildMaze(self, true)
             OPS.setNetCmd(self, "lanjoin:" .. chosen.code, chosen.code)
         end
     elseif id == "mp_back" then
@@ -1459,7 +1461,7 @@ function UiMod.handleMenuClick(self: any, x: number, y: number)
     elseif id == "join" then
         if coop ~= nil then coop.lanMode = false end
         self.lobbySub = "join"; self.coopMode = true; self.netRole = "guest"; self.joinInput = ""; self.menuHoverId = ""
-        OPS.rebuildMaze(self, true); OPS.setNetCmd(self, "leave", "")
+        OPS.setNetCmd(self, "leave", "")
     elseif id == "look_toggle" and coop ~= nil and coop.Lobby ~= nil then
         coop.Lobby.lookLock = not coop.Lobby.lookLock
         self.menuHoverId = ""
@@ -1475,7 +1477,10 @@ function UiMod.handleMenuClick(self: any, x: number, y: number)
         if coop ~= nil and coop.Lobby ~= nil then coop.Lobby.leaveLobby(self) end
         if coop ~= nil then coop.lanMode = false end
         self.lobbySub = "root"; self.coopMode = false; self.netRole = ""; self.menuHoverId = ""
-        OPS.setNetCmd(self, "leave", ""); OPS.rebuildMaze(self, false)
+        OPS.setNetCmd(self, "leave", "")
+        if self.builtMapPreset == -1 or self.builtCoopMap then
+            OPS.rebuildMaze(self, false)
+        end
     end
 end
 

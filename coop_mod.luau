@@ -1621,18 +1621,19 @@ function CoopMod.applyIncoming(self: any, raw: string)
         local prevPhase = self.phase
         self.checkpointLevel = math.floor(tonumber(h[2]) or 1)
         self.cpDoorOpen = (tonumber(h[3]) or 0) > 0.5
+        local startedPlay = newPhase == PHASE.play and (prevPhase == PHASE.menu or prevPhase == PHASE.dead or prevPhase == PHASE.won)
         if newPhase == PHASE.menu and LobbyMod.isActive(self) then
             self.mapPreset = netPreset
             self.coopMode = true
             LobbyMod.ensureEntered(self)
-        elseif not self.coopMode or netPreset ~= (self.builtMapPreset or 1) then
+        elseif not startedPlay and (not self.coopMode or netPreset ~= (self.builtMapPreset or 1)) then
             self.mapPreset = netPreset
             self.coopMode = true
             OPS.rebuildMaze(self, true)
         else
             self.mapPreset = netPreset
+            self.coopMode = true
         end
-        local startedPlay = newPhase == PHASE.play and (prevPhase == PHASE.menu or prevPhase == PHASE.dead or prevPhase == PHASE.won)
         if startedPlay then
             LobbyMod.leaveLobby(self)
             OPS.resetGame(self, prevPhase == PHASE.dead)
@@ -3367,7 +3368,7 @@ function CoopMod.prepareRemoteMeshes(self: any, AnimMod: any, emitGripFn: any, u
         local rpSpot = if not rp.downed and rp.hidden and rp.hiddenSlot > 0 then self.closets[rp.hiddenSlot] else nil
         if not L3.showFloor(self, OPS.floorForY(rp.smoothPos.y), rp.smoothPos.z) then continue end
         local skId = math.clamp(math.floor(rp.skinId or 1), 1, 5)
-        local sk = CoopMod.SKINS[skId] or CoopMod.SKINS[1]
+        local sk = CoopMod.ensureSkin(skId) or CoopMod.SKINS[1]
         local rBones = if sk ~= nil and sk.bones ~= nil then sk.bones else self.playerBones
         local rImg: any = if sk ~= nil and sk.img ~= nil then sk.img else self.playerImg
         local rVBuf = if sk ~= nil and sk.fullVBuf ~= nil then sk.fullVBuf else self.partnerVBuf
@@ -4457,10 +4458,52 @@ local function safeIdxCount(sz: number): number
     return c
 end
 
+local SKIN_LOADER: { context: Context?, loadSkel: ((buffer) -> any)? }? = nil
+
+function CoopMod.ensureSkin(sid: number): any?
+    local id = math.clamp(math.floor(sid), 1, #CoopMod.SKIN_NAMES)
+    if CoopMod.SKINS[id] ~= nil then
+        return CoopMod.SKINS[id]
+    end
+    local ldr = SKIN_LOADER
+    if id <= 1 or ldr == nil then
+        return CoopMod.SKINS[1]
+    end
+    local ctx = ldr.context
+    local loadSkelFn = ldr.loadSkel
+    if ctx == nil or loadSkelFn == nil then
+        return CoopMod.SKINS[1]
+    end
+    local pre = "skin" .. tostring(id)
+    local sv = ctx:blob(pre .. "Verts")
+    local ssk = ctx:blob(pre .. "Skel")
+    local sbi = ctx:blob(pre .. "BodyIdx")
+    local sai = ctx:blob(pre .. "ArmsIdx")
+    local sfi = ctx:blob(pre .. "FullIdx")
+    local simg = ctx:image(pre .. "Albedo")
+    if sv ~= nil and ssk ~= nil and sbi ~= nil and sai ~= nil and sfi ~= nil and simg ~= nil then
+        local svb = GPUBuffer.new({size = sv.size, usage = 'vertex', data = sv.data, immutable = true})
+        CoopMod.SKINS[id] = {
+            id = id, name = CoopMod.SKIN_NAMES[id], bones = loadSkelFn(ssk.data),
+            bodyVBuf = svb,
+            bodyIBuf = GPUBuffer.new({size = sbi.size, usage = 'index', data = sbi.data, immutable = true}),
+            bodyIdxCount = safeIdxCount(sbi.size),
+            armsVBuf = svb,
+            armsIBuf = GPUBuffer.new({size = sai.size, usage = 'index', data = sai.data, immutable = true}),
+            armsIdxCount = safeIdxCount(sai.size),
+            fullVBuf = svb,
+            fullIBuf = GPUBuffer.new({size = sfi.size, usage = 'index', data = sfi.data, immutable = true}),
+            fullIdxCount = safeIdxCount(sfi.size),
+            img = simg,
+        }
+    end
+    return CoopMod.SKINS[id] or CoopMod.SKINS[1]
+end
+
 function CoopMod.applyLocalSkin(self: any, sid: number)
     local id = math.clamp(math.floor(sid), 1, #CoopMod.SKIN_NAMES)
     CoopMod.skinId = id
-    local sk = CoopMod.SKINS[id] or CoopMod.SKINS[1]
+    local sk = CoopMod.ensureSkin(id) or CoopMod.SKINS[1]
     if sk == nil then return end
     self.playerBones = sk.bones
     self.playerVBuf = sk.bodyVBuf
@@ -4504,6 +4547,7 @@ function CoopMod.saveLocalProfile(self: any)
 end
 
 function CoopMod.initSkins(self: any, context: any, loadSkelFn: any, pBones: any, pImg: any)
+    SKIN_LOADER = { context = context, loadSkel = loadSkelFn }
     CoopMod.SKINS[1] = {
         id = 1, name = CoopMod.SKIN_NAMES[1], bones = pBones,
         bodyVBuf = self.playerVBuf, bodyIBuf = self.playerIBuf, bodyIdxCount = self.playerIdxCount,
@@ -4511,36 +4555,11 @@ function CoopMod.initSkins(self: any, context: any, loadSkelFn: any, pBones: any
         fullVBuf = self.partnerVBuf, fullIBuf = self.partnerIBuf, fullIdxCount = self.partnerIdxCount,
         img = pImg,
     }
-    for sid = 2, #CoopMod.SKIN_NAMES do
-        local pre = "skin" .. tostring(sid)
-        local sv = context:blob(pre .. "Verts")
-        local ssk = context:blob(pre .. "Skel")
-        local sbi = context:blob(pre .. "BodyIdx")
-        local sai = context:blob(pre .. "ArmsIdx")
-        local sfi = context:blob(pre .. "FullIdx")
-        local simg = context:image(pre .. "Albedo")
-        if sv ~= nil and ssk ~= nil and sbi ~= nil and sai ~= nil and sfi ~= nil and simg ~= nil then
-            local svb = GPUBuffer.new({size = sv.size, usage = 'vertex', data = sv.data, immutable = true})
-            CoopMod.SKINS[sid] = {
-                id = sid, name = CoopMod.SKIN_NAMES[sid], bones = loadSkelFn(ssk.data),
-                bodyVBuf = svb,
-                bodyIBuf = GPUBuffer.new({size = sbi.size, usage = 'index', data = sbi.data, immutable = true}),
-                bodyIdxCount = safeIdxCount(sbi.size),
-                armsVBuf = svb,
-                armsIBuf = GPUBuffer.new({size = sai.size, usage = 'index', data = sai.data, immutable = true}),
-                armsIdxCount = safeIdxCount(sai.size),
-                fullVBuf = svb,
-                fullIBuf = GPUBuffer.new({size = sfi.size, usage = 'index', data = sfi.data, immutable = true}),
-                fullIdxCount = safeIdxCount(sfi.size),
-                img = simg,
-            }
-        end
-    end
     CoopMod.applyLocalSkin(self, CoopMod.skinId or 1)
 end
 
 function CoopMod.getSkinAsset(_self: any, sid: number): any?
-    local sk = CoopMod.SKINS[sid] or CoopMod.SKINS[1]
+    local sk = CoopMod.ensureSkin(sid) or CoopMod.SKINS[1]
     if sk == nil then
         return nil
     end
@@ -4580,7 +4599,7 @@ function CoopMod.populatePreviewAndTags(self: any, AnimMod: any, drawRemotes: { 
     local L3 = OPS.L3
     local isCharPreview = self.phase == OPS.PHASE.menu and self.menuSub == "character"
     if isCharPreview and self.pipeP ~= nil and self.wraithLayout ~= nil and self.wraithSampler ~= nil then
-        local sk = CoopMod.SKINS[CoopMod.skinId] or CoopMod.SKINS[1]
+        local sk = CoopMod.ensureSkin(CoopMod.skinId) or CoopMod.SKINS[1]
         if sk ~= nil and sk.fullVBuf ~= nil and sk.fullIBuf ~= nil and sk.fullIdxCount > 0 and sk.img.width > 0 then
             if PREVIEW_STATE.stag == nil then
                 PREVIEW_STATE.stag = buffer.create(uboSize)

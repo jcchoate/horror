@@ -112,27 +112,27 @@
     </ViewModel>
 
     <FontAsset file="assets/VT323-Regular.ttf" name="vt323" id="0:60"/>
-    <AudioAsset file="assets/sfx/backroomsHum.wav" name="backroomsHum" id="0:90"/>
-    <AudioAsset file="assets/sfx/monStepPatrol.wav" name="monStepPatrol" id="0:91"/>
-    <AudioAsset file="assets/sfx/monStepFast.wav" name="monStepFast" id="0:92"/>
-    <AudioAsset file="assets/sfx/monBreath.wav" name="monBreath" id="0:93"/>
-    <AudioAsset file="assets/sfx/heartbeat.wav" name="heartbeat" id="0:94"/>
-    <AudioAsset file="assets/sfx/sprintNoise.wav" name="sprintNoise" id="0:95"/>
-    <AudioAsset file="assets/sfx/huntCue.wav" name="huntCue" id="0:96"/>
-    <AudioAsset file="assets/sfx/breakerClunk.wav" name="breakerClunk" id="0:97"/>
-    <AudioAsset file="assets/sfx/splash.wav" name="splash" id="0:98"/>
-    <AudioAsset file="assets/sfx/crunch.wav" name="crunch" id="0:99"/>
-    <AudioAsset file="assets/sfx/exitBuzzer.wav" name="exitBuzzer" id="0:100"/>
-    <AudioAsset file="assets/sfx/jumpscare.wav" name="jumpscare" id="0:101"/>
-    <AudioAsset file="assets/sfx/flashClick.wav" name="flashClick" id="0:102"/>
-    <AudioAsset file="assets/sfx/tensionDrone.wav" name="tensionDrone" id="0:103"/>
-    <AudioAsset file="assets/sfx/ambientCreep.wav" name="ambientCreep" id="0:104"/>
-    <AudioAsset file="assets/sfx/playerBreath.wav" name="playerBreath" id="0:105"/>
-    <AudioAsset file="assets/sfx/monPatrol.wav" name="monPatrol" id="0:106"/>
-    <AudioAsset file="assets/sfx/waterWade.wav" name="waterWade" id="0:107"/>
-    <AudioAsset file="assets/sfx/monWade.wav" name="monWade" id="0:108"/>
-    <AudioAsset file="assets/sfx/waterStep.wav" name="waterStep" id="0:109"/>
-    <AudioAsset file="assets/sfx/titlePiano.wav" name="titlePiano" id="0:235"/>
+    <AudioAsset file="assets/sfx/backroomsHum.mp3" name="backroomsHum" id="0:90"/>
+    <AudioAsset file="assets/sfx/monStepPatrol.mp3" name="monStepPatrol" id="0:91"/>
+    <AudioAsset file="assets/sfx/monStepFast.mp3" name="monStepFast" id="0:92"/>
+    <AudioAsset file="assets/sfx/monBreath.mp3" name="monBreath" id="0:93"/>
+    <AudioAsset file="assets/sfx/heartbeat.mp3" name="heartbeat" id="0:94"/>
+    <AudioAsset file="assets/sfx/sprintNoise.mp3" name="sprintNoise" id="0:95"/>
+    <AudioAsset file="assets/sfx/huntCue.mp3" name="huntCue" id="0:96"/>
+    <AudioAsset file="assets/sfx/breakerClunk.mp3" name="breakerClunk" id="0:97"/>
+    <AudioAsset file="assets/sfx/splash.mp3" name="splash" id="0:98"/>
+    <AudioAsset file="assets/sfx/crunch.mp3" name="crunch" id="0:99"/>
+    <AudioAsset file="assets/sfx/exitBuzzer.mp3" name="exitBuzzer" id="0:100"/>
+    <AudioAsset file="assets/sfx/jumpscare.mp3" name="jumpscare" id="0:101"/>
+    <AudioAsset file="assets/sfx/flashClick.mp3" name="flashClick" id="0:102"/>
+    <AudioAsset file="assets/sfx/tensionDrone.mp3" name="tensionDrone" id="0:103"/>
+    <AudioAsset file="assets/sfx/ambientCreep.mp3" name="ambientCreep" id="0:104"/>
+    <AudioAsset file="assets/sfx/playerBreath.mp3" name="playerBreath" id="0:105"/>
+    <AudioAsset file="assets/sfx/monPatrol.mp3" name="monPatrol" id="0:106"/>
+    <AudioAsset file="assets/sfx/waterWade.mp3" name="waterWade" id="0:107"/>
+    <AudioAsset file="assets/sfx/monWade.mp3" name="monWade" id="0:108"/>
+    <AudioAsset file="assets/sfx/waterStep.mp3" name="waterStep" id="0:109"/>
+    <AudioAsset file="assets/sfx/titlePiano.mp3" name="titlePiano" id="0:235"/>
     <ImageAsset file="assets/wraith_albedo.jpg" format="jpeg" name="wraithAlbedo" id="0:110"/>
     <BlobAsset file="assets/wraith_verts.bin" name="wraithVerts" id="0:111"/>
     <BlobAsset file="assets/wraith_idx.bin" name="wraithIdx" id="0:112"/>
@@ -181,11 +181,11 @@
     <ImageAsset file="assets/puddle_normal.jpg" format="jpeg" name="puddleNormal" id="0:202"/>
     <ImageAsset file="assets/puddle_rough.jpg" format="jpeg" name="puddleRough" id="0:203"/>
     <BlobAsset file="assets/computer_mesh.bin" name="computerMesh" id="0:234"/>
-    <ImageAsset file="assets/docf_albedo.png" format="png" name="docfAlbedo" id="0:240"/>
+    <ImageAsset file="assets/docf_albedo.jpg" format="jpeg" name="docfAlbedo" id="0:240"/>
     <BlobAsset file="assets/docf_verts.bin" name="docfVerts" id="0:241"/>
     <BlobAsset file="assets/docf_idx.bin" name="docfIdx" id="0:242"/>
     <BlobAsset file="assets/docf_skel.bin" name="docfSkel" id="0:243"/>
-    <ImageAsset file="assets/docm_albedo.png" format="png" name="docmAlbedo" id="0:244"/>
+    <ImageAsset file="assets/docm_albedo.jpg" format="jpeg" name="docmAlbedo" id="0:244"/>
     <BlobAsset file="assets/docm_verts.bin" name="docmVerts" id="0:245"/>
     <BlobAsset file="assets/docm_idx.bin" name="docmIdx" id="0:246"/>
     <BlobAsset file="assets/docm_skel.bin" name="docmSkel" id="0:247"/>

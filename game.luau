@@ -586,6 +586,7 @@ type Game = {
     activeMonHospKind: number?, hospStaticUbos: { any }?,
     activeMonFrozen: boolean?, activeMonBayWait: boolean?, activeMonSpeed: number?,
     docMonsters: { any }?, zombieWalk: AnimClip?, zombieRun: AnimClip?, zombieCrawl: AnimClip?,
+    loadWraithSkelFn: ((data: buffer) -> (any, any, any))?,
     waypoints4: { Vec3 }?, guestCureFireSeq: number?,
 
     -- protocol hooks
@@ -765,12 +766,32 @@ end
 -- text helpers (VT323: an 8x16 pixel terminal face)
 -- ---------------------------------------------------------------------------
 
+local TEXT_CACHE: { [string]: Text } = {}
+local TEXT_CACHE_N = 0
+local TEXT_CACHE_FONT: any = nil
+
 local function makeText(self: Game, text: string, size: number, color: Color): Text
-    local t = Text.new()
     local f = self.font
+    if f ~= TEXT_CACHE_FONT then
+        TEXT_CACHE = {}
+        TEXT_CACHE_N = 0
+        TEXT_CACHE_FONT = f
+    end
+    local key = text .. "\0" .. tostring(size) .. "\0" .. tostring(color)
+    local cached = TEXT_CACHE[key]
+    if cached ~= nil then
+        return cached
+    end
+    local t = Text.new()
     if f ~= nil then
         t:append(text, { font = f, size = size, paint = Paint.with({ color = color, style = 'fill' }) })
     end
+    if TEXT_CACHE_N > 240 then
+        TEXT_CACHE = {}
+        TEXT_CACHE_N = 0
+    end
+    TEXT_CACHE[key] = t
+    TEXT_CACHE_N += 1
     return t
 end
 
@@ -957,8 +978,8 @@ function L3.showFloor(self: Game, fl: number, bz: number): boolean
     local splitZ = self.cfg.f2SplitZ
     local stairX = self.cfg.stairZoneXMin - 4.3
     local hospNear = self.cfg.l3ExitPos ~= nil and self.pos.z >= (self.cfg.l3ExitPos.z - 16.0)
-    if self.phase ~= PHASE.play then
-        return fl <= 2 or (fl == 3 and bz < splitZ + 17.0)
+    if self.phase == PHASE.menu then
+        return fl == 0 or fl == 1
     end
     if hospNear and floorForY(self.pos.y) == 2 then
         return fl == 4 or ((fl == 3 or fl == 2) and bz >= self.cfg.l3ExitPos.z - 22.0)
@@ -3171,6 +3192,8 @@ end
 -- render the whole 3D scene through the GPU pipeline: upload the world-space
 -- quads + the camera uniform, run one render pass (the hardware depth buffer
 -- resolves all the ordering), and composite the canvas over the artboard
+local ensureDocAssets: (self: any) -> ()
+
 local function drawScene(self: any, renderer: Renderer)
     local canvas, depthView = self.canvas, self.depthView
     local pipeO, pipeE = self.pipeO, self.pipeE
@@ -3459,8 +3482,10 @@ local function drawScene(self: any, renderer: Renderer)
         addBoxFaces(self, b, eye, fwd, right, up, w, h, focal, flash, flicker)
     end
     L3.emitRotBoxes(self, eye, fwd, right, up, w, h, focal, flash, flicker)
-    addWorldItems(self, eye, fwd, right, up, w, h, focal)
-    HospMod.emitWorldExtras(self, eye, fwd, right, up, w, h, focal)
+    if not (self.phase == PHASE.menu and self.menuSub ~= "character" and not COOP.inLobby(self)) then
+        addWorldItems(self, eye, fwd, right, up, w, h, focal)
+        HospMod.emitWorldExtras(self, eye, fwd, right, up, w, h, focal)
+    end
     local usePlayerMesh = inWorld and not self.hidden
         and self.pipeP ~= nil and self.playerVBuf ~= nil and self.playerIBuf ~= nil and self.playerIdxCount > 0
     if usePlayerMesh and self.playerUbo ~= nil then
@@ -3578,6 +3603,7 @@ local function drawScene(self: any, renderer: Renderer)
                 local sy, cy = math.sin(m.headYaw), math.cos(m.headYaw)
                 local isZombie = (m.hospKind == HospMod.KIND.limper)
                 if isZombie and self.playerBones ~= nil then
+                    ensureDocAssets(self)
                     local dm = self.docMonsters
                     local fallback = COOP.getSkinAsset(self, if (m.id % 2) == 0 then 2 else 4)
                     local sk = m.limperSkin or (if dm ~= nil and #dm >= 2 then dm[(m.id % 2) + 1] elseif dm ~= nil and dm[1] ~= nil then dm[1] else fallback)
@@ -3606,6 +3632,7 @@ local function drawScene(self: any, renderer: Renderer)
                 continue
             end
             if m.hospKind == HospMod.KIND.limper and self.playerBones ~= nil then
+                ensureDocAssets(self)
                 local dm = self.docMonsters
                 local fallback = COOP.getSkinAsset(self, if (m.id % 2) == 0 then 2 else 4)
                 local sk = m.limperSkin or (if dm ~= nil and #dm >= 2 then dm[(m.id % 2) + 1] elseif dm ~= nil and dm[1] ~= nil then dm[1] else fallback)
@@ -3791,6 +3818,41 @@ end
 -- ---------------------------------------------------------------------------
 -- construction + reset
 -- ---------------------------------------------------------------------------
+
+function ensureDocAssets(self: any)
+    if self.docMonsters ~= nil then
+        return
+    end
+    local ctx = self.context
+    local skelFn = self.loadWraithSkelFn
+    self.docMonsters = {}
+    if ctx == nil or skelFn == nil then
+        return
+    end
+    for di, pre in { "docf", "docm" } do
+        local dv = ctx:blob(pre .. "Verts")
+        local dsk = ctx:blob(pre .. "Skel")
+        local dfi = ctx:blob(pre .. "Idx")
+        local dimg = ctx:image(pre .. "Albedo")
+        if dv ~= nil and dsk ~= nil and dfi ~= nil and dimg ~= nil then
+            local cnt = math.floor(dfi.size / 2)
+            if (cnt % 3) ~= 0 then cnt -= (cnt % 3) end
+            self.docMonsters[di] = {
+                vBuf = GPUBuffer.new({size = dv.size, usage = 'vertex', data = dv.data, immutable = true}),
+                fullIBuf = GPUBuffer.new({size = dfi.size, usage = 'index', data = dfi.data, immutable = true}),
+                fullIdxCount = cnt,
+                bones = skelFn(dsk.data),
+                img = dimg,
+            }
+        end
+    end
+    local zw = ctx:blob("zombieWalk")
+    if zw ~= nil then self.zombieWalk = Anim.loadClip(zw.data) end
+    local zr = ctx:blob("zombieRun")
+    if zr ~= nil then self.zombieRun = Anim.loadClip(zr.data) end
+    local zc = ctx:blob("zombieCrawl")
+    if zc ~= nil then self.zombieCrawl = Anim.loadClip(zc.data) end
+end
 
 -- ---------------------------------------------------------------------------
 -- the GPU scene: the canvas, the real hardware depth buffer, the vertex
@@ -4162,30 +4224,7 @@ local function buildGpu(self: any, context: Context): boolean
                 end
             end
             CoopMod.initSkins(self, context, loadWraithSkel, pBones, pImg)
-            self.docMonsters = {}
-            for di, pre in { "docf", "docm" } do
-                local dv = context:blob(pre .. "Verts")
-                local dsk = context:blob(pre .. "Skel")
-                local dfi = context:blob(pre .. "Idx")
-                local dimg = context:image(pre .. "Albedo")
-                if dv ~= nil and dsk ~= nil and dfi ~= nil and dimg ~= nil then
-                    local cnt = math.floor(dfi.size / 2)
-                    if (cnt % 3) ~= 0 then cnt -= (cnt % 3) end
-                    self.docMonsters[di] = {
-                        vBuf = GPUBuffer.new({size = dv.size, usage = 'vertex', data = dv.data, immutable = true}),
-                        fullIBuf = GPUBuffer.new({size = dfi.size, usage = 'index', data = dfi.data, immutable = true}),
-                        fullIdxCount = cnt,
-                        bones = loadWraithSkel(dsk.data),
-                        img = dimg,
-                    }
-                end
-            end
-            local zw = context:blob("zombieWalk")
-            if zw ~= nil then self.zombieWalk = Anim.loadClip(zw.data) end
-            local zr = context:blob("zombieRun")
-            if zr ~= nil then self.zombieRun = Anim.loadClip(zr.data) end
-            local zc = context:blob("zombieCrawl")
-            if zc ~= nil then self.zombieCrawl = Anim.loadClip(zc.data) end
+            self.loadWraithSkelFn = loadWraithSkel
         end
     end
     local compBlob = context:blob("computerMesh")
@@ -4310,7 +4349,7 @@ local function newGame(): Game
     vbufCCTV = nil, pipeCCTV = nil, cctvUboBG = nil, cctvImgBG = nil,
     cctvTargets = nil, dummyView = nil,
     activeMonHospKind = 0, hospStaticUbos = nil,
-    docMonsters = nil, zombieWalk = nil, zombieRun = nil, zombieCrawl = nil,
+    docMonsters = nil, zombieWalk = nil, zombieRun = nil, zombieCrawl = nil, loadWraithSkelFn = nil,
     waypoints4 = {}, guestCureFireSeq = 0,
     }
 end
