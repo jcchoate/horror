@@ -6860,7 +6860,6 @@ UiMod.bind({
     setNetCmd = setNetCmd,
     genRoomCode = COOP.genRoomCode, rebuildMaze = COOP.rebuildMaze, resetGame = resetGame,
     sendHostSnapshot = COOP.sendHostSnapshot, resumeGame = L3.resumeGame, stopAll = stopAll,
-    devSkip = function(s: Game, target: number) L3.devSkip(s, target) end,
 })
 
 function L3.advance(self: any, seconds: number): boolean
@@ -7005,114 +7004,6 @@ function L3.resize(self: Game, size: Vector, scale: number)
     end
 end
 
-local function devSkipNumKey(key: number): number?
-    if key >= KEY.k1 and key <= KEY.k7 then
-        return key - KEY.k1 + 1
-    elseif key >= KEY.kp1 and key <= KEY.kp7 then
-        return key - KEY.kp1 + 1
-    end
-    return nil
-end
-
-local function devSkipApply(self: Game, targetFloor: number)
-    resetGame(self, false)
-    if targetFloor <= 1 then
-        return
-    end
-    L3.applyLevelUnlocks(self, math.min(targetFloor, 4), true)
-    local cfg = self.cfg
-    if targetFloor == 2 then
-        self.pos = v3(cfg.stairX, 0, cfg.stairZLo + cfg.stairDir * 0.4)
-        self.yaw = if cfg.stairDir < 0 then math.pi else 0
-        self.pitch = 0
-        self.flashOn = true
-        self.flashRaise = 1
-        return
-    elseif targetFloor == 4 then
-        local z0 = cfg.hospZ0 or (cfg.l3ExitWinZ + 5.0)
-        self.pos = v3(28.5, FLOOR_H, z0 + 1.8)
-        self.yaw = 0
-        self.pitch = 0
-        self.flashOn = true
-        self.flashRaise = 1
-        return
-    elseif targetFloor == 5 then
-        local z0 = cfg.hospZ0 or (cfg.l3ExitWinZ + 5.0)
-        if self.hosp ~= nil then
-            self.hosp.vaultCards = self.hosp.vaultNeedCards
-            self.hosp.vaultCodeVerified = true
-            self.hosp.vaultOpen = true
-            shrinkTagged(self, "hospVaultDoor", false)
-            HospMod.onCurePickedUp(self)
-        end
-        COOP.setHeld(self, COOP.myId(self), 9)
-        self.pos = v3(19.5, FLOOR_H, z0 + 5.5)
-        self.yaw = 0
-        self.pitch = 0
-        self.flashOn = true
-        self.flashRaise = 1
-        return
-    elseif targetFloor == 6 then
-        local z0 = cfg.hospZ0 or (cfg.l3ExitWinZ + 5.0)
-        self.pos = v3(28.5, FLOOR_H, z0 + 26.2)
-        self.yaw = math.pi
-        self.pitch = 0
-        self.flashOn = true
-        self.flashRaise = 1
-        return
-    elseif targetFloor == 7 then
-        if self.hosp ~= nil then
-            self.hosp.vaultCards = self.hosp.vaultNeedCards
-            self.hosp.vaultCodeVerified = true
-            self.hosp.vaultOpen = true
-            shrinkTagged(self, "hospVaultDoor", false)
-            HospMod.onCurePickedUp(self)
-            for _, bm in self.monsters do
-                bm.hospNeutralized = true
-                bm.hospDead = true
-                if bm.patrolSnd ~= nil then bm.patrolSnd:stop(0.05); bm.patrolSnd = nil end
-            end
-            self.hosp.curedDoctorSaved = true
-            self.hosp.frontDoorOpen = true
-            self.hosp.facilityCleared = true
-            shrinkTagged(self, "hospFrontExit", false)
-            local fs = self.boxes[self.hosp.frontSignBox]
-            if fs ~= nil then fs.flag = 3 end
-        end
-        COOP.setHeld(self, COOP.myId(self), 9)
-        local fx = if self.hosp ~= nil and self.hosp.frontDoorPos ~= nil then self.hosp.frontDoorPos else v3(1.8, 1.3, 13.5)
-        self.pos = v3(fx.x + 2.8, 0, fx.z)
-        self.yaw = -math.pi * 0.5
-        self.pitch = 0
-        self.flashOn = true
-        self.flashRaise = 1
-        return
-    end
-    local wp2 = self.waypoints2[1]
-    if self.monsters[1] ~= nil and wp2 ~= nil then
-        local m1 = self.monsters[1]
-        m1.pos = v3(wp2.x, wp2.y, wp2.z)
-        m1.progPos = v3(wp2.x, wp2.y, wp2.z)
-        m1.target = v3(wp2.x, wp2.y, wp2.z)
-        m1.state = MSTATE.patrol
-    end
-    self.pos = v3(cfg.escapePos.x, FLOOR_H, cfg.f2SplitZ + 0.35)
-    self.yaw = 0
-    self.pitch = 0
-    self.flashOn = true
-    self.flashRaise = 1
-end
-
-function L3.devSkip(self: Game, targetFloor: number)
-    if self.netRole == "guest" then
-        return
-    end
-    devSkipApply(self, targetFloor)
-    if self.coopMode and self.netRole == "host" then
-        COOP.sendHostSnapshot(self)
-    end
-end
-
 function L3.draw(self: Game, renderer: Renderer)
     if self.phase == PHASE.play then
         L3.drawPlay(self, renderer)
@@ -7145,11 +7036,6 @@ function L3.keyboardEvent(self: any, event: KeyboardEvent): boolean
                 self.menuHoverId = ""
             else
                 L3.resumeGame(self)
-            end
-        elseif self.pauseSub == "skips" and self.netRole ~= "guest" then
-            local target = devSkipNumKey(key)
-            if target ~= nil then
-                L3.devSkip(self, target)
             end
         elseif self.pauseSub == "main" and (key == KEY.space or key == KEY.enter or key == KEY.kpEnter) then
             L3.resumeGame(self)
@@ -7209,44 +7095,6 @@ function L3.keyboardEvent(self: any, event: KeyboardEvent): boolean
     elseif key == KEY.g then
         if not self.hidden then
             dropHeldItem(self, false)
-        end
-    elseif self.devMode and self.netRole ~= "guest" then
-        local skipNum = devSkipNumKey(key)
-        if skipNum ~= nil then
-            L3.devSkip(self, skipNum)
-        elseif key == KEY.n then
-            if not self.doorOpen then
-                L3.devSkip(self, 2)
-            elseif not self.puz.escapeOpen then
-                L3.devSkip(self, 3)
-            elseif not self.puz.l3ExitOpen then
-                L3.devSkip(self, 4)
-            else
-                L3.devSkip(self, 5)
-            end
-        elseif key == KEY.l then
-            for cli, cl in self.closets do
-                if cl.kind == "locker" and math.abs(cl.pos.y - self.pos.y) < 1.5 then
-                    doHide(self, cli)
-                    L3.stepClosetDoors(self, 10)
-                    local m1 = self.monsters[1]
-                    if m1 ~= nil then
-                        COOP.clearMonsterSurface(1)
-                        local sx, sz = COOP.lockerStandSpot(cl)
-                        m1.pos = v3(sx, cl.pos.y, sz)
-                        m1.target = v3(cl.pos.x, cl.pos.y, cl.pos.z)
-                        m1.headYaw = math.atan2(cl.pos.x - sx, cl.pos.z - sz)
-                        m1.state = MSTATE.peek
-                        m1.stateT = 0
-                        m1.listenMax = 8.0
-                        m1.watchSlot = cli
-                        m1.watchHostile = false
-                        m1.animCrawl = 0
-                        L3.syncActiveMonster(self, m1)
-                    end
-                    break
-                end
-            end
         end
     end
     return true
