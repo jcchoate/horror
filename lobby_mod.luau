@@ -11,7 +11,7 @@ LobbyMod.pcToneIdx = 0
 LobbyMod.pcScreenT = 0
 LobbyMod.toastText = ""
 LobbyMod.toastT = 0
-LobbyMod.lookLock = false
+LobbyMod.lookLock = true
 LobbyMod.dragDown = false
 LobbyMod.dragMoved = false
 LobbyMod.dragStartX = 0
@@ -211,7 +211,7 @@ function LobbyMod.enter(self: any, resetPos: boolean?)
         self.glowSticks = 3
         self.glowHolding = false
         self.heldItem = 0
-        LobbyMod.lookLock = false
+        LobbyMod.lookLock = true
         LobbyMod.dragDown = false
         LobbyMod.dragMoved = false
     end

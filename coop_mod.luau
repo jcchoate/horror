@@ -68,6 +68,7 @@ CoopMod.inLobby = LobbyMod.isActive
 CoopMod.pickupSeq = 0
 CoopMod.lanUrl = ""
 CoopMod.lanMode = false
+CoopMod.steamMode = false
 CoopMod.lanLobbies = {} :: { { code: string, name: string, players: number, map: number } }
 CoopMod.Voice = VoiceMod
 CoopMod.stepVoice = VoiceMod.step
@@ -1437,7 +1438,24 @@ function CoopMod.applyIncoming(self: any, raw: string)
     local p4 = string.sub(raw, 1, 4)
     local p7 = string.sub(raw, 1, 8)
     if p7 == "LANINFO|" then
-        CoopMod.lanUrl = string.sub(raw, 9)
+        local info = string.sub(raw, 9)
+        if info == "STEAM" then
+            CoopMod.steamMode = true
+        end
+        CoopMod.lanUrl = info
+        return
+    elseif string.sub(raw, 1, 10) == "STEAMJOIN|" then
+        local code = string.sub(raw, 11)
+        self.phase = PHASE.menu
+        self.menuSub = "main"
+        self.lobbySub = "join"
+        self.coopMode = true
+        self.netRole = "guest"
+        self.joinInput = code
+        self.netRoom = code
+        self.menuHoverId = ""
+        CoopMod.steamMode = true
+        CoopMod.lanMode = true
         return
     elseif p7 == "LANLIST|" then
         local body = string.sub(raw, 9)

@@ -601,17 +601,20 @@ function UiMod.menuButtons(self: any): { MenuBtn }
             { id = "settings",    label = "SETTINGS",    x = rsx + (rw + rGap)*3, y = by + 68, w = rw, h = 46, enabled = true, ready = false,    danger = false },
         }
     elseif self.lobbySub == "mp" then
+        local coop = OPS.COOP
+        local isSteam = coop ~= nil and coop.steamMode == true
         local bw, bh, gap = 236, 52, 22
         local sx = w * 0.5 - (bw * 3 + gap * 2) * 0.5
         local by = h * 0.56
         return {
-            { id = "host", label = "HOST ONLINE",     x = sx,                   y = by,      w = bw,  h = bh, enabled = true, ready = false, danger = false },
-            { id = "join", label = "JOIN ONLINE",     x = sx + bw + gap,        y = by,      w = bw,  h = bh, enabled = true, ready = false, danger = false },
-            { id = "lan",  label = "SAME WI-FI (LAN)",x = sx + (bw + gap) * 2,  y = by,      w = bw,  h = bh, enabled = true, ready = true,  danger = false },
-            { id = "back", label = "BACK",            x = w * 0.5 - 110,        y = by + 76, w = 220, h = 46, enabled = true, ready = false, danger = false },
+            { id = "host", label = if isSteam then "HOST STEAM LOBBY" else "HOST ONLINE", x = sx,                  y = by,      w = bw,  h = bh, enabled = true, ready = false, danger = false },
+            { id = "join", label = if isSteam then "JOIN BY CODE" else "JOIN ONLINE",     x = sx + bw + gap,       y = by,      w = bw,  h = bh, enabled = true, ready = false, danger = false },
+            { id = "lan",  label = if isSteam then "STEAM LOBBIES" else "SAME WI-FI (LAN)", x = sx + (bw + gap) * 2, y = by,    w = bw,  h = bh, enabled = true, ready = true,  danger = false },
+            { id = "back", label = "BACK",                                                x = w * 0.5 - 110,       y = by + 76, w = 220, h = 46, enabled = true, ready = false, danger = false },
         }
     elseif self.lobbySub == "lan" then
         local coop = OPS.COOP
+        local isSteam = coop ~= nil and coop.steamMode == true
         local canLan = (self.vmNetAvail ~= nil and self.vmNetAvail.value == true) or (coop ~= nil and type(coop.lanUrl) == "string" and coop.lanUrl ~= "")
         local out: { MenuBtn } = {}
         local by = h * 0.77
@@ -623,9 +626,9 @@ function UiMod.menuButtons(self: any): { MenuBtn }
                 local lbl = string.format("%s'S ROOM  (%d/4)  •  %s  —  JOIN", tostring(item.name), tonumber(item.players) or 1, secNames[tonumber(item.map) or 1] or "SECTOR A")
                 out[#out + 1] = { id = "lan_join_" .. tostring(i), label = lbl, x = w * 0.5 - 310, y = h * 0.38 + (i - 1) * 50, w = 620, h = 42, enabled = true, ready = true, danger = false }
             end
-            out[#out + 1] = { id = "mp_back",     label = "BACK",           x = w * 0.5 - 305, y = by, w = 155, h = 48, enabled = true, ready = false, danger = false }
-            out[#out + 1] = { id = "lan_refresh", label = "SEARCH LOBBIES", x = w * 0.5 - 130, y = by, w = 215, h = 48, enabled = true, ready = false, danger = false }
-            out[#out + 1] = { id = "lan_host",    label = "HOST LAN LOBBY", x = w * 0.5 + 105, y = by, w = 210, h = 48, enabled = true, ready = true,  danger = false }
+            out[#out + 1] = { id = "mp_back",     label = "BACK",                                                       x = w * 0.5 - 305, y = by, w = 155, h = 48, enabled = true, ready = false, danger = false }
+            out[#out + 1] = { id = "lan_refresh", label = if isSteam then "REFRESH LOBBIES" else "SEARCH LOBBIES",       x = w * 0.5 - 130, y = by, w = 215, h = 48, enabled = true, ready = false, danger = false }
+            out[#out + 1] = { id = "lan_host",    label = if isSteam then "HOST STEAM LOBBY" else "HOST LAN LOBBY",      x = w * 0.5 + 105, y = by, w = 210, h = 48, enabled = true, ready = true,  danger = false }
         else
             out[#out + 1] = { id = "mp_back", label = "BACK",        x = w * 0.5 - 295, y = by, w = 175, h = 48, enabled = true, ready = false, danger = false }
             out[#out + 1] = { id = "host",    label = "HOST ONLINE", x = w * 0.5 - 95,  y = by, w = 190, h = 48, enabled = true, ready = false, danger = false }
@@ -639,9 +642,10 @@ function UiMod.menuButtons(self: any): { MenuBtn }
         local canStart = self.netStatus == "connected" or self.devMode
         local mapLab = if coop ~= nil then coop.mapMenuLabel(self) else "MAP: AUTO (SECTOR A)"
         local lookLab = if coop ~= nil and coop.Lobby ~= nil and coop.Lobby.lookLock then "CURSOR [TAB]" else "FPS LOOK [TAB]"
+        local isSteam = coop ~= nil and coop.steamMode == true
         local specs = {
             { id = "back",        label = "BACK",      w = 92,  enabled = true,     ready = false,    danger = false },
-            { id = "copy",        label = "COPY CODE", w = 118, enabled = true,     ready = false,    danger = false },
+            { id = "copy",        label = if isSteam then "INVITE FRIENDS" else "COPY CODE", w = if isSteam then 148 else 118, enabled = true, ready = false, danger = false },
             { id = "cycle_map",   label = mapLab,      w = 248, enabled = true,     ready = false,    danger = false },
             { id = "modifiers",   label = modLabel,    w = 138, enabled = true,     ready = mCnt > 0, danger = false },
             { id = "look_toggle", label = lookLab,     w = 152, enabled = true,     ready = false,    danger = false },
@@ -873,7 +877,8 @@ function UiMod.drawMenu(self: any, renderer: Renderer)
             elseif string.sub(self.netStatus, 1, 3) == "err" then Color.rgb(235, 110, 90)
             else Color.rgb(235, 218, 152)
         local isLanHost = lobbyCoop ~= nil and lobbyCoop.lanMode == true
-        local hostRoomLabel = if isLanHost then ("LAN LOBBY: " .. self.netRoom) else ("JOIN CODE: " .. self.netRoom)
+        local isSteam = lobbyCoop ~= nil and lobbyCoop.steamMode == true
+        local hostRoomLabel = if isSteam then ("STEAM LOBBY: " .. self.netRoom) elseif isLanHost then ("LAN LOBBY: " .. self.netRoom) else ("JOIN CODE: " .. self.netRoom)
         local statusTxt = if self.lobbySub == "host" then
             (if self.netStatus == "connected"
                 then string.format("%s   |   %d/4 IN LOBBY: %s", hostRoomLabel, OPS.netCount(self), table.concat(roster, ", "))
@@ -887,6 +892,9 @@ function UiMod.drawMenu(self: any, renderer: Renderer)
         drawTextCentered(makeText(self, statusTxt, 21, headCol), renderer, w * 0.5, 26)
         if not lobbyCoop.Lobby.lookLock then
             drawMenuButtons(self, renderer)
+            drawTextCentered(makeText(self, "CURSOR UNLOCKED  —  PRESS [TAB] OR CLICK ROOM TO RESUME MOUSE LOOK", 18, Color.rgb(176, 172, 160)), renderer, w * 0.5, 102)
+        else
+            drawTextCentered(makeText(self, "[TAB] SHOW LOBBY BUTTONS (START / INVITE / MODS)   |   [E / CLICK] INTERACT", 18, Color.rgb(176, 172, 160)), renderer, w * 0.5, 54)
         end
 
         if lobbyCoop.Lobby.toastT > 0 and lobbyCoop.Lobby.toastText ~= "" then
@@ -978,24 +986,27 @@ function UiMod.drawMenu(self: any, renderer: Renderer)
         end
         drawMenuButtons(self, renderer)
     elseif self.lobbySub == "mp" then
+        local coop = OPS.COOP
+        local isSteam = coop ~= nil and coop.steamMode == true
         drawTextCentered(makeText(self, "M U L T I P L A Y E R", 52, Color.rgb(225, 214, 184)), renderer, w / 2, h * 0.28)
-        drawTextCentered(makeText(self, "PLAY ONLINE BY CODE OR DIRECTLY WITH DEVICES ON YOUR SAME WI-FI", 22, Color.rgb(178, 174, 162)), renderer, w / 2, h * 0.39)
+        drawTextCentered(makeText(self, if isSteam then "HOST A STEAM LOBBY, INVITE FRIENDS (SHIFT+TAB), OR JOIN BY CODE" else "PLAY ONLINE BY CODE OR DIRECTLY WITH DEVICES ON YOUR SAME WI-FI", 22, Color.rgb(178, 174, 162)), renderer, w / 2, h * 0.39)
         drawMenuButtons(self, renderer)
     elseif self.lobbySub == "lan" then
         local coop = OPS.COOP
+        local isSteam = coop ~= nil and coop.steamMode == true
         local canLan = (self.vmNetAvail ~= nil and self.vmNetAvail.value == true) or (coop ~= nil and type(coop.lanUrl) == "string" and coop.lanUrl ~= "")
-        drawTextCentered(makeText(self, "S A M E   W I - F I   ( L A N )", 48, Color.rgb(225, 214, 184)), renderer, w / 2, h * 0.16)
+        drawTextCentered(makeText(self, if isSteam then "S T E A M   L O B B I E S" else "S A M E   W I - F I   ( L A N )", 48, Color.rgb(225, 214, 184)), renderer, w / 2, h * 0.16)
         if canLan then
             if self.time >= uiLanPollAt or self.time < uiLanPollAt - 5.0 then
                 uiLanPollAt = self.time + 2.0
                 OPS.setNetCmd(self, "lanlist", "")
             end
-            drawTextCentered(makeText(self, "AUTOMATICALLY DISCOVERS PLAYERS ON YOUR SAME WI-FI NETWORK", 22, Color.rgb(130, 228, 138)), renderer, w / 2, h * 0.255)
+            drawTextCentered(makeText(self, if isSteam then "ACTIVE STEAM LOBBIES — OR PRESS SHIFT+TAB TO INVITE FRIENDS" else "AUTOMATICALLY DISCOVERS PLAYERS ON YOUR SAME WI-FI NETWORK", 22, Color.rgb(130, 228, 138)), renderer, w / 2, h * 0.255)
             local list: { any } = if coop ~= nil and type(coop.lanLobbies) == "table" then coop.lanLobbies else {}
             if #list == 0 then
-                drawTextCentered(makeText(self, "NO LOBBIES FOUND ON THIS WI-FI YET — CLICK 'SEARCH LOBBIES' OR 'HOST LAN LOBBY'", 22, Color.rgb(185, 182, 170)), renderer, w / 2, h * 0.48)
+                drawTextCentered(makeText(self, if isSteam then "NO STEAM LOBBIES FOUND YET — CLICK 'REFRESH LOBBIES' OR 'HOST STEAM LOBBY'" else "NO LOBBIES FOUND ON THIS WI-FI YET — CLICK 'SEARCH LOBBIES' OR 'HOST LAN LOBBY'", 22, Color.rgb(185, 182, 170)), renderer, w / 2, h * 0.48)
             else
-                drawTextCentered(makeText(self, "ACTIVE LOBBIES ON YOUR WI-FI (CLICK TO JOIN):", 20, Color.rgb(218, 206, 154)), renderer, w / 2, h * 0.335)
+                drawTextCentered(makeText(self, if isSteam then "ACTIVE STEAM LOBBIES (CLICK TO JOIN):" else "ACTIVE LOBBIES ON YOUR WI-FI (CLICK TO JOIN):", 20, Color.rgb(218, 206, 154)), renderer, w / 2, h * 0.335)
             end
         else
             drawTextCentered(makeText(self, "WI-FI / MULTIPLAYER REQUIRES OPENING THE GAME IN A BROWSER (GITHUB PAGES)", 23, Color.rgb(235, 214, 145)), renderer, w / 2, h * 0.44)

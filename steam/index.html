@@ -1,0 +1,652 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kill the Light</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #e6e2d8;
+      user-select: none;
+    }
+    #rive-canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      outline: none;
+    }
+    #lock-hint {
+      position: fixed;
+      left: 50%;
+      bottom: 20px;
+      transform: translateX(-50%);
+      padding: 8px 14px;
+      border-radius: 6px;
+      background: rgba(10, 10, 10, 0.78);
+      border: 1px solid rgba(230, 226, 216, 0.22);
+      font-size: 13px;
+      letter-spacing: 0.02em;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 180ms ease;
+    }
+    #lock-hint.visible {
+      opacity: 1;
+    }
+    #error-overlay {
+      position: fixed;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: rgba(0, 0, 0, 0.9);
+      padding: 24px;
+      text-align: center;
+      z-index: 30;
+    }
+    #error-overlay.visible {
+      display: flex;
+    }
+    #error-card {
+      max-width: 560px;
+      padding: 20px 24px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 10px;
+      background: #111;
+    }
+    #error-card h1 {
+      margin: 0 0 8px;
+      font-size: 18px;
+    }
+    #error-card p {
+      margin: 0;
+      font-size: 14px;
+      color: #bbb4a6;
+    }
+    #load-overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 45%, #121010 0%, #030304 70%);
+      z-index: 20;
+      transition: opacity 280ms ease;
+    }
+    #load-overlay.done {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .load-title {
+      font-family: "Courier New", ui-monospace, monospace;
+      font-size: clamp(24px, 4vw, 42px);
+      letter-spacing: 0.28em;
+      color: #e6dfd0;
+      margin-bottom: 22px;
+      text-shadow: 0 0 18px rgba(190, 45, 35, 0.35);
+    }
+    .load-bar {
+      width: min(360px, 76vw);
+      height: 6px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(230, 223, 208, 0.22);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    #load-fill {
+      width: 25%;
+      height: 100%;
+      background: linear-gradient(90deg, #8b201b, #d8b578);
+      transition: width 120ms linear;
+    }
+    #load-meta {
+      margin-top: 12px;
+      font-family: "Courier New", ui-monospace, monospace;
+      font-size: 13px;
+      letter-spacing: 0.12em;
+      color: #a69f90;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="rive-canvas" tabindex="0"></canvas>
+  <div id="load-overlay">
+    <div class="load-title">KILL THE LIGHT</div>
+    <div class="load-bar"><div id="load-fill"></div></div>
+    <div id="load-meta">INITIALIZING STEAM &amp; ENGINE...</div>
+  </div>
+  <div id="lock-hint">Click screen to lock mouse • Esc to unlock</div>
+  <div id="error-overlay">
+    <div id="error-card">
+      <h1>Unable to start Kill the Light</h1>
+      <p id="error-message">Graphics / Rive runtime failed to initialize.</p>
+    </div>
+  </div>
+
+  <script src="./node_modules/@rive-app/webgl2/rive.js"></script>
+  <script>
+    (() => {
+      if (rive && rive.RuntimeLoader) {
+        rive.RuntimeLoader.setWasmUrl("./node_modules/@rive-app/webgl2/rive.wasm");
+        rive.RuntimeLoader.setWasmFallbackUrl("./node_modules/@rive-app/webgl2/rive_fallback.wasm");
+      }
+
+      const bridge = window.steamBridge;
+      const canvas = document.getElementById("rive-canvas");
+      const hint = document.getElementById("lock-hint");
+      const errorOverlay = document.getElementById("error-overlay");
+      const errorMessage = document.getElementById("error-message");
+      const loadOverlay = document.getElementById("load-overlay");
+      const loadFill = document.getElementById("load-fill");
+      const loadMeta = document.getElementById("load-meta");
+
+      const setLoadProgress = (pct, label) => {
+        if (loadFill && pct >= 0) loadFill.style.width = Math.max(4, Math.min(100, pct)).toFixed(1) + "%";
+        if (loadMeta && label) loadMeta.textContent = label;
+      };
+      const hideLoader = () => {
+        if (!loadOverlay) return;
+        loadOverlay.classList.add("done");
+        setTimeout(() => { if (loadOverlay.parentNode) loadOverlay.style.display = "none"; }, 320);
+      };
+      const showError = (msg) => {
+        hideLoader();
+        errorMessage.textContent = msg;
+        errorOverlay.classList.add("visible");
+      };
+
+      let r = null;
+      let lookDX = null;
+      let lookDY = null;
+      let ptrLock = null;
+      let rightClickProp = null;
+      let phaseProp = null;
+      let cursorProp = null;
+
+      let netAvailProp = null;
+      let netCmdProp = null;
+      let netStatusProp = null;
+      let netRoomProp = null;
+      let netOutProp = null;
+      let netInProp = null;
+      let netSeqOutProp = null;
+      let netSeqInProp = null;
+      let voicePosProp = null;
+      let micNoiseProp = null;
+      let voiceStatusProp = null;
+
+      let lastSeqOut = 0;
+      let seqInCounter = 0;
+      let copyToastUntil = 0;
+      let copyToastMsg = "Steam friend invite dialog opened";
+      const inQueue = [];
+
+      // Spatialized Steam P2P Voice Chat (16kHz signed 8-bit PCM over SendType.UnreliableNoDelay)
+      const VOICE_RATE = 16000;
+      let audioCtx = null;
+      let micStream = null;
+      let micAnalyser = null;
+      let micBuf = null;
+      let micProc = null;
+      let micMuteGain = null;
+      let micRequesting = false;
+      let micDenied = false;
+      let micGateOpen = true;
+      let steamNetStatus = "offline";
+      const voicePlayers = new Map(); // slot -> { filter, panner, gain, nextPlayAt }
+
+      const enqueueIn = (msg) => {
+        const s = String(msg);
+        let key = "";
+        if (s.startsWith("S|")) key = "S|";
+        else if (s.startsWith("G2;") || s.startsWith("G3;") || s.startsWith("G4;")) key = s.slice(0, 3);
+        else if (s.startsWith("G;")) key = "G;";
+        if (key) {
+          for (let i = inQueue.length - 1; i >= 0; i--) {
+            if (inQueue[i].startsWith(key)) {
+              inQueue[i] = s;
+              return;
+            }
+          }
+        }
+        if (inQueue.length > 64) inQueue.shift();
+        inQueue.push(s);
+      };
+
+      const ensureAudioCtx = () => {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        if (!audioCtx) {
+          audioCtx = new AC();
+        }
+        if (audioCtx.state === "suspended") {
+          audioCtx.resume().catch(() => {});
+        }
+        return audioCtx;
+      };
+
+      const ensureVoiceSlot = (slot) => {
+        let vp = voicePlayers.get(slot);
+        if (vp) return vp;
+        const ctx = ensureAudioCtx();
+        if (!ctx) return null;
+        const filter = ctx.createBiquadFilter();
+        filter.type = "lowpass";
+        filter.frequency.value = 22000;
+        const panner = ctx.createPanner();
+        panner.panningModel = "HRTF";
+        panner.distanceModel = "inverse";
+        panner.refDistance = 2.4;
+        panner.maxDistance = 32;
+        panner.rolloffFactor = 1.45;
+        const gain = ctx.createGain();
+        gain.gain.value = 1.0;
+        filter.connect(panner);
+        panner.connect(gain);
+        gain.connect(ctx.destination);
+        vp = { filter, panner, gain, nextPlayAt: 0 };
+        voicePlayers.set(slot, vp);
+        return vp;
+      };
+
+      const ensureMic = async () => {
+        const ctx = ensureAudioCtx();
+        if (micStream || micRequesting || micDenied) return;
+        if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+          micDenied = true;
+          if (voiceStatusProp) voiceStatusProp.value = "off";
+          return;
+        }
+        micRequesting = true;
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          });
+          micStream = stream;
+          if (ctx) {
+            const src = ctx.createMediaStreamSource(stream);
+            const analyser = ctx.createAnalyser();
+            analyser.fftSize = 256;
+            src.connect(analyser);
+            micAnalyser = analyser;
+            micBuf = new Float32Array(analyser.fftSize);
+
+            const proc = ctx.createScriptProcessor(1024, 1, 1);
+            const mute = ctx.createGain();
+            mute.gain.value = 0;
+            src.connect(proc);
+            proc.connect(mute);
+            mute.connect(ctx.destination);
+            micProc = proc;
+            micMuteGain = mute;
+
+            const ratio = Math.max(1, ctx.sampleRate / VOICE_RATE);
+            proc.onaudioprocess = (ev) => {
+              if (!bridge || !micGateOpen || steamNetStatus !== "connected") return;
+              const inp = ev.inputBuffer.getChannelData(0);
+              const outLen = Math.floor(inp.length / ratio);
+              if (outLen <= 0) return;
+              let energy = 0;
+              const out = new Int8Array(outLen);
+              for (let i = 0; i < outLen; i++) {
+                const s = inp[Math.floor(i * ratio)] || 0;
+                const a = Math.abs(s);
+                if (a > energy) energy = a;
+                out[i] = Math.max(-127, Math.min(127, Math.round(s * 127)));
+              }
+              if (energy < 0.004) return;
+              bridge.sendVoiceOut(new Uint8Array(out.buffer));
+            };
+          }
+        } catch (_) {
+          micDenied = true;
+          if (voiceStatusProp) voiceStatusProp.value = "denied";
+        } finally {
+          micRequesting = false;
+        }
+      };
+
+      if (bridge) {
+        bridge.onVoiceIn((pkt) => {
+          if (!pkt || !pkt.pcm || pkt.pcm.length === 0) return;
+          const ctx = ensureAudioCtx();
+          if (!ctx) return;
+          const vp = ensureVoiceSlot(pkt.slot || 2);
+          if (!vp) return;
+          const i8 = new Int8Array(pkt.pcm.buffer, pkt.pcm.byteOffset, pkt.pcm.byteLength);
+          const buf = ctx.createBuffer(1, i8.length, VOICE_RATE);
+          const ch = buf.getChannelData(0);
+          for (let i = 0; i < i8.length; i++) {
+            ch[i] = i8[i] / 127.0;
+          }
+          const src = ctx.createBufferSource();
+          src.buffer = buf;
+          src.connect(vp.filter);
+          const now = ctx.currentTime;
+          if (vp.nextPlayAt < now || vp.nextPlayAt > now + 0.25) {
+            vp.nextPlayAt = now + 0.035;
+          }
+          src.start(vp.nextPlayAt);
+          vp.nextPlayAt += buf.duration;
+        });
+
+        bridge.onStatus((st) => {
+          steamNetStatus = st;
+          if (netStatusProp) netStatusProp.value = st;
+          if (st === "offline") voicePlayers.clear();
+        });
+
+        bridge.onRoom((rm) => {
+          if (netRoomProp) netRoomProp.value = rm;
+        });
+
+        bridge.onNetIn((msg) => {
+          enqueueIn(msg);
+        });
+      }
+
+      const stepVoiceBridge = () => {
+        let px = 0, py = 0, pz = 0, yaw = 0;
+        let voiceVol = 1.0, micMode = 0, pttHeld = 0, masterVol = 1.0;
+        const remotes = [];
+        if (voicePosProp && voicePosProp.value) {
+          const sec = String(voicePosProp.value).split("|");
+          if (sec.length >= 8) {
+            const me = sec[2].split(",");
+            px = parseFloat(me[0]) || 0;
+            py = parseFloat(me[1]) || 0;
+            pz = parseFloat(me[2]) || 0;
+            yaw = parseFloat(me[3]) || 0;
+            voiceVol = parseFloat(sec[3]);
+            if (Number.isNaN(voiceVol)) voiceVol = 1.0;
+            micMode = parseInt(sec[5], 10) || 0;
+            pttHeld = parseInt(sec[6], 10) || 0;
+            masterVol = parseFloat(sec[7]);
+            if (Number.isNaN(masterVol)) masterVol = 1.0;
+            if (sec[8]) {
+              for (const item of sec[8].split("~")) {
+                if (!item) continue;
+                const f = item.split(",");
+                if (f.length >= 5) {
+                  remotes.push({
+                    id: parseInt(f[0], 10) || 0,
+                    x: parseFloat(f[1]) || 0,
+                    y: parseFloat(f[2]) || 0,
+                    z: parseFloat(f[3]) || 0,
+                    hidden: parseInt(f[4], 10) || 0,
+                  });
+                }
+              }
+            }
+          }
+        }
+        micGateOpen = micMode === 0 || (micMode === 1 && pttHeld === 1);
+        if (micStream) {
+          for (const tr of micStream.getAudioTracks()) tr.enabled = micGateOpen;
+        }
+        let rms = 0;
+        if (micAnalyser && micBuf && micGateOpen) {
+          micAnalyser.getFloatTimeDomainData(micBuf);
+          let sum = 0;
+          for (let i = 0; i < micBuf.length; i++) sum += micBuf[i] * micBuf[i];
+          rms = Math.min(1, Math.sqrt(sum / micBuf.length) * 3.4);
+        }
+        if (micNoiseProp) micNoiseProp.value = rms;
+        if (voiceStatusProp) {
+          if (micDenied) voiceStatusProp.value = "denied";
+          else if (micMode === 2) voiceStatusProp.value = "muted";
+          else if (micMode === 1 && !pttHeld) voiceStatusProp.value = "ptt";
+          else if (micStream) voiceStatusProp.value = "live";
+          else voiceStatusProp.value = "ready";
+        }
+        if (audioCtx) {
+          const L = audioCtx.listener;
+          const fx = Math.sin(yaw), fz = Math.cos(yaw);
+          if (L.positionX) {
+            L.positionX.value = px; L.positionY.value = py + 1.55; L.positionZ.value = pz;
+            L.forwardX.value = fx; L.forwardY.value = 0; L.forwardZ.value = fz;
+            L.upX.value = 0; L.upY.value = 1; L.upZ.value = 0;
+          } else if (typeof L.setPosition === "function") {
+            L.setPosition(px, py + 1.55, pz);
+            if (typeof L.setOrientation === "function") L.setOrientation(fx, 0, fz, 0, 1, 0);
+          }
+        }
+        for (const rem of remotes) {
+          const vp = voicePlayers.get(rem.id);
+          if (!vp) continue;
+          const dx = rem.x - px, dy = rem.y - py, dz = rem.z - pz;
+          const dist = Math.hypot(dx, dy, dz);
+          if (vp.panner.positionX) {
+            vp.panner.positionX.value = rem.x;
+            vp.panner.positionY.value = rem.y + 1.55;
+            vp.panner.positionZ.value = rem.z;
+          }
+          const nearBoost = Math.max(0.18, 1.0 - dist / 28);
+          vp.gain.gain.value = Math.max(0, Math.min(1.6, voiceVol * masterVol * nearBoost * (rem.hidden ? 0.55 : 1.0)));
+          vp.filter.frequency.value = rem.hidden ? 900 : (dist > 14 ? 3200 : 22000);
+        }
+      };
+
+      const flushNetOut = () => {
+        if (!netSeqOutProp || !netOutProp || !bridge) return;
+        const sq = netSeqOutProp.value;
+        if (sq !== lastSeqOut) {
+          lastSeqOut = sq;
+          if (netOutProp.value) bridge.sendNetOut(String(netOutProp.value));
+        }
+      };
+
+      let lastCmdHandled = "";
+      const flushNetCmd = () => {
+        if (!netCmdProp) return;
+        const cmd = String(netCmdProp.value || "");
+        if (!cmd || cmd === lastCmdHandled) return;
+        lastCmdHandled = cmd;
+        if (cmd.startsWith("pref:")) {
+          const rest = cmd.slice(5);
+          const idx = rest.indexOf(":");
+          if (idx > 0) {
+            try {
+              localStorage.setItem("ktl_skin", rest.slice(0, idx));
+              localStorage.setItem("ktl_name", rest.slice(idx + 1));
+            } catch (_) {}
+          }
+          return;
+        }
+        if (cmd.startsWith("copy:")) {
+          copyToastMsg = "Steam invite overlay opened (Code copied: " + cmd.slice(5).trim() + ")";
+          copyToastUntil = Date.now() + 2200;
+          syncLockState();
+        }
+        if (bridge) bridge.sendCmd(cmd);
+      };
+
+      const netTick = () => {
+        flushNetCmd();
+        flushNetOut();
+        if (inQueue.length > 0 && netInProp && netSeqInProp) {
+          const batch = inQueue.splice(0, 6);
+          netInProp.value = batch.length === 1 ? batch[0] : batch.join("\n");
+          seqInCounter += 1;
+          netSeqInProp.value = seqInCounter;
+        }
+        stepVoiceBridge();
+      };
+
+      const isLocked = () => document.pointerLockElement === canvas;
+
+      const syncLockState = () => {
+        const locked = isLocked();
+        if (ptrLock) ptrLock.value = locked;
+        const phase = phaseProp ? phaseProp.value : null;
+        const lobbyLocked = phase === "menu" && cursorProp && cursorProp.value === "hidden";
+        if (Date.now() < copyToastUntil && phase === "menu") {
+          hint.textContent = copyToastMsg;
+          hint.classList.add("visible");
+        } else if ((phase === "play" || lobbyLocked) && !locked) {
+          hint.textContent = "Click game to lock mouse (ESC to unlock)";
+          hint.classList.add("visible");
+        } else {
+          hint.classList.remove("visible");
+        }
+        if (locked && phase && phase !== "play" && !lobbyLocked && document.exitPointerLock) {
+          document.exitPointerLock();
+        }
+      };
+
+      const requestLock = () => {
+        if (isLocked() || !canvas.requestPointerLock) return;
+        const phase = phaseProp ? phaseProp.value : null;
+        const lobbyLocked = phase === "menu" && cursorProp && cursorProp.value === "hidden";
+        if (phase !== "play" && !lobbyLocked) return;
+        try {
+          let maybePromise;
+          try {
+            maybePromise = canvas.requestPointerLock({ unadjustedMovement: true });
+          } catch (_) {
+            maybePromise = canvas.requestPointerLock();
+          }
+          if (maybePromise && typeof maybePromise.catch === "function") {
+            maybePromise.catch(() => {
+              try {
+                const p2 = canvas.requestPointerLock();
+                if (p2 && typeof p2.catch === "function") p2.catch(() => {});
+              } catch (_) {}
+            });
+          }
+        } catch (_) {}
+      };
+
+      (async () => {
+        try {
+          const boot = bridge ? await bridge.getBootInfo() : { steamOk: false, steamErr: "Bridge missing", playerName: "PLAYER" };
+          setLoadProgress(45, "LOADING WORLD & ASSETS...");
+          const rivBytes = bridge ? await bridge.readRiv() : null;
+          if (!rivBytes) throw new Error("Unable to read horror.riv");
+          const rivBuf = rivBytes.buffer.slice(rivBytes.byteOffset, rivBytes.byteOffset + rivBytes.byteLength);
+          setLoadProgress(85, "COMPILING SHADERS...");
+
+          r = new rive.Rive({
+            buffer: rivBuf,
+            canvas,
+            stateMachine: "FocusMachine",
+            autoplay: true,
+            autoBind: true,
+            enableGPUCanvas: true,
+            useOffscreenRenderer: false,
+            enableSettling: false,
+            onLoad: () => {
+              setLoadProgress(100, "READY");
+              hideLoader();
+              r.resizeDrawingSurfaceToCanvas();
+              canvas.focus();
+              const vmi = r.viewModelInstance;
+              if (vmi) {
+                lookDX = vmi.number("lookDX");
+                lookDY = vmi.number("lookDY");
+                ptrLock = vmi.boolean("pointerLock");
+                rightClickProp = vmi.number("rightClick");
+                cursorProp = vmi.string("cursor");
+                if (cursorProp && typeof cursorProp.on === "function") {
+                  cursorProp.on(() => {
+                    if (cursorProp.value !== "hidden" && isLocked() && document.exitPointerLock) {
+                      try { document.exitPointerLock(); } catch (_) {}
+                    } else if (cursorProp.value === "hidden") {
+                      requestLock();
+                    }
+                    syncLockState();
+                  });
+                }
+                phaseProp = vmi.enum("phase");
+                if (phaseProp && typeof phaseProp.on === "function") {
+                  phaseProp.on(() => {
+                    if (phaseProp.value === "play") requestLock();
+                    syncLockState();
+                  });
+                }
+                netAvailProp = vmi.boolean("netAvailable");
+                netCmdProp = vmi.string("netCmd");
+                netStatusProp = vmi.string("netStatus");
+                netRoomProp = vmi.string("netRoom");
+                netOutProp = vmi.string("netOut");
+                netInProp = vmi.string("netIn");
+                netSeqOutProp = vmi.number("netSeqOut");
+                netSeqInProp = vmi.number("netSeqIn");
+                voicePosProp = vmi.string("voicePos");
+                micNoiseProp = vmi.number("micNoise");
+                voiceStatusProp = vmi.string("voiceStatus");
+
+                if (netAvailProp) netAvailProp.value = Boolean(boot.steamOk);
+                if (netStatusProp) netStatusProp.value = boot.steamOk ? "offline" : "err:nosteam";
+                if (netSeqOutProp) {
+                  lastSeqOut = netSeqOutProp.value;
+                  if (typeof netSeqOutProp.on === "function") netSeqOutProp.on(flushNetOut);
+                }
+                if (netCmdProp && typeof netCmdProp.on === "function") {
+                  netCmdProp.on(flushNetCmd);
+                }
+
+                enqueueIn("LANINFO|STEAM");
+                try {
+                  const savedSkin = parseInt(localStorage.getItem("ktl_skin") || "1", 10) || 1;
+                  const savedName = (localStorage.getItem("ktl_name") || boot.playerName || "").trim();
+                  if (savedSkin > 1 || savedName) {
+                    enqueueIn("PREF;" + savedSkin + ";" + savedName);
+                  }
+                } catch (_) {
+                  if (boot.playerName) enqueueIn("PREF;1;" + boot.playerName);
+                }
+              }
+              syncLockState();
+            },
+            onLoadError: (err) => {
+              showError("Failed to initialize Rive: " + String(err));
+            },
+          });
+        } catch (err) {
+          showError(String((err && err.message) || err));
+        }
+      })();
+
+      window.addEventListener("resize", () => {
+        if (r) r.resizeDrawingSurfaceToCanvas();
+      });
+      canvas.addEventListener("click", () => {
+        canvas.focus();
+        ensureMic();
+        syncLockState();
+        requestLock();
+      });
+      window.addEventListener("keydown", () => { ensureMic(); }, { once: true });
+      canvas.addEventListener("contextmenu", (e) => { e.preventDefault(); });
+      window.addEventListener("mousedown", (e) => {
+        if (e.button === 2 && ((phaseProp && phaseProp.value === "play") || (cursorProp && cursorProp.value === "hidden"))) {
+          e.preventDefault();
+          if (rightClickProp) rightClickProp.value += 1;
+        }
+      });
+      document.addEventListener("pointerlockchange", syncLockState);
+      document.addEventListener("pointerlockerror", syncLockState);
+      document.addEventListener("mousemove", (e) => {
+        if (!isLocked() || !lookDX || !lookDY) return;
+        const dx = e.movementX || 0;
+        const dy = e.movementY || 0;
+        if (Math.abs(dx) > 300 || Math.abs(dy) > 300) return;
+        lookDX.value += dx;
+        lookDY.value += dy;
+      });
+      setInterval(netTick, 16);
+      setInterval(syncLockState, 250);
+    })();
+  </script>
+</body>
+</html>

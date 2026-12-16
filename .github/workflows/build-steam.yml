@@ -1,0 +1,49 @@
+name: Build Steam Windows Package
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "steam/**"
+      - "docs/horror.riv"
+      - ".github/workflows/build-steam.yml"
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: steam
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          npm ci --no-audit --no-fund
+          node node_modules/electron/install.js
+
+      - name: Package Windows Steam build
+        run: npm run pack:win
+
+      - name: Verify packaged Windows artifacts
+        shell: pwsh
+        run: |
+          if (!(Test-Path "dist/win-unpacked/Kill the Light.exe")) { throw "Missing Kill the Light.exe" }
+          if (!(Test-Path "dist/win-unpacked/steam_appid.txt")) { throw "Missing steam_appid.txt" }
+          if (!(Test-Path "dist/win-unpacked/resources/horror.riv")) { throw "Missing resources/horror.riv" }
+          Get-ChildItem dist/*.zip
+
+      - name: Upload Windows Steam ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kill-the-Light-Steam-Windows
+          path: steam/dist/*.zip
+          if-no-files-found: error
+          retention-days: 30

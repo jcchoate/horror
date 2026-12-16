@@ -1453,9 +1453,19 @@
         const lobbyLocked = phase === "menu" && cursorProp && cursorProp.value === "hidden";
         if (phase !== "play" && !lobbyLocked) return;
         try {
-          const maybePromise = canvas.requestPointerLock();
+          let maybePromise;
+          try {
+            maybePromise = canvas.requestPointerLock({ unadjustedMovement: true });
+          } catch (_) {
+            maybePromise = canvas.requestPointerLock();
+          }
           if (maybePromise && typeof maybePromise.catch === "function") {
-            maybePromise.catch(() => {});
+            maybePromise.catch(() => {
+              try {
+                const p2 = canvas.requestPointerLock();
+                if (p2 && typeof p2.catch === "function") p2.catch(() => {});
+              } catch (_) {}
+            });
           }
         } catch (_) {
           // Pointer lock can fail if not triggered by an active user gesture.
@@ -1526,6 +1536,8 @@
                 cursorProp.on(() => {
                   if (cursorProp.value !== "hidden" && isLocked() && document.exitPointerLock) {
                     try { document.exitPointerLock(); } catch (_) {}
+                  } else if (cursorProp.value === "hidden") {
+                    requestLock();
                   }
                   syncLockState();
                 });
@@ -1533,6 +1545,7 @@
               phaseProp = vmi.enum("phase");
               if (phaseProp && typeof phaseProp.on === "function") {
                 phaseProp.on(() => {
+                  if (phaseProp.value === "play") requestLock();
                   syncLockState();
                   if (phaseProp.value === "play" && peerRole === "host") {
                     stopSignaling();

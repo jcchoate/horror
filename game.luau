@@ -6824,7 +6824,7 @@ function L3.applyPointerLockLook(self: Game)
         if dx ~= 0 or dy ~= 0 then
             ldx.value = 0
             ldy.value = 0
-            if self.phase == PHASE.play then
+            if self.phase == PHASE.play or COOP.inLobby(self) then
                 L3.applyLookDelta(self, dx, dy, 240)
             end
         end
@@ -7075,12 +7075,15 @@ function L3.keyboardEvent(self: any, event: KeyboardEvent): boolean
                 self.menuHoverId = ""
             else
                 L3.resumeGame(self)
+                L3.writeVm(self)
             end
         elseif self.pauseSub == "main" and (key == KEY.space or key == KEY.enter or key == KEY.kpEnter) then
             L3.resumeGame(self)
+            L3.writeVm(self)
         elseif key == KEY.r and self.netRole ~= "guest" and self.pauseSub == "main" then
             resetGame(self, self.checkpointLevel >= 2 and not self.nightmare)
             if self.coopMode then COOP.sendHostSnapshot(self) end
+            L3.writeVm(self)
         end
         return true
     end
@@ -7107,10 +7110,13 @@ function L3.keyboardEvent(self: any, event: KeyboardEvent): boolean
         return true
     end
     if self.phase == PHASE.menu then
-        return UiMod.handleMenuKey(self, key)
+        local res = UiMod.handleMenuKey(self, key)
+        L3.writeVm(self)
+        return res
     end
     if key == KEY.esc then
         L3.pauseGame(self)
+        L3.writeVm(self)
         return true
     end
     if self.downed then
@@ -7220,10 +7226,16 @@ function L3.pointerDown(self: any, event: PointerEvent)
         local x, y = event.position.x, event.position.y
         if not COOP.Lobby.lookLock and UiMod.hitMenuButton(self, x, y) ~= nil then
             UiMod.handleMenuClick(self, x, y)
+            L3.writeVm(self)
             return
         end
         if COOP.Lobby.lookLock or (self.vmPtrLock ~= nil and self.vmPtrLock.value == true) then
             COOP.Lobby.interact(self)
+        elseif self.vmNetAvail ~= nil and self.vmNetAvail.value == true and y > 96 then
+            COOP.Lobby.lookLock = true
+            self.menuHoverId = ""
+            self.lastPointerX, self.lastPointerY = nil, nil
+            L3.writeVm(self)
         else
             COOP.Lobby.dragDown = true
             COOP.Lobby.dragMoved = false
@@ -7237,6 +7249,7 @@ function L3.pointerDown(self: any, event: PointerEvent)
     if self.phase == PHASE.menu or self.phase == PHASE.paused then
         event:hit()
         UiMod.handleMenuClick(self, event.position.x, event.position.y)
+        L3.writeVm(self)
         return
     end
     if self.phase ~= PHASE.play or self.downed then

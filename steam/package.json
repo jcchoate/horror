@@ -1,0 +1,58 @@
+{
+  "name": "kill-the-light-steam",
+  "version": "1.0.0",
+  "description": "Kill the Light — Steam desktop build",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "pack": "electron-builder --dir",
+    "pack:win": "electron-builder --win zip"
+  },
+  "dependencies": {
+    "@rive-app/webgl2": "2.60.0",
+    "steamworks.js": "^0.4.0"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.jcchoate.killthelight",
+    "productName": "Kill the Light",
+    "asar": true,
+    "asarUnpack": [
+      "node_modules/steamworks.js/**"
+    ],
+    "extraFiles": [
+      {
+        "from": "steam_appid.txt",
+        "to": "."
+      }
+    ],
+    "extraResources": [
+      {
+        "from": "steam_appid.txt",
+        "to": "."
+      },
+      {
+        "from": "../docs/horror.riv",
+        "to": "horror.riv"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.games",
+      "target": [
+        "dir"
+      ],
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Kill the Light uses your microphone for co-op proximity voice chat and monster noise detection."
+      }
+    },
+    "win": {
+      "target": [
+        "zip",
+        "dir"
+      ]
+    }
+  }
+}
