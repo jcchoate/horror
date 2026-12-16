@@ -35,6 +35,7 @@ struct U {
     p2Eye: vec4<f32>,               // 352 (x, y, z, flashOn) partner light origin
     p2Fwd: vec4<f32>,               // 368 (dx, dy, dz, flicker) partner beam dir
     fxMeta: vec4<f32>,              // 384 (f1EmergencyAmt, p2HitDist, myHitDist, 0)
+    hospLights: array<vec4<f32>, 8>,// 400 (hx, hy, hz, intensity) x 8 flickering hospital ceiling fixtures
 };
 
 @group(0) @binding(0) var<uniform> u: U;
@@ -200,6 +201,38 @@ fn evalSurface(mi: i32, flag: f32, wp: vec3<f32>, n: vec3<f32>, luv: vec2<f32>, 
     }
 
     if (mi == M_WALL) {
+        if (flag >= 0.5) {
+            // Level 4 Hospital Research Wing: crisp clinical off-white walls + muted sage-slate lower wainscot
+            let u = uv.x;
+            let y = uv.y;
+            let panelSeam = 1.0 - smoothstep(0.0, 0.014, min(fract(u / 1.2), 1.0 - fract(u / 1.2)));
+            let plaster = (vnoise(uv * 16.0) - 0.5) * 0.055 * hiFade;
+            let age = fbm3(vec2<f32>(u * 0.65, y * 0.9 + 3.1));
+            let upperCol = vec3<f32>(0.72, 0.76, 0.79) * (0.94 + 0.08 * age + plaster) * (1.0 - panelSeam * 0.14);
+            let wainscot = 1.0 - smoothstep(1.04, 1.07, y);
+            let rail = exp(-pow((y - 1.06) * 70.0, 2.0));
+            let base = 1.0 - smoothstep(0.14, 0.17, y);
+            let lowCol = vec3<f32>(0.48, 0.58, 0.60) * (0.93 + 0.09 * age);
+            var hCol = mix(upperCol, lowCol, wainscot);
+            hCol = mix(hCol, vec3<f32>(0.24, 0.28, 0.31), clamp(rail * 0.85 + base * 0.85, 0.0, 1.0));
+            if (flag >= 1.5 && flag < 2.5) {
+                // Dried crimson blood streak / smear on clinical wall
+                let smear = smoothstep(0.46, 0.72, fbm3(vec2<f32>(u * 1.6, y * 0.95)));
+                let drip = smoothstep(0.55, 0.85, fbm3(vec2<f32>(u * 5.0, y * 0.35))) * smoothstep(2.1, 0.3, y);
+                let bMask = clamp(smear * 0.72 + drip * 0.55, 0.0, 0.92);
+                hCol = mix(hCol, vec3<f32>(0.42, 0.035, 0.03), bMask);
+            } else if (flag >= 2.5) {
+                // Brushed cool clinical steel window framing / divider mullions
+                hCol = vec3<f32>(0.52, 0.58, 0.64) * (0.92 + 0.10 * vnoise(uv * 22.0));
+                out.specPow = 42.0;
+                out.specAmp = 0.48;
+            }
+            let cornerAO = smoothstep(0.06, 0.30, y) * smoothstep(3.04, 2.76, y);
+            hCol *= mix(0.76, 1.0, cornerAO);
+            out.tint = hCol / max(ALBEDO[M_WALL], vec3<f32>(0.05));
+            out.bump = vec2<f32>(panelSeam * 0.14, rail * 0.35);
+            return out;
+        }
         let u = uv.x;
         let y = uv.y;
 
@@ -249,6 +282,41 @@ fn evalSurface(mi: i32, flag: f32, wp: vec3<f32>, n: vec3<f32>, luv: vec2<f32>, 
     }
 
     if (mi == M_FLOOR) {
+        if (flag >= 2.5) {
+            // Level 4 Hospital Linoleum / Terrazzo floor tiles (flag 3=clean, 4=bloodied, 5=broken glass)
+            let tc = uv / 0.65;
+            let tid = floor(tc);
+            let tf = fract(tc);
+            let seam = 1.0 - smoothstep(0.0, 0.016, min(min(tf.x, 1.0 - tf.x), min(tf.y, 1.0 - tf.y)));
+            let shift = 0.96 + 0.07 * hash2(tid * 4.1);
+            let fleck = (vnoise(uv * 22.0) - 0.5) * 0.07 * hiFade;
+            let scuff = smoothstep(0.56, 0.82, fbm3(uv * 1.4)) * 0.14;
+            var surfCol = vec3<f32>(0.78, 0.81, 0.82) * shift * (1.0 - seam * 0.14) * (1.0 + fleck - scuff);
+            out.specPow = 44.0;
+            out.specAmp = 0.36;
+            if (flag >= 3.5 && flag < 4.5) {
+                let bNoise = fbm3(uv * 2.1 + vec2<f32>(2.4, 5.7));
+                let blood = smoothstep(0.45, 0.68, bNoise);
+                surfCol = mix(surfCol, vec3<f32>(0.34, 0.03, 0.025), blood * 0.90);
+                out.specPow = mix(44.0, 72.0, blood);
+                out.specAmp = mix(0.36, 0.68, blood);
+            } else if (flag >= 4.5) {
+                // Jagged twinkling glass shards scattered on hospital tile
+                let gc = floor(uv * 11.0);
+                let gf = fract(uv * 11.0) - 0.5;
+                let hasShard = step(0.60, hash2(gc * 7.3));
+                let angle = hash2(gc * 13.1) * 6.28318;
+                let rotU = gf.x * cos(angle) - gf.y * sin(angle);
+                let rotV = gf.x * sin(angle) + gf.y * cos(angle);
+                let shard = step(abs(rotU) * 1.8 + abs(rotV), 0.34) * hasShard;
+                surfCol = mix(surfCol, vec3<f32>(0.92, 0.98, 1.00), shard * 0.65);
+                out.bump = vec2<f32>(shard * 0.45 * sin(angle), shard * 0.45 * cos(angle));
+                out.specPow = mix(44.0, 110.0, shard);
+                out.specAmp = mix(0.36, 0.98, shard);
+            }
+            out.tint = surfCol / max(ALBEDO[M_FLOOR], vec3<f32>(0.05));
+            return out;
+        }
         if (flag >= 1.5) {
             // Level 3 shallow flooded floor: Puddled-Mud-with-Moss PBR textures + animated standing water ripples
             let t = u.p0.w;
@@ -308,6 +376,20 @@ fn evalSurface(mi: i32, flag: f32, wp: vec3<f32>, n: vec3<f32>, luv: vec2<f32>, 
     }
 
     if (mi == M_CEILING) {
+        if (flag >= 1.5) {
+            // Level 4 Clean white hospital drop-ceiling grid without moldy brown leaks
+            let cId = floor(uv);
+            let cFrac = fract(uv);
+            let edgeDist = min(min(cFrac.x, 1.0 - cFrac.x), min(cFrac.y, 1.0 - cFrac.y));
+            let tbar = 1.0 - smoothstep(0.016, 0.030, edgeDist);
+            let tileTint = 0.80 + 0.05 * hash2(cId * 5.9);
+            let speckle = smoothstep(0.66, 0.88, vnoise(uv * 46.0)) * 0.08 * hiFade;
+            var col = vec3<f32>(tileTint * 0.96, tileTint * 1.0, tileTint * 1.03) * (1.0 - speckle);
+            col = mix(col, vec3<f32>(0.50, 0.55, 0.59), tbar * 0.85);
+            out.tint = col / max(ALBEDO[M_CEILING], vec3<f32>(0.05));
+            out.bump = vec2<f32>(0.0, 0.0);
+            return out;
+        }
         // Acoustic drop-ceiling grid (1.0 m T-bars) with mineral pinholes and sparse organic leak stains
         let cId = floor(uv);
         let cFrac = fract(uv);
@@ -358,6 +440,41 @@ fn evalSurface(mi: i32, flag: f32, wp: vec3<f32>, n: vec3<f32>, luv: vec2<f32>, 
     }
 
     if (mi == M_DOOR) {
+        if (flag >= 1.5 && flag < 2.5) {
+            // Hospital patient / utility flush steel-clad pale sage-white door
+            let u = uv.x;
+            let y = uv.y;
+            let grain = (vnoise(vec2<f32>(u * 14.0, y * 14.0)) - 0.5) * 0.06 * hiFade;
+            let frameEdge = smoothstep(0.08, 0.14, y) * smoothstep(2.48, 2.40, y);
+            let kickPlate = 1.0 - smoothstep(0.32, 0.35, y);
+            var col = mix(vec3<f32>(0.74, 0.80, 0.81), vec3<f32>(0.48, 0.54, 0.57), kickPlate) * (1.0 + grain);
+            out.tint = (col * mix(0.78, 1.0, frameEdge)) / max(ALBEDO[M_DOOR], vec3<f32>(0.05));
+            out.specPow = 36.0;
+            out.specAmp = 0.28;
+            return out;
+        } else if (flag >= 2.5 && flag < 3.5) {
+            // Heavy Bio-Containment Steel Bulkhead Gate (industrial muted gray + hazard bio stripe)
+            let u = uv.x;
+            let y = uv.y;
+            let rib = 1.0 - smoothstep(0.0, 0.03, abs(fract(y / 0.45) - 0.5));
+            let stripe = smoothstep(1.12, 1.15, y) * smoothstep(1.38, 1.35, y);
+            let diag = step(0.5, fract(u * 2.2 + y * 2.2));
+            let haz = mix(vec3<f32>(0.68, 0.11, 0.09), vec3<f32>(0.84, 0.66, 0.10), diag);
+            var col = mix(vec3<f32>(0.40, 0.45, 0.50) * (1.0 - rib * 0.18), haz, stripe * 0.85);
+            out.tint = col / max(ALBEDO[M_DOOR], vec3<f32>(0.05));
+            out.specPow = 32.0;
+            out.specAmp = 0.34;
+            return out;
+        } else if (flag >= 3.5) {
+            // SECURITY Room Reinforced Door
+            let y = uv.y;
+            let panel = smoothstep(0.18, 0.24, y) * smoothstep(2.38, 2.32, y);
+            let col = vec3<f32>(0.32, 0.40, 0.48) * mix(0.76, 1.0, panel);
+            out.tint = col / max(ALBEDO[M_DOOR], vec3<f32>(0.05));
+            out.specPow = 40.0;
+            out.specAmp = 0.40;
+            return out;
+        }
         // Wooden exit door with vertical grain & dark recessed paneling
         let u = uv.x;
         let y = uv.y;
@@ -379,6 +496,23 @@ fn evalSurface(mi: i32, flag: f32, wp: vec3<f32>, n: vec3<f32>, luv: vec2<f32>, 
     }
 
     if (mi == M_CLOSET) {
+        if (flag >= 1.5 && flag < 2.5) {
+            // Draped hospital white cotton bed sheet / mattress
+            let fold = sin(wp.x * 7.5 + wp.z * 6.2) * 0.5 + 0.5;
+            let weave = (vnoise(wp.xz * 26.0) - 0.5) * 0.06 * hiFade;
+            let col = vec3<f32>(0.84, 0.86, 0.88) * (0.90 + 0.12 * fold + weave);
+            out.tint = col / max(ALBEDO[M_CLOSET], vec3<f32>(0.05));
+            out.bump = vec2<f32>(cos(wp.x * 7.5) * 0.15, sin(wp.z * 6.2) * 0.15);
+            return out;
+        } else if (flag >= 2.5) {
+            // Sterile brushed white/steel hospital cabinet or medical cart chassis
+            let grit = (vnoise(uv * 18.0) - 0.5) * 0.08 * hiFade;
+            let col = vec3<f32>(0.68, 0.73, 0.76) * (0.95 + grit);
+            out.tint = col / max(ALBEDO[M_CLOSET], vec3<f32>(0.05));
+            out.specPow = 46.0;
+            out.specAmp = 0.42;
+            return out;
+        }
         // Brushed industrial steel locker: flag > 0.5 = front door panel with vent louvers
         let u = uv.x;
         let y = uv.y;
@@ -498,6 +632,27 @@ fn evalSurface(mi: i32, flag: f32, wp: vec3<f32>, n: vec3<f32>, luv: vec2<f32>, 
             out.emissive = vec3<f32>(0.22, 0.95, 0.42) * (1.0 - cap * 0.85) * 0.85;
             out.specPow = 42.0;
             out.specAmp = 0.55;
+        } else if (fId == 11) {
+            // Cure Dart Gun glowing serum chamber & cyan tip
+            let pulse = 0.80 + 0.20 * sin(u.p0.w * 5.2);
+            col = vec3<f32>(0.18, 0.92, 0.98);
+            out.emissive = vec3<f32>(0.14, 0.82, 0.92) * (0.85 * pulse);
+            out.specPow = 72.0;
+            out.specAmp = 0.85;
+        } else if (fId == 12) {
+            // Jagged glass shard (window breach)
+            col = vec3<f32>(0.76, 0.90, 0.98);
+            out.specPow = 120.0;
+            out.specAmp = 0.95;
+            out.emissive = vec3<f32>(0.08, 0.14, 0.18);
+        } else if (fId == 13) {
+            // Hospital Bio-Clearance Keycard (crisp white + crimson stripe)
+            let band = smoothstep(0.56, 0.62, luv.y) * smoothstep(0.82, 0.76, luv.y);
+            let pulse = 0.75 + 0.25 * sin(u.p0.w * 4.5);
+            col = mix(vec3<f32>(0.94, 0.95, 0.97), vec3<f32>(0.95, 0.16, 0.18), band);
+            out.emissive = vec3<f32>(0.85, 0.12, 0.14) * (band * 0.55 * pulse + 0.10);
+            out.specPow = 48.0;
+            out.specAmp = 0.62;
         }
         out.tint = col;
         return out;
@@ -665,6 +820,28 @@ fn evalPartnerBeam(wp: vec3<f32>, n: vec3<f32>, attFar: f32, wrapAmt: f32) -> f3
     return BEAMGAIN * 0.95 * cone * att * wallFade * u.p2Fwd.w * (0.22 + 0.78 * wrap);
 }
 
+// Level 4 Hospital Wing staggered ceiling strobe lights (cool clinical white fluorescent pools)
+fn evalHospLights(wp: vec3<f32>, n: vec3<f32>, twoSided: bool) -> vec3<f32> {
+    var glow = vec3<f32>(0.0);
+    for (var k = 0; k < 8; k = k + 1) {
+        let h = u.hospLights[k];
+        if (h.w > 0.01) {
+            let hv = h.xyz - wp;
+            if (abs(hv.y) < 3.8) {
+                let hd = length(hv);
+                if (hd < 13.5) {
+                    let att = pow(max(1.0 - smoothstep(0.6, 13.5, hd), 0.001), 1.25);
+                    let ldir = hv / max(hd, 0.01);
+                    let rawDot = dot(n, ldir);
+                    let ndl = select(max(rawDot, 0.0), abs(rawDot), twoSided);
+                    glow += vec3<f32>(0.90, 0.97, 1.06) * (1.85 * h.w * att * (0.42 + 0.58 * ndl));
+                }
+            }
+        }
+    }
+    return glow;
+}
+
 // Floor 1 permanent dim emergency fluorescent power after all breakers are thrown
 fn evalFloor1Emergency(wp: vec3<f32>, n: vec3<f32>, twoSided: bool) -> vec3<f32> {
     let em = u.fxMeta.x;
@@ -730,9 +907,21 @@ fn fsO(v: VOut) -> @location(0) vec4<f32> {
             let hum = 0.88 + 0.12 * sin(u.p0.w * 37.0 + floor(v.wp.x / 6.0) * 2.3);
             emTube = vec3<f32>(0.80, 0.92, 0.78) * (1.15 * u.fxMeta.x * hum);
         }
+    } else if (mi == M_CEILING && v.flag >= 1.5 && v.normal.y < -0.5) {
+        // Hospital fluorescent tube fixture synced directly with nearest active hospLights[k]
+        for (var k = 0; k < 8; k = k + 1) {
+            let hl = u.hospLights[k];
+            if (hl.w > 0.01 && abs(v.wp.x - hl.x) < 0.62 && abs(v.wp.z - hl.z) < 0.18 && abs(v.wp.y - hl.y) < 0.45) {
+                emTube = vec3<f32>(0.94, 0.99, 1.04) * (1.85 * hl.w);
+            }
+        }
     }
-    let brGlow = evalBreakerGlow(v.wp, nBump, false) + evalFloor1Emergency(v.wp, nBump, false);
-    let fog = exp(-FOGD * d);
+    let isHospSurf = (mi == M_WALL && v.flag >= 0.5) || (mi == M_FLOOR && v.flag >= 2.5)
+        || (mi == M_CEILING && v.flag >= 1.5) || (mi == M_DOOR && v.flag >= 1.5)
+        || (mi == M_CLOSET && v.flag >= 1.5);
+    let brGlow = evalBreakerGlow(v.wp, nBump, false) + evalFloor1Emergency(v.wp, nBump, false) + evalHospLights(v.wp, nBump, false);
+    let fog = exp(-select(FOGD, 0.068, isHospSurf) * d);
+    let hospBaseFill = select(vec3<f32>(0.0), vec3<f32>(0.072, 0.086, 0.098), isHospSurf);
     // Subtle metallic sheen on pickup tools/keys + warm foreground lighting ONLY for held viewmodel distance (< 0.90m)
     let itemSheen = select(0.0, 0.14 * (1.0 - smoothstep(1.5, 6.5, d)), mi == M_ITEM);
     let isView = (mi == M_HAND || mi == M_ITEM) && d < 0.90;
@@ -756,7 +945,8 @@ fn fsO(v: VOut) -> @location(0) vec4<f32> {
         }
     }
     let bri = select(1.0, clamp(u.eye.w, 0.50, 1.90), u.eye.w > 0.01);
-    let lit = ALBEDO[mi] * ((vec3<f32>(amb + beam + itemSheen) + fgFill + brGlow) * fog) * surf.tint;
+    let beamAdj = beam * select(1.0, 0.44, isHospSurf);
+    let lit = ALBEDO[mi] * ((vec3<f32>(amb + beamAdj + itemSheen) + fgFill + brGlow + hospBaseFill) * fog) * surf.tint;
     let c = (lit + vec3<f32>(specTerm * fog) + (surf.emissive + emTube) * fog) * bri;
     return vec4<f32>(c, 1.0);
 }
@@ -877,14 +1067,22 @@ fn fsM(v: WMOut) -> @location(0) vec4<f32> {
     let scare = clamp(wu.rotMisc.w, 0.0, 1.0);
     let darkAdapt = select(0.0, 0.055 * (1.0 - smoothstep(1.2, 4.5, d)), u.p1.x < 0.5);
     let amb = (AMBIENT * 0.90 + darkAdapt) * (1.0 + 0.18 * n.y);
-    let brGlow = evalBreakerGlow(v.wp, n, true) + evalFloor1Emergency(v.wp, n, true);
+    let brGlow = evalBreakerGlow(v.wp, n, true) + evalFloor1Emergency(v.wp, n, true) + evalHospLights(v.wp, n, true);
     let fog = exp(-FOGD * d);
 
-    // Keep natural human/flesh texture colors, or paler bleached corpse tint for Monster #2
-    let pale = clamp(wu.rotMisc.z, 0.0, 1.0);
-    let luma = dot(tex, vec3<f32>(0.299, 0.587, 0.114));
-    let paleTex = mix(tex, vec3<f32>(luma * 1.18 + 0.11), 0.56);
-    let wraithCol = mix(tex * vec3<f32>(0.88, 0.85, 0.84), paleTex * vec3<f32>(0.96, 1.00, 1.03), pale);
+    // Natural skin, pale corpse, or pitch-black Shadow Stalker (pale < -0.5)
+    let paleRaw = wu.rotMisc.z;
+    var wraithCol = tex * vec3<f32>(0.88, 0.85, 0.84);
+    if (paleRaw < -0.5) {
+        // Void-black Shadow Stalker: barely catches dim specular highlight in flashlight beam
+        wraithCol = vec3<f32>(0.022, 0.022, 0.028);
+        spec *= 0.45;
+    } else {
+        let pale = clamp(paleRaw, 0.0, 1.0);
+        let luma = dot(tex, vec3<f32>(0.299, 0.587, 0.114));
+        let paleTex = mix(tex, vec3<f32>(luma * 1.18 + 0.11), 0.56);
+        wraithCol = mix(wraithCol, paleTex * vec3<f32>(0.96, 1.00, 1.03), pale);
+    }
     let lit = wraithCol * ((vec3<f32>(amb + beam) + brGlow) * fog + vec3<f32>(scare * 0.95));
     let bri = select(1.0, clamp(u.eye.w, 0.50, 1.90), u.eye.w > 0.01);
     let c = (lit + vec3<f32>(spec * fog)) * bri;
@@ -915,7 +1113,7 @@ fn fsP(v: WMOut) -> @location(0) vec4<f32> {
     beam += evalPartnerBeam(v.wp, n, ATT_OUT, 0.12);
     let darkAdapt = select(0.0, 0.095 * (1.0 - smoothstep(1.2, 4.8, d)), u.p1.x < 0.5);
     let amb = (AMBIENT * 0.95 + darkAdapt) * (1.0 + 0.18 * n.y);
-    let brGlow = evalBreakerGlow(v.wp, n, false) + evalFloor1Emergency(v.wp, n, false);
+    let brGlow = evalBreakerGlow(v.wp, n, false) + evalFloor1Emergency(v.wp, n, false) + evalHospLights(v.wp, n, false);
     let fog = exp(-FOGD * d);
 
     // Subtle foreground bounce light on hands/clothes near camera, especially when holding active flashlight
@@ -923,9 +1121,23 @@ fn fsP(v: WMOut) -> @location(0) vec4<f32> {
     let wrap = clamp((-dot(n, L) + 0.35) / 1.35, 0.08, 1.0);
     let fres = pow(max(1.0 - ndv, 0.001), 2.8) * 0.16;
     let fgAmt = select(0.14 * wrap + fres, (0.26 + 0.32 * wrap + fres) * u.p1.y, u.p1.x > 0.5) * nearFade;
-    let lit = tex * ((vec3<f32>(amb + beam + fgAmt) + brGlow) * fog);
+    var pTex = tex;
+    var eyeEmissive = vec3<f32>(0.0);
+    if (wu.rotMisc.w > 0.5) {
+        // Infected / bloodied hospital monsters (rotMisc.w = 1 = active monster, 2 = dead/neutralized corpse)
+        let isMonster = wu.rotMisc.w < 1.5;
+        let splatter = smoothstep(0.58, 0.80, fbm3(v.lp.xz * 7.5 + v.lp.y * 2.2));
+        pTex = mix(tex, vec3<f32>(0.28, 0.02, 0.02), splatter * 0.55);
+        // Wet crimson sheen on bloodied patches
+        let redDom = clamp((tex.r - max(tex.g, tex.b)) * 2.5, 0.0, 1.0);
+        spec *= (1.0 + redDom * 2.4);
+        // Glowing monster pinprick eyes tagged via alpha=140 (0.55) ONLY while active monster
+        let eyeGlow = select(0.0, step(0.32, texS.a) * step(texS.a, 0.72), isMonster);
+        eyeEmissive = vec3<f32>(1.35, 0.16, 0.10) * eyeGlow;
+    }
+    let lit = pTex * ((vec3<f32>(amb + beam + fgAmt) + brGlow) * fog);
     let bri = select(1.0, clamp(u.eye.w, 0.50, 1.90), u.eye.w > 0.01);
-    let c = (lit + vec3<f32>(spec * fog)) * bri;
+    let c = (lit + vec3<f32>(spec * fog) + eyeEmissive * fog) * bri;
     return vec4<f32>(c, 1.0);
 }
 

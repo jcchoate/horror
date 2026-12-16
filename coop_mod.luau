@@ -4,6 +4,7 @@ local CoopMod: any = {}
 local RaidMod: any = require("raid_mod")
 local VoiceMod: any = require("voice_mod")
 local LobbyMod: any = require("lobby_mod")
+local HospMod: any = require("hosp_mod")
 local OPS: any = {}
 
 local CELL = 3
@@ -11,13 +12,16 @@ local WALLH = 3.0
 local FLOOR_H = 3.6
 local MON_R = 0.45
 local NAV_STEP = 0.5
-local NAV_W, NAV_H = 132, 250
+local NAV_W, NAV_H = 132, 390
 local NAV_CELLS = NAV_W * NAV_H
 
 local GATE_TAG_ID: { [string]: number } = {
     door = 1, wsDoor = 2, escapeDoor = 3, l3UtilityDoor = 4,
     l3CageDoor = 5, l3VentDoor = 6, l3HatchDoor = 7, l3ExitDoor = 8,
+    hospGate1 = 11, hospGate2 = 12, hospGate3 = 13, hospGate4 = 14,
+    hospSecDoor = 15, hospVaultDoor = 16, hospFrontExit = 17,
 }
+CoopMod.Hosp = HospMod
 
 CoopMod.MOD_BATTERY = RaidMod.MOD_BATTERY
 CoopMod.MOD_PARANOID = RaidMod.MOD_PARANOID
@@ -213,6 +217,7 @@ function CoopMod.bind(ops: any)
     RaidMod.bind(ops, CoopMod)
     VoiceMod.bind(ops, CoopMod)
     LobbyMod.bind(ops, CoopMod, RaidMod)
+    HospMod.bind(ops, CoopMod)
 end
 
 function CoopMod.cellCenter(c: number, r: number): (number, number)
@@ -671,6 +676,8 @@ function CoopMod.buildL3(self: any)
     CoopMod.addPipeLeak(self, 16.5, fy, 70.5,  true,  3, -0.10, 0.12)
     CoopMod.addPipeLeak(self, 40.5, fy, 88.5,  true,  3, 0.08, -0.14)
     CoopMod.addPipeLeak(self, 28.5, fy, 102.0, false, 3, -0.12, 0.08)
+
+    HospMod.build(self)
 end
 
 function CoopMod.addFloor2LockKit(self: any, includeDualEscSw: boolean)
@@ -950,9 +957,11 @@ function CoopMod.bakeGridAndNav(self: any)
     RaidMod.ensureLockerClearance(self)
     local L3 = OPS.L3
     for i, b in self.boxes do
-        if b.collide then
-            for gx = math.floor((b.x - b.sx / 2) / 4), math.floor((b.x + b.sx / 2) / 4) do
-                for gz = math.floor((b.z - b.sz / 2) / 4), math.floor((b.z + b.sz / 2) / 4) do
+        local isHospDynDoor = string.sub(b.tag, 1, 9) == "hospDoor_"
+        if b.collide or isHospDynDoor or b.tag == "hospSecDoor" or b.tag == "hospVaultDoor" or b.tag == "hospFrontExit" or string.sub(b.tag, 1, 8) == "hospGate" then
+            local pad = if (isHospDynDoor or b.tag == "hospSecDoor") then 1.05 else 0
+            for gx = math.floor((b.x - math.max(b.sx / 2, pad)) / 4), math.floor((b.x + math.max(b.sx / 2, pad)) / 4) do
+                for gz = math.floor((b.z - math.max(b.sz / 2, pad)) / 4), math.floor((b.z + math.max(b.sz / 2, pad)) / 4) do
                     local key = gx * 1000 + gz
                     local list: { number }? = self.grid[key]
                     if list == nil then
@@ -1001,13 +1010,19 @@ function CoopMod.bakeGridAndNav(self: any)
         local gate = 0
         for _, b in self.boxes do
             local matchFloor = (b.floor == 0) or (fl == 1 and b.floor == 1) or (fl >= 2 and b.floor >= 2)
-            if b.collide and matchFloor and b.tag ~= "intDoor" then
+            local isDynDoor = (b.tag == "intDoor") or (string.sub(b.tag, 1, 9) == "hospDoor_")
+            if b.collide and matchFloor and not isDynDoor then
                 local gid = GATE_TAG_ID[b.tag] or 0
                 if gid == 0 then
                     if OPS.pointInBox(cx, cz, b, MON_R + 0.01) then
                         return true, 0
                     end
                 elseif OPS.pointInBox(cx, cz, b, MON_R + 0.01) then
+                    gate = gid
+                end
+            elseif not b.collide and matchFloor and (GATE_TAG_ID[b.tag] or 0) >= 11 then
+                local gid = GATE_TAG_ID[b.tag]
+                if OPS.pointInBox(cx, cz, b, MON_R + 0.01) then
                     gate = gid
                 end
             end
@@ -1024,8 +1039,14 @@ function CoopMod.bakeGridAndNav(self: any)
                 if f == 0 then
                     open = mc < cfg.f1MapW and mr < cfg.f1MapH and (CoopMod.isOpenCell1(self, mc, mr) or (mc == cfg.stairCol and mr == cfg.stairDoorRow))
                 else
-                    if mr >= l3StartR then
-                        open = (L3.isOpenCell(self, mc, mr) :: boolean)
+                    if cfg.hospBaseR ~= nil and mr >= cfg.hospBaseR and mr <= cfg.hospBaseR + 20 then
+                        open = mc >= 1 and mc <= 17
+                    elseif mr >= l3StartR then
+                        if not cfg.coop and mr == 35 and mc >= 9 and mc <= 12 then
+                            open = true
+                        else
+                            open = (L3.isOpenCell(self, mc, mr) :: boolean)
+                        end
                     else
                         local onStair2 = if cfg.coop then (mc == 19 and mr >= 3 and mr <= 5) else (mc == 15 and (mr == 5 or mr == 6))
                         open = mc < cfg.f1MapW and (CoopMod.isOpenCell2(self, mc, mr) or onStair2)
@@ -1255,7 +1276,7 @@ function CoopMod.sendHostSnapshot(self: any)
             (r.seq and r.seq[1]) or 1, (r.seq and r.seq[2]) or 2, (r.seq and r.seq[3]) or 3,
             r.stepT or 0, r.shiftT or 0, r.failT or 0, r.failWho or "", r.window or 5.0)
     end
-    self.vmNetOut.value = table.concat({ "S", head, table.concat(itParts, ","), table.concat(monParts, "~"), table.concat(glParts, "~"), sfxStr, table.concat(guestParts, "~"), sumStr, raidStr }, "|")
+    self.vmNetOut.value = table.concat({ "S", head, table.concat(itParts, ","), table.concat(monParts, "~"), table.concat(glParts, "~"), sfxStr, table.concat(guestParts, "~"), sumStr, raidStr, HospMod.encodeNet(self) }, "|")
     self.netSeqOut += 1
     self.vmNetSeqOut.value = self.netSeqOut
 end
@@ -1267,12 +1288,19 @@ function CoopMod.sendGuestState(self: any)
         self.pos.x :: number, self.pos.y :: number, self.pos.z :: number, self.yaw :: number, self.pitch :: number,
         b2i(self.flashOn), b2i(self.glowHolding),
         b2i(self.hidden), self.hiddenSlot :: number, self.walkBobAmp :: number, L3.playerWalkT :: number)
-    local g2 = string.format("%d;%.2f;%d;%d;%d;%.2f;%.2f;%.2f;%d;%s;%d;%d",
+    local cfX: number = if self.hosp ~= nil and self.hosp.cureBeamFrom ~= nil then (self.hosp.cureBeamFrom.x or 0) else 0
+    local cfY: number = if self.hosp ~= nil and self.hosp.cureBeamFrom ~= nil then (self.hosp.cureBeamFrom.y or 0) else 0
+    local cfZ: number = if self.hosp ~= nil and self.hosp.cureBeamFrom ~= nil then (self.hosp.cureBeamFrom.z or 0) else 0
+    local ctX: number = if self.hosp ~= nil and self.hosp.cureBeamTo ~= nil then (self.hosp.cureBeamTo.x or 0) else 0
+    local ctY: number = if self.hosp ~= nil and self.hosp.cureBeamTo ~= nil then (self.hosp.cureBeamTo.y or 0) else 0
+    local ctZ: number = if self.hosp ~= nil and self.hosp.cureBeamTo ~= nil then (self.hosp.cureBeamTo.z or 0) else 0
+    local g2 = string.format("%d;%.2f;%d;%d;%d;%.2f;%.2f;%.2f;%d;%s;%d;%d;%d;%.2f;%.2f;%.2f;%.2f;%.2f;%.2f",
         b2i(self.sprinting), self.noiseLevel :: number,
         self.guestActSeq :: number, self.guestDropSeq :: number, self.guestThrowSeq :: number,
         self.guestThrowVel.x :: number, self.guestThrowVel.y :: number, self.guestThrowVel.z :: number,
         math.floor(CoopMod.skinId or 1), safePlayerName(CoopMod.playerName, "PLAYER"),
-        math.floor(self.guestCodeSeq or 0), math.floor(CoopMod.pickupSeq or 0))
+        math.floor(self.guestCodeSeq or 0), math.floor(CoopMod.pickupSeq or 0),
+        math.floor(self.guestCureFireSeq or 0), cfX, cfY, cfZ, ctX, ctY, ctZ)
     self.vmNetOut.value = g1 .. ";" .. g2
     self.netSeqOut += 1
     self.vmNetSeqOut.value = self.netSeqOut
@@ -1375,6 +1403,9 @@ local function applyHostSnapshotTail(self: any, sec: { string }, startedPlay: bo
     end
 
     CoopMod.syncVisualsFromFlags(self)
+    if #sec >= 10 then
+        HospMod.applyNet(self, sec[10])
+    end
     if startedPlay then
         self.phase = PHASE.play
     elseif newPhase == PHASE.dead and prevPhase ~= PHASE.dead then
@@ -1565,6 +1596,19 @@ function CoopMod.applyIncoming(self: any, raw: string)
             if pSeq ~= (gp.lastPickupSeq or 0) then
                 gp.lastPickupSeq = pSeq
                 CoopMod.pickupFor(self, guestSlot, gp.pos.x, gp.pos.y, gp.pos.z, gp.yaw, true)
+            end
+        end
+        if #f >= 31 then
+            local cfSeq = math.floor(tonumber(f[25]) or 0)
+            if cfSeq ~= (gp.lastCureFireSeq or 0) then
+                gp.lastCureFireSeq = cfSeq
+                local fx, fy, fz = tonumber(f[26]) or 0, tonumber(f[27]) or 0, tonumber(f[28]) or 0
+                local tx, ty, tz = tonumber(f[29]) or 0, tonumber(f[30]) or 0, tonumber(f[31]) or 0
+                local dx, dy, dz = tx - fx, ty - fy, tz - fz
+                local ln = math.sqrt(dx * dx + dy * dy + dz * dz)
+                if ln > 0.1 then
+                    HospMod.applyDartRay(self, fx, fy, fz, dx / ln, dy / ln, dz / ln, math.min(24.0, ln + 0.5))
+                end
             end
         end
     elseif tag == "S|" and self.netRole == "guest" then
@@ -2656,7 +2700,8 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
     -- 9. Readable Books, Ledgers & Wall Notes
     if self.notes ~= nil then
         for _, nt in self.notes do
-            if nt.floor == pfl and dist2(px, pz, nt.x, nt.z) < 1.85 then
+            local ntMatch = (nt.floor == pfl) or (nt.floor == 4 and pfl == 2 and HospMod.isHospZ(self, pz))
+            if ntMatch and dist2(px, pz, nt.x, nt.z) < 1.85 then
                 if act and actorId == CoopMod.myId(self) then
                     self.inspectNote = nt
                     OPS.sfxAt(self, "flashClick", self.pos.x, self.pos.z, 4, 0.25, self.pos.y)
@@ -2664,6 +2709,12 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
                 return "[E] READ " .. nt.kind, "grey"
             end
         end
+    end
+
+    -- 9b. Hospital Wing & Cure Endgame Interactions
+    local hPr, hCol = HospMod.interact(self, actorId, px, py, pz, act)
+    if hPr ~= "" then
+        return hPr, hCol
     end
 
     -- 10. Closeable Floor 2 Interior Wooden Doors
@@ -2713,6 +2764,10 @@ function CoopMod.pickupFor(self: any, actorId: number, px: number, py: number, p
                 return if gp.count > 1 then "[RMB] TAKE GLOWSTICK PACK (x5)" else "[RMB] TAKE GLOWSTICK", "green"
             end
         end
+    end
+    local hfPr, hfCol = HospMod.pickup(self, actorId, px, py, pz, act)
+    if hfPr ~= "" then
+        return hfPr, hfCol
     end
     local bestIt: any = nil
     local bestD = 2.0
@@ -3074,6 +3129,10 @@ function CoopMod.pickWaypoint(self: any, minDistOpt: number?, monIdOpt: number?)
     end
 
     local curM = self.monsters[monId]
+    if curM ~= nil and curM.hospKind ~= nil then
+        local hw = HospMod.pickWingWaypoint(self, curM)
+        if hw ~= nil then return hw end
+    end
     local curSec = sectorOf(targetZone, self.mpos.x, self.mpos.z)
     local crossZone = targetZone ~= mZone
     local maxD = if crossZone then 95 elseif wp == self.waypoints3 then 42 else 30
@@ -3235,16 +3294,14 @@ function CoopMod.stepRemoteHazardsAndExit(self: any, dt: number): boolean
             hz.armed = true
         end
     end
-    local winZ = self.cfg.l3ExitWinZ
-    if self.downed or not self.puz.l3ExitOpen or floorForY(self.pos.y) ~= 2 or self.pos.z <= winZ then
-        return false
-    end
-    for _, rp in remotes do
-        if rp.downed or floorForY(rp.pos.y) ~= 2 or rp.pos.z <= winZ then
-            return false
+    local enterZ = self.cfg.l3ExitWinZ
+    if not self.downed and self.puz.l3ExitOpen and floorForY(self.pos.y) == 2 and self.pos.z > enterZ then
+        if not self.nightmare and self.checkpointLevel < 4 then
+            self.checkpointLevel = 4
+            self.cpNoticeT = 3.2
         end
     end
-    return true
+    return false
 end
 
 function CoopMod.evalRemoteStimAll(self: any, evalFn: any, tPos: any, pd: number, hearingFast: boolean,
@@ -3403,7 +3460,9 @@ function CoopMod.prepareRemoteMeshes(self: any, AnimMod: any, emitGripFn: any, u
                 end
             end
             if rp.heldItem > 0 then
-                local im = meshes["item" .. tostring(rp.heldItem)]
+                local im = if rp.heldItem == 9 then meshes["cureGun"]
+                    elseif rp.heldItem == 10 then meshes["item3"]
+                    else meshes["item" .. tostring(rp.heldItem)]
                 if im ~= nil then
                     emitGripFn(self, im, rp.world, rbx, rby, rbz, rCy, rSy, 48, 56, 40, 41, 42, 45, 0.004, -0.007)
                 end
@@ -3997,6 +4056,16 @@ function CoopMod.applyLevelUnlocks(self: any, level: number, openStairDoor: bool
             b.flag = 1
         end
     end
+    if level >= 4 then
+        self.puz.l3ExitOpen = true
+        OPS.shrinkTagged(self, "l3ExitDoor", false)
+        for _, kc in self.keycards do kc.taken = true end
+        self.keycardsHeld = self.cfg.keycardGoal
+        for _, b in self.boxes do
+            if b.tag == "l3ExitSign" then b.flag = 3
+            elseif string.sub(b.tag, 1, 9) == "l3ExitLed" then b.flag = 1 end
+        end
+    end
 end
 
 function CoopMod.solvePeekPose(bones: any, world: { Mat4 }, skin: { Mat4 }, uboStag: buffer,
@@ -4135,6 +4204,10 @@ local function gateOpenById(self: any, gid: number): boolean
     elseif gid == 6 then return self.puz.l3VentOpen
     elseif gid == 7 then return self.puz.l3HatchOpen
     elseif gid == 8 then return self.puz.l3ExitOpen
+    elseif gid >= 11 and gid <= 14 then return (self.hosp == nil) or (self.hosp.activeFuse ~= (gid - 10))
+    elseif gid == 15 then return self.hosp == nil or self.hosp.secDoorOpen
+    elseif gid == 16 then return self.hosp == nil or self.hosp.vaultOpen
+    elseif gid == 17 then return self.hosp ~= nil and self.hosp.frontDoorOpen
     end
     return true
 end
@@ -4240,6 +4313,7 @@ local function gateStateKey(self: any): number
         + (if p.l3VentOpen then 32 else 0)
         + (if p.l3HatchOpen then 64 else 0)
         + (if p.l3ExitOpen then 128 else 0)
+        + (if self.hosp ~= nil then (self.hosp.activeFuse * 256 + (if self.hosp.secDoorOpen then 2048 else 0) + (if self.hosp.vaultOpen then 4096 else 0)) else 0)
 end
 
 function CoopMod.nextMazeStep(self: any, sx: number, sy: number, sz: number, tx: number, ty: number, tz: number): (number, number)
@@ -4463,6 +4537,20 @@ function CoopMod.initSkins(self: any, context: any, loadSkelFn: any, pBones: any
         end
     end
     CoopMod.applyLocalSkin(self, CoopMod.skinId or 1)
+end
+
+function CoopMod.getSkinAsset(_self: any, sid: number): any?
+    local sk = CoopMod.SKINS[sid] or CoopMod.SKINS[1]
+    if sk == nil then
+        return nil
+    end
+    return {
+        vBuf = sk.fullVBuf,
+        fullIBuf = sk.fullIBuf,
+        fullIdxCount = sk.fullIdxCount,
+        img = sk.img,
+        bones = sk.bones,
+    }
 end
 
 local PREVIEW_STATE: { ubo: GPUBuffer?, stag: buffer?, bg: GPUBindGroup?, skinId: number, world: { Mat4 }, skin: { Mat4 } } = {

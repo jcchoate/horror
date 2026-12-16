@@ -168,6 +168,7 @@ def bake_fbx_to_wraith(
     start_s: float = 0.0,
     end_s: float = -1.0,
     include_root_z: bool = False,
+    bake_cadence: bool = False,
 ):
     with open(skel_path, "rb") as f:
         wdata = f.read()
@@ -350,16 +351,43 @@ def bake_fbx_to_wraith(
         else:
             a_align[w] = np.eye(3)
 
-    out = bytearray(struct.pack("<IIff", num_frames, wcount, clip_dur, 0.0))
+    hips_samples = []
+    wm_samples = []
     for k in range(num_frames):
         denom = max(1, num_frames - 1) if include_root_z else num_frames
         t = start_s + (k / denom) * clip_dur
         wm = eval_mix(t)
-        mix_hips = wm[name_to_id["Hips"]][:3, 3] / 100.0
+        wm_samples.append(wm)
+        hips_samples.append(wm[name_to_id["Hips"]][:3, 3] / 100.0)
+
+    cadences = [0.0] * num_frames
+    if bake_cadence and num_frames >= 3:
+        dt_step = clip_dur / max(1, num_frames)
+        vels = np.zeros(num_frames, dtype=np.float64)
+        for k in range(num_frames):
+            k_prev = max(0, k - 1)
+            k_next = min(num_frames - 1, k + 1)
+            span = max(1e-4, (k_next - k_prev) * dt_step)
+            vels[k] = max(0.0, (hips_samples[k_next][2] - hips_samples[k_prev][2]) / span)
+        # Keep only the active arm-pull scoot surges; pause cleanly during arm-reach frames
+        thresh = float(np.percentile(vels, 42))
+        raw_pulse = np.maximum(0.0, vels - thresh) ** 1.35
+        # Smooth with [0.25, 0.5, 0.25] periodic filter so transitions into/out of scoot feel weighty
+        sm = 0.25 * np.roll(raw_pulse, 1) + 0.5 * raw_pulse + 0.25 * np.roll(raw_pulse, -1)
+        mean_val = float(np.mean(sm))
+        if mean_val > 1e-5:
+            sm = sm / mean_val
+        cadences = [float(x) for x in sm]
+        print(f"Cadence stats: thresh={thresh*100:.1f} cm/s, min={min(cadences):.2f}, max={max(cadences):.2f}, zero_frac={sum(1 for c in cadences if c < 0.05)/num_frames:.2f}")
+
+    out = bytearray(struct.pack("<IIff", num_frames, wcount, clip_dur, 0.0))
+    for k in range(num_frames):
+        wm = wm_samples[k]
+        mix_hips = hips_samples[k]
         root_x = float(mix_hips[0] * scale_hips)
         root_y = float((mix_hips[1] - hips_bind_y) * scale_hips + y_offset)
         root_z = float((mix_hips[2] - hips_bind_z) * scale_hips) if include_root_z else 0.0
-        out.extend(struct.pack("<ffff", root_x, root_y, root_z, 0.0))
+        out.extend(struct.pack("<ffff", root_x, root_y, root_z, cadences[k]))
 
         ww = [None] * (wcount + 1)
         for w in range(1, wcount + 1):
@@ -396,6 +424,7 @@ if __name__ == "__main__":
     s_t = float(sys.argv[5]) if len(sys.argv) > 5 else 0.0
     e_t = float(sys.argv[6]) if len(sys.argv) > 6 else -1.0
     use_rz = bool(int(sys.argv[7])) if len(sys.argv) > 7 else False
+    use_cad = bool(int(sys.argv[8])) if len(sys.argv) > 8 else False
     bake_fbx_to_wraith(
         fbx_in,
         "/Users/jared/horror/assets/wraith_skel.bin",
@@ -405,4 +434,5 @@ if __name__ == "__main__":
         start_s=s_t,
         end_s=e_t,
         include_root_z=use_rz,
+        bake_cadence=use_cad,
     )

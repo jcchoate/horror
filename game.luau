@@ -39,7 +39,8 @@ local KEY = {
     a = 65, c = 67, d = 68, e = 69, f = 70, g = 71, h = 72, j = 74, l = 76, n = 78, q = 81, r = 82, s = 83, t = 84, w = 87, x = 88,
     space = 32, enter = 257, tab = 258, kpEnter = 335, esc = 256, bs = 259, shiftL = 340, shiftR = 344,
     up = 265, down = 264, left = 263, right = 262,
-    k0 = 48, k1 = 49, k2 = 50, k3 = 51,
+    k0 = 48, k1 = 49, k2 = 50, k3 = 51, k4 = 52, k5 = 53, k6 = 54, k7 = 55,
+    kp0 = 320, kp1 = 321, kp2 = 322, kp3 = 323, kp4 = 324, kp5 = 325, kp6 = 326, kp7 = 327,
 }
 
 type Box = {
@@ -206,6 +207,21 @@ type Monster = {
     bg: GPUBindGroup?,
     world: { Mat4 },
     skin: { Mat4 },
+    hospKind: number?,
+    hospWing: string?,
+    hospHome: Vec3?,
+    hospSurgeT: number?,
+    hospCured: boolean?,
+    hospDead: boolean?,
+    hospNeutralized: boolean?,
+    hospBayWait: boolean?,
+    hospLeapT: number?,
+    stalkerFrozen: boolean?,
+    hospStalkMem: number?,
+    hospStalkPos: Vec3?,
+    hospMoveSpeed: number?,
+    limperBg: GPUBindGroup?,
+    limperSkin: any?,
 }
 
 type Voice = { src: AudioSource?, snd: AudioSound?, vol: number, base: number }
@@ -385,6 +401,7 @@ type Game = {
     wraithWorld: { Mat4 },
     wraithSkin: { Mat4 },
     wraithCrawl: AnimClip?,
+    wraithDragCrawl: AnimClip?,
     wraithRun: AnimClip?,
     wraithBite: AnimClip?,
     wraithLook: AnimClip?,
@@ -555,6 +572,21 @@ type Game = {
     tWarn: Text,
     tWarnKey: string,
     tLobby: { Text },
+    hosp: any?,
+    slowWalking: boolean?,
+    cctvRenderFloor4: boolean?,
+    stageCCTV: buffer,
+    vertCCTV: number,
+    vbufCCTV: GPUBuffer?,
+    pipeCCTV: GPUPipeline?,
+    cctvUboBG: GPUBindGroup?,
+    cctvImgBG: GPUBindGroup?,
+    cctvTargets: { any }?,
+    dummyView: GPUTextureView?,
+    activeMonHospKind: number?, hospStaticUbos: { any }?,
+    activeMonFrozen: boolean?, activeMonBayWait: boolean?, activeMonSpeed: number?,
+    docMonsters: { any }?, zombieWalk: AnimClip?, zombieRun: AnimClip?, zombieCrawl: AnimClip?,
+    waypoints4: { Vec3 }?, guestCureFireSeq: number?,
 
     -- protocol hooks
     init: ((self: Game, context: Context) -> boolean)?,
@@ -774,6 +806,7 @@ end
 
 local CoopMod: any = require("coop_mod")
 local COOP: any = CoopMod
+local HospMod: any = COOP.Hosp
 
 local MAPH = 10
 local CELL = 3
@@ -840,7 +873,10 @@ local function boxSolidForY(self: Game, b: Box, y: number, isLos: boolean): bool
     if b.tag == "l3ExitDoor" and self.puz.l3ExitOpen then
         return false
     end
-    if isLos and (b.tag == "low" or b.tag == "rail") then
+    if HospMod.doorOpen(self, b) then
+        return false
+    end
+    if isLos and (b.tag == "low" or b.tag == "rail" or b.tag == "hospGlassCol" or b.tag == "hospPaneInvis") then
         return false
     end
     return true
@@ -915,10 +951,17 @@ function COOP.isL3Z(self: Game, z: number): boolean
 end
 
 function L3.showFloor(self: Game, fl: number, bz: number): boolean
+    if self.cctvRenderFloor4 then
+        return fl == 4 or ((fl == 3 or fl == 2) and bz >= (self.cfg.l3ExitPos and self.cfg.l3ExitPos.z - 12 or 90))
+    end
     local splitZ = self.cfg.f2SplitZ
     local stairX = self.cfg.stairZoneXMin - 4.3
+    local hospNear = self.cfg.l3ExitPos ~= nil and self.pos.z >= (self.cfg.l3ExitPos.z - 16.0)
     if self.phase ~= PHASE.play then
         return fl <= 2 or (fl == 3 and bz < splitZ + 17.0)
+    end
+    if hospNear and floorForY(self.pos.y) == 2 then
+        return fl == 4 or ((fl == 3 or fl == 2) and bz >= self.cfg.l3ExitPos.z - 22.0)
     end
     if self.pos.x >= stairX and self.pos.z < splitZ then
         return fl <= 2 or (fl == 3 and bz < splitZ + 15.0)
@@ -930,7 +973,7 @@ function L3.showFloor(self: Game, fl: number, bz: number): boolean
     if self.pos.z < splitZ then
         return fl == 0 or fl == 2 or (fl == 3 and bz < splitZ + 19.0)
     end
-    return fl == 0 or fl == 3 or (fl == 2 and bz >= splitZ - 12.0)
+    return fl == 0 or fl == 3 or (fl == 2 and bz >= splitZ - 12.0) or (hospNear and fl == 4)
 end
 
 function L3.isOnDrySpot(self: Game, px: number, pz: number): boolean
@@ -1483,6 +1526,8 @@ function L3.build(self: Game)
     CoopMod.addPipeLeak(self, 22.5, fy, 37.5, true,  3, -0.10, 0.10)
     CoopMod.addPipeLeak(self, 37.5, fy, 68.5, false, 3, -0.14, 0.06)
     CoopMod.addPipeLeak(self, 46.5, fy, 76.5, true,  3, 0.08, -0.12)
+    -- Level 4 Hospital Wing + Level 1 Front Exit Door
+    HospMod.build(self)
 end
 
 -- the whole level: Floor 1 + Connecting Stairwell + Floor 2 + Level 3 + Props + Items + Grid + Waypoints
@@ -1735,12 +1780,14 @@ local WRAITH_UBO_SIZE = 32 + WRAITH_BONE_COUNT * 64
 
 function COOP.rebuildMaze(self: any, coop: boolean)
     local preset = math.clamp(math.floor(self.mapPreset or 1), 1, 3)
-    if self.builtCoopMap == coop and self.builtMapPreset == preset and #self.boxes > 0 then
+    local rSeed = self.runSeed or 1
+    if self.builtCoopMap == coop and self.builtMapPreset == preset and self.builtRunSeed == rSeed and #self.boxes > 0 then
         return
     end
     self.cfg = COOP.makeCfg(coop, preset)
     self.builtCoopMap = coop
     self.builtMapPreset = preset
+    self.builtRunSeed = rSeed
     self.boxes = {}
     self.grid = {}
     self.navBlocked = {}
@@ -1779,7 +1826,8 @@ function COOP.rebuildMaze(self: any, coop: boolean)
             L3.makeMonster(2, 1.0, 37.5, FLOOR_H, 43.5, 37.5, 36.0),
         }
     end
-    -- Transfer GPU uniform & bind groups onto rebuilt monsters if GPU is ready
+    buildMaze(self)
+    -- Transfer GPU uniform & bind groups onto ALL rebuilt monsters (including Level 4 Hospital roster) if GPU is ready
     if self.wraithBones ~= nil and self.wraithImg ~= nil and self.wraithLayout ~= nil and self.wraithSampler ~= nil then
         local bones = self.wraithBones :: { WraithBone }
         for idx, m in self.monsters do
@@ -1788,6 +1836,8 @@ function COOP.rebuildMaze(self: any, coop: boolean)
                 m.world[bi] = Mat4.identity()
                 m.skin[bi] = Mat4.identity()
             end
+            m.limperBg = nil
+            m.limperSkin = nil
             m.ubo = GPUBuffer.new({size = WRAITH_UBO_SIZE, usage = 'uniform', data = m.uboStag})
             if self.wraithImg.width > 0 and m.ubo ~= nil then
                 m.bg = GPUBindGroup.new({
@@ -1803,7 +1853,6 @@ function COOP.rebuildMaze(self: any, coop: boolean)
             end
         end
     end
-    buildMaze(self)
 end
 
 
@@ -1831,11 +1880,11 @@ local MARGIN = 16                 -- off-screen cull margin (px)
 -- level has ~270 boxes; the far / behind / back-face / off-screen / fog
 -- culls keep the live count far below this, so the overflow drop never fires
 local VSTRIDE = 64                -- bytes/vertex: pos (vec4) + normal (vec4) + mat/flag (vec4)
-local VERT_MAX_O = 65536          -- opaque budget (Floors 1-3 + flooded clutter + viewmodels)
+local VERT_MAX_O = 98304          -- opaque budget (Floors 1-4 + hospital clutter + viewmodels)
 local VERT_MAX_E = 2048           -- emissive budget
 local FX_MAX_VERTS = 4096         -- volumetric beam shafts, dust motes & pipe spray
 local FX_STRIDE = 32              -- bytes/vertex: pos_u (vec4) + misc (vec4)
-local UBO_SIZE = 400              -- the per-frame uniform (layout matches scene.wgsl)
+local UBO_SIZE = 528              -- the per-frame uniform (layout matches scene.wgsl + hospLights)
 
 -- look controls: direct 1:1 mouse / pointer-lock delta + crisp keyboard turning
 local TURN_RATE = 2.4             -- rad/s at full key hold (arrows / Q E)
@@ -2008,6 +2057,7 @@ local MON_PARTS = {
 local function addBoxFaces(self: Game, b: Box, eye: Vec3, fwd: Vec3, right: Vec3, up: Vec3,
     w: number, h: number, focal: number, flash: boolean, flicker: number)
     if (b.sx <= 0.021 and b.sy <= 0.021) or b.tag == "item" or b.tag == "rail"
+        or b.tag == "hospGlassCol" or b.tag == "hospPaneInvis"
         or b.tag == "fuseCover" or b.tag == "fuseCore"
         or b.tag == "escapeChain" or b.tag == "wsChain" or b.tag == "escapeDeadbolt"
         or b.tag == "keycard" or b.tag == "glowPickup" then
@@ -2076,7 +2126,7 @@ local function addBoxFaces(self: Game, b: Box, eye: Vec3, fwd: Vec3, right: Vec3
                 continue
             end
         end
-        if not isGlow and cd > 14.0 then
+        if not isGlow and (cd - rad) > 14.0 then
             -- fog-black cull only beyond close range so tall/nearby stairwell walls & steps never drop out
             local hn
             if nx ~= 0 then
@@ -2285,9 +2335,23 @@ local function updateWraithAnim(self: Game, dt: number)
     -- rises onto two feet and sprints upright like a human during active pursuit (hunt).
     local nmRate = if self.nightmare then 1.15 else 1.0
     local onSurface = COOP.isSurfaceCrawl(L3.activeMonId or 1)
+    local isDragCrawler = self.activeMonHospKind == HospMod.KIND.crawler
     local targetHunch, targetStride, targetReach, targetTilt, targetFreq, targetCrawl = 0.52, 0.58, 1.48, 0.16, 5.4, 1.0
     if self.phase == PHASE.dead then
         targetHunch, targetStride, targetReach, targetTilt, targetFreq, targetCrawl = -0.16, 0.05, 1.45, 0.16, 0.0, 0.0
+    elseif self.activeMonHospKind == HospMod.KIND.stalker then
+        local sp = self.activeMonSpeed or 0
+        if self.activeMonFrozen or sp < 0.15 then
+            targetHunch, targetStride, targetReach, targetTilt, targetFreq, targetCrawl = 0.08, 0.0, 0.05, 0.0, 0.0, 0.0
+        elseif self.mstate == MSTATE.hunt and sp > 2.2 then
+            targetHunch, targetStride, targetReach, targetTilt, targetFreq, targetCrawl = 0.22, 0.90, 0.10, 0.0, 9.4, 0.0
+        else
+            targetHunch, targetStride, targetReach, targetTilt, targetFreq, targetCrawl = 0.14, 0.42, 0.08, 0.0, 4.0, 0.0
+        end
+    elseif self.activeMonBayWait then
+        targetHunch, targetStride, targetReach, targetTilt, targetFreq, targetCrawl = 0.34, 0.0, 0.25, 0.22, 1.8, 0.0
+    elseif self.mstate == MSTATE.hunt and isDragCrawler then
+        targetHunch, targetStride, targetReach, targetTilt, targetFreq, targetCrawl = 0.58, 0.88, 1.54, 0.22, 6.4, 1.0
     elseif self.mstate == MSTATE.hunt and not onSurface then
         targetHunch, targetStride, targetReach, targetTilt, targetFreq, targetCrawl = 0.22, 0.90, 0.10, 0.0, 9.6, 0.0
     elseif self.mstate == MSTATE.hunt and onSurface then
@@ -2302,7 +2366,7 @@ local function updateWraithAnim(self: Game, dt: number)
         targetHunch, targetStride, targetReach, targetTilt, targetFreq, targetCrawl = 0.50, 0.06, 1.46, 0.20, 1.4, 1.0
     end
     -- Stand up fast enough to surprise the player while visibly rising off all fours
-    local rate = if self.phase == PHASE.dead then 14 elseif self.mstate == MSTATE.hunt then 6.5 elseif self.mstate == MSTATE.peek then 7.5 else 5.5
+    local rate = if self.phase == PHASE.dead then 14 elseif self.activeMonFrozen then 16 elseif self.mstate == MSTATE.hunt then 6.5 elseif self.mstate == MSTATE.peek then 7.5 else 5.5
     local k = 1 - math.exp(-rate * dt)
     self.animHunch = lerp(self.animHunch, targetHunch, k)
     self.animStride = lerp(self.animStride, targetStride, k)
@@ -2311,7 +2375,23 @@ local function updateWraithAnim(self: Game, dt: number)
     self.animFreq = lerp(self.animFreq, targetFreq, k)
     self.animCrawl = lerp(self.animCrawl, targetCrawl, k)
     local crawlRate = 0.95 * nmRate
-    if self.phase == PHASE.dead or self.mstate == MSTATE.peek then
+    if self.activeMonHospKind == HospMod.KIND.stalker or self.activeMonBayWait then
+        crawlRate = 0.0
+    elseif isDragCrawler then
+        if self.phase == PHASE.dead or self.mstate == MSTATE.peek then
+            crawlRate = 0.0
+        elseif self.mstate == MSTATE.hunt then
+            crawlRate = 1.40 * nmRate
+        elseif self.mstate == MSTATE.investigate then
+            crawlRate = 1.18 * nmRate
+        elseif self.mstate == MSTATE.search then
+            crawlRate = 1.00 * nmRate
+        elseif isPatrolIdle then
+            crawlRate = 0.15
+        else
+            crawlRate = 0.95 * nmRate
+        end
+    elseif self.phase == PHASE.dead or self.mstate == MSTATE.peek then
         crawlRate = 0.0
     elseif self.mstate == MSTATE.hunt then
         crawlRate = if onSurface then (1.70 * nmRate) else 0.0
@@ -2323,9 +2403,12 @@ local function updateWraithAnim(self: Game, dt: number)
         crawlRate = 0.08
     end
     self.crawlTime += crawlRate * dt
-    local runRate = if self.mstate == MSTATE.hunt and self.phase == PHASE.play and not onSurface then (0.85 * nmRate) else 0.0
+    local runRate = if (self.mstate == MSTATE.hunt or self.mstate == MSTATE.investigate or self.mstate == MSTATE.search)
+        and self.phase == PHASE.play and not onSurface and not self.activeMonFrozen then (0.90 * nmRate) else 0.0
     self.runTime += runRate * dt
-    self.animPhase += self.animFreq * dt
+    if not self.activeMonFrozen then
+        self.animPhase += self.animFreq * dt
+    end
 end
 
 -- Evaluate all 69 bones, smoothly blending quadruped animal crawl (c=1) to upright human sprint (c=0)
@@ -2344,8 +2427,10 @@ local function evalWraithPose(self: any, uboStagOpt: buffer?, worldOpt: { Mat4 }
     local searching = self.mstate == MSTATE.search
     local peeking = self.mstate == MSTATE.peek
     local dead = self.phase == PHASE.dead
-    local t = self.time
-    local stride = self.animStride
+    local frozenStalker = self.activeMonHospKind == HospMod.KIND.stalker and (self.activeMonFrozen == true or (self.activeMonSpeed or 0) < 0.15)
+    local bayWait = self.activeMonBayWait == true
+    local t = if frozenStalker then 0 else self.time
+    local stride = if frozenStalker or bayWait then 0 else self.animStride
 
     local sPh = math.sin(ph)
     local cPh = math.cos(ph)
@@ -2354,29 +2439,36 @@ local function evalWraithPose(self: any, uboStagOpt: buffer?, worldOpt: { Mat4 }
     local sL, cL = math.sin(phL), math.cos(phL)
     local sR, cR = math.sin(phR), math.cos(phR)
 
-    -- Pelvis / spine: horizontal predator posture when crawling; looming forward stare when peeking into lockers
-    local hipPitch = if dead then -0.04 elseif peeking then 0.18 else lerp(0.24, 0.88, c)
-    local hipYaw = if dead then 0.04 * math.sin(t * 21) elseif peeking then 0.03 * math.sin(t * 1.4) else lerp(0.16, 0.14, c) * sPh
-    local hipRoll = if dead then 0 elseif peeking then 0 else -0.14 * c * sPh
+    -- Pelvis / spine: horizontal predator posture when crawling; looming forward stare when peeking/waiting
+    local hipPitch = if dead then -0.04 elseif frozenStalker then 0.06 elseif peeking or bayWait then 0.16 else lerp(0.24, 0.88, c)
+    local hipYaw = if dead then 0.04 * math.sin(t * 21) elseif frozenStalker then 0 elseif peeking or bayWait then 0.03 * math.sin(t * 1.4) else lerp(0.16, 0.14, c) * sPh
+    local hipRoll = if dead or frozenStalker or peeking or bayWait then 0 else -0.14 * c * sPh
 
-    -- Hind legs: kneeling digitigrade drive in crawl; planted stance when peeking; sprint stride in pursuit
-    local lLegU = if peeking then -0.06 else (-0.22 - stride * sL)
-    local rLegU = if peeking then -0.04 else (-0.22 - stride * sR)
+    -- Hind legs: kneeling digitigrade drive in crawl; planted stance when peeking/frozen/waiting; sprint stride in pursuit
+    local standingStill = peeking or frozenStalker or bayWait
+    local lLegU = if standingStill then 0.0 else (-0.22 - stride * sL)
+    local rLegU = if standingStill then 0.0 else (-0.22 - stride * sR)
     local lLegC = -1.34 - stride * 0.52 * sL
     local rLegC = -1.34 - stride * 0.52 * sR
     local lLeg = lerp(lLegU, lLegC, c)
     local rLeg = lerp(rLegU, rLegC, c)
+    if self.activeMonHospKind == 1 then
+        lLeg, rLeg = -1.58, -1.58
+    end
     local lHipRoll = lerp(-0.02, 0.08, c)
     local rHipRoll = lerp(0.02, -0.08, c)
     local lHipYaw = 0.03 * u
     local rHipYaw = -0.03 * u
 
-    local lKneeU = if peeking then 0.14 else (0.25 + stride * 1.42 * math.max(0, math.cos(phL + 0.45)) + 0.46 * math.max(0, math.sin(phL - 0.55)))
-    local rKneeU = if peeking then 0.12 else (0.25 + stride * 1.42 * math.max(0, math.cos(phR + 0.45)) + 0.46 * math.max(0, math.sin(phR - 0.55)))
+    local lKneeU = if standingStill then 0.06 else (0.25 + stride * 1.42 * math.max(0, math.cos(phL + 0.45)) + 0.46 * math.max(0, math.sin(phL - 0.55)))
+    local rKneeU = if standingStill then 0.06 else (0.25 + stride * 1.42 * math.max(0, math.cos(phR + 0.45)) + 0.46 * math.max(0, math.sin(phR - 0.55)))
     local lKneeC = 1.62 + stride * 0.55 * math.max(0, cL)
     local rKneeC = 1.62 + stride * 0.55 * math.max(0, cR)
     local lKnee = lerp(lKneeU, lKneeC, c)
     local rKnee = lerp(rKneeU, rKneeC, c)
+    if self.activeMonHospKind == 1 then
+        lKnee, rKnee = 0.08, 0.08
+    end
     local lFootBend = lerp(0.42 * sL - 0.22 * math.max(0, cL), -0.45 - 0.25 * sL, c)
     local rFootBend = lerp(0.42 * sR - 0.22 * math.max(0, cR), -0.45 - 0.25 * sR, c)
 
@@ -2387,10 +2479,10 @@ local function evalWraithPose(self: any, uboStagOpt: buffer?, worldOpt: { Mat4 }
     local upperTwist = -lerp(0.22, 0.24, c) * sPh
     local upperRoll = spineRoll * 0.85
 
-    local lShLift = 0.14 * c - 0.10 * c * sPh
-    local rShLift = -0.14 * c + 0.10 * c * sPh
-    local lShFwd = 0.20 * u * (-sPh) + 0.14 * c * (-sR) + 0.08
-    local rShFwd = 0.20 * u * sPh + 0.14 * c * (-sL) + 0.08
+    local lShLift = if frozenStalker or bayWait then 0.14 else (0.14 * c - 0.10 * c * sPh)
+    local rShLift = if frozenStalker or bayWait then -0.14 else (-0.14 * c + 0.10 * c * sPh)
+    local lShFwd = if frozenStalker or bayWait then 0 else (0.20 * u * (-sPh) + 0.14 * c * (-sR) + 0.08)
+    local rShFwd = if frozenStalker or bayWait then 0 else (0.20 * u * sPh + 0.14 * c * (-sL) + 0.08)
 
     local lArmF, rArmF, lArmOut, rArmOut, lArmTwist, rArmTwist
     local lElbow, rElbow, lElbowLat, rElbowLat, lHandPitch, rHandPitch, lHandRoll, rHandRoll
@@ -2403,11 +2495,11 @@ local function evalWraithPose(self: any, uboStagOpt: buffer?, worldOpt: { Mat4 }
         lHandPitch, rHandPitch = 0.20 * math.sin(t * 28), -0.20 * math.cos(t * 31)
         lHandRoll, rHandRoll = 0.15 * math.sin(t * 23), 0.15 * math.cos(t * 25)
     else
-        -- Upright human sprint (c=0) matched to running.mov, or tense standing locker stare:
-        local lArmFU = if peeking then (-1.36 + 0.04 * math.sin(t * 2.1)) else (0.25 + 0.55 * sL)
-        local rArmFU = if peeking then (-1.36 - 0.04 * math.sin(t * 2.1)) else (0.25 + 0.55 * sR)
-        local lElbowU = if peeking then -0.34 else (-1.08 + 0.14 * sL)
-        local rElbowU = if peeking then -0.34 else (-1.08 + 0.14 * sR)
+        -- Upright human sprint (c=0), statue Stalker, or tense standing stare behind glass/locker:
+        local lArmFU = if frozenStalker then -0.06 elseif peeking then (-1.36 + 0.04 * math.sin(t * 2.1)) elseif bayWait then (-0.14 + 0.04 * math.sin(t * 2.1)) else (0.25 + 0.55 * sL)
+        local rArmFU = if frozenStalker then -0.06 elseif peeking then (-1.36 - 0.04 * math.sin(t * 2.1)) elseif bayWait then (-0.14 - 0.04 * math.sin(t * 2.1)) else (0.25 + 0.55 * sR)
+        local lElbowU = if frozenStalker then -0.22 elseif peeking then -0.34 elseif bayWait then -0.34 else (-1.08 + 0.14 * sL)
+        local rElbowU = if frozenStalker then -0.22 elseif peeking then -0.34 elseif bayWait then -0.34 else (-1.08 + 0.14 * sR)
 
         -- Quadruped animal crawl (c=1): diagonal forelimb stride reaching straight down to floor
         local ampArmC = stride * 0.72
@@ -2418,15 +2510,15 @@ local function evalWraithPose(self: any, uboStagOpt: buffer?, worldOpt: { Mat4 }
 
         lArmF = lerp(lArmFU, lArmFC, c)
         rArmF = lerp(rArmFU, rArmFC, c)
-        lArmOut = lerp(if peeking then 0.04 else -0.32, -0.06, c)
-        rArmOut = lerp(if peeking then -0.04 else 0.32, 0.06, c)
+        lArmOut = lerp(if frozenStalker or bayWait then -1.24 elseif peeking then 0.04 else -0.32, -0.06, c)
+        rArmOut = lerp(if frozenStalker or bayWait then 1.24 elseif peeking then -0.04 else 0.32, 0.06, c)
         -- Compensate rest upperChest asymmetry + A-pose forearm flare so both hands pump strictly parallel to ribs
-        lArmTwist = lerp(-0.18, -0.06 * sR, c)
-        rArmTwist = lerp(0.06, 0.06 * sL, c)
+        lArmTwist = if frozenStalker or bayWait then 0 else lerp(-0.18, -0.06 * sR, c)
+        rArmTwist = if frozenStalker or bayWait then 0 else lerp(0.06, 0.06 * sL, c)
         lElbow = lerp(lElbowU, lElbowC, c)
         rElbow = lerp(rElbowU, rElbowC, c)
-        lElbowLat = lerp(-0.22, 0.04, c)
-        rElbowLat = lerp(0.16, -0.04, c)
+        lElbowLat = if frozenStalker or bayWait then 0 else lerp(-0.22, 0.04, c)
+        rElbowLat = if frozenStalker or bayWait then 0 else lerp(0.16, -0.04, c)
         lHandPitch = lerp(-0.08 + 0.14 * math.cos(phL - 0.4), 0.95 - 0.35 * math.max(0, cR), c)
         rHandPitch = lerp(-0.08 + 0.14 * math.cos(phR - 0.4), 0.95 - 0.35 * math.max(0, cL), c)
         lHandRoll = lerp(0.04 * sL, 0.08 * math.sin(phR), c)
@@ -2449,7 +2541,9 @@ local function evalWraithPose(self: any, uboStagOpt: buffer?, worldOpt: { Mat4 }
         elseif peeking then -0.22 + 0.04 * math.sin(t * 2.6)
         else -0.18 * u - 0.62 * c + (if hunting then 0.04 * math.cos(2 * ph) else 0.06 * math.sin(2 * ph))
 
-    local cClip = self.wraithCrawl
+    local cClip = if self.activeMonHospKind == HospMod.KIND.crawler and self.wraithDragCrawl ~= nil
+        then self.wraithDragCrawl
+        else self.wraithCrawl
     local rClip = self.wraithRun
     local bClip = self.wraithBite
     local lClip = self.wraithLook
@@ -2497,7 +2591,7 @@ local function evalWraithPose(self: any, uboStagOpt: buffer?, worldOpt: { Mat4 }
                 local bx, by, bz, bw = Anim.nlerpQuat(lx, ly, lz, lw, cx, cy, cz, cw, c)
                 delta = Anim.quatMat4(bx, by, bz, bw)
             end
-        elseif not dead and not peeking and hasCrawl and cClip ~= nil and hasRun and rClip ~= nil then
+        elseif not dead and not frozenStalker and not bayWait and not peeking and hasCrawl and cClip ~= nil and hasRun and rClip ~= nil then
             if c >= 0.995 then
                 local qx, qy, qz, qw = Anim.sampleQuat(cClip, cf0, cf1, cAlpha, i)
                 delta = Anim.quatMat4(qx, qy, qz, qw)
@@ -2606,6 +2700,48 @@ local function evalWraithPose(self: any, uboStagOpt: buffer?, worldOpt: { Mat4 }
     end
 end
 
+-- Natural motionless supine corpse pose (arms resting naturally alongside body on table/floor, orthonormal supine rootFrame)
+local function evalWraithSupine(self: any, uboStagOpt: buffer?, worldOpt: { Mat4 }?, skinOpt: { Mat4 }?)
+    local bones = self.wraithBones
+    if bones == nil then return end
+    local world = worldOpt or self.wraithWorld
+    local skin = skinOpt or self.wraithSkin
+    local uboStag = uboStagOpt or self.wraithUboStag
+    local supineRoot = Mat4.values(1, 0, 0, 0,  0, 0, -1, 0,  0, 1, 0, 0,  0, 0, 0, 1)
+    local tmp = Mat4.identity()
+    for i = 1, #bones do
+        local b = bones[i]
+        local delta: Mat4? = nil
+        if i == JB.head then
+            delta = axisAngleMat4(b.axX, 0.08) * axisAngleMat4(b.axY, 0.14)
+        elseif i == JB.lThigh then
+            delta = axisAngleMat4(b.axX, -0.05) * axisAngleMat4(b.axZ, -0.05)
+        elseif i == JB.rThigh then
+            delta = axisAngleMat4(b.axX, -0.07) * axisAngleMat4(b.axZ, 0.06)
+        elseif i == JB.lShin or i == JB.rShin then
+            delta = axisAngleMat4(b.axX, 0.12)
+        elseif i == JB.lShoulder then
+            delta = axisAngleMat4(b.axZ, 0.12)
+        elseif i == JB.rShoulder then
+            delta = axisAngleMat4(b.axZ, -0.12)
+        elseif i == JB.lUpperArm then
+            delta = axisAngleMat4(b.axX, -0.08) * axisAngleMat4(b.axZ, -1.22)
+        elseif i == JB.rUpperArm then
+            delta = axisAngleMat4(b.axX, -0.08) * axisAngleMat4(b.axZ, 1.22)
+        elseif i == JB.lForearm or i == JB.rForearm then
+            delta = axisAngleMat4(b.axX, -0.22)
+        end
+        local lmat = if delta ~= nil then Mat4.multiplyAffine(tmp, b.localRest, delta) else b.localRest
+        if b.parent > 0 then
+            Mat4.multiplyAffine(world[i], world[b.parent], lmat)
+        else
+            Mat4.multiplyAffine(world[i], supineRoot, lmat)
+        end
+        Mat4.multiplyAffine(skin[i], world[i], b.ibm)
+        skin[i]:writeToBuffer(uboStag, 32 + (i - 1) * 64)
+    end
+end
+
 local MeshMod: any = require("mesh_mod")
 local function buildViewMeshes(): { [string]: LocalMesh }
     return MeshMod.build(MAT)
@@ -2665,11 +2801,11 @@ local function addWorldItems(self: any, eye: Vec3, fwd: Vec3, right: Vec3, up: V
         if b == nil or b.y < -2 then continue end
         if not L3.showFloor(self, b.floor, b.z) then continue end
         if not inView(b.x, b.y, b.z, 16.0) then continue end
-        local mesh = meshes["item" .. tostring(it.id)]
+        local mesh = if it.id == 10 then meshes["item3"] else meshes["item" .. tostring(it.id)]
         if mesh == nil then continue end
         local ang = it.id * 0.72 + 0.35
         local ca, sa = math.cos(ang), math.sin(ang)
-        if it.id == 3 then
+        if it.id == 3 or it.id == 10 then
             emitWorldMesh(self, mesh, b.x, b.y - 0.055, b.z - 0.048,
                 ca, 0, -sa,  0, 1, 0,  sa, 0, ca, 2.0)
         else
@@ -2781,6 +2917,9 @@ local function addWorldItems(self: any, eye: Vec3, fwd: Vec3, right: Vec3, up: V
                 emitWorldMesh(self, sf, sfPos.x, FLOOR_H + 0.55, sfPos.z + 0.04, 1,0,0, 0,1,0, 0,0,1, 1.0)
             end
         end
+    end
+    if L3.showFloor(self, 4, (cfg.hospZ0 or 108) + 21.6) then
+        HospMod.emitMeshes(self, emitWorldMesh, meshes, inView)
     end
 
     -- 4. Level 3 Security Keycards, Glowstick Pickups, Thrown Live Glowsticks & Level 3 Lock Hardware
@@ -2959,13 +3098,70 @@ local function addViewModel(self: any, eye: Vec3, fwd: Vec3, right: Vec3, up: Ve
     -- Currently held puzzle item gripped inside Remy's real right hand
     local hid = self.heldItem
     if hid > 0 then
-        local im = meshes["item" .. tostring(hid)]
+        local im = if hid == 9 then meshes["cureGun"] elseif hid == 10 then meshes["item3"] else meshes["item" .. tostring(hid)]
         if im ~= nil then
             if hasRig then
                 emitGripMesh(im, 48, 56, 40, 41, 42, 45, 0.004, -0.007)
             else
                 emitCamMesh(im, 0.146 + bobX, -0.124 + bobY, 0.210, -0.34, 0.30)
             end
+        end
+    end
+end
+
+-- Emit an axis-aligned 0..1 UV-mapped vertical quad into dedicated stageCCTV (SECURITY Room 3D CCTV screens)
+local function emitTexturedQuad(self: Game, cx: number, cy: number, cz: number, qw: number, qh: number,
+    nx: number, ny: number, nz: number, _mat: number, flag: number)
+    local n = self.vertCCTV or 0
+    if n + 6 > 64 or self.stageCCTV == nil then return end
+    self.vertCCTV = n + 6
+    local camIdx = math.max(0, math.floor(flag - 20 + 0.5))
+    local hw, hh = qw * 0.5, qh * 0.5
+    -- facing +Z toward operator looking -Z: screen-left is +X (u=0), screen-right is -X (u=1)
+    local p1 = { cx + hw, cy + hh, cz, 0, 0 }
+    local p2 = { cx - hw, cy + hh, cz, 1, 0 }
+    local p3 = { cx - hw, cy - hh, cz, 1, 1 }
+    local p4 = { cx + hw, cy - hh, cz, 0, 1 }
+    local pts = { p1, p2, p3, p1, p3, p4 }
+    local byteBase = n * VSTRIDE
+    for i = 1, 6 do
+        local pt = pts[i]
+        local off = byteBase + (i - 1) * VSTRIDE
+        Vector.xyz(pt[1], pt[2], pt[3]):writeVec4(self.stageCCTV, off, 0)
+        Vector.xyz(nx, ny, nz):writeVec4(self.stageCCTV, off + 16, 0)
+        Vector.xyz(camIdx, 0, pt[4]):writeVec4(self.stageCCTV, off + 32, pt[5])
+    end
+end
+
+-- Emit a single oriented bounding box directly into stageO (e.g. Cure Dart beam tracer)
+local function emitRotBoxQuad(self: Game, cx: number, cy: number, cz: number, sx: number, sy: number, sz: number,
+    rx: number, ry: number, rz: number, mat: number, flag: number)
+    local cx0, sx0 = math.cos(rx), math.sin(rx)
+    local cy0, sy0 = math.cos(ry), math.sin(ry)
+    local cz0, sz0 = math.cos(rz), math.sin(rz)
+    local axX, axY, axZ = cy0 * cz0 + sy0 * sx0 * sz0, cx0 * sz0, -sy0 * cz0 + cy0 * sx0 * sz0
+    local ayX, ayY, ayZ = -cy0 * sz0 + sy0 * sx0 * cz0, cx0 * cz0, sy0 * sz0 + cy0 * sx0 * cz0
+    local azX, azY, azZ = sy0 * cx0, -sx0, cy0 * cx0
+    local hx, hy, hz = sx * 0.5, sy * 0.5, sz * 0.5
+    for fi = 1, 6 do
+        local n = self.vertO
+        if n + 6 > VERT_MAX_O then return end
+        self.vertO = n + 6
+        local f = FACES[fi]
+        local wnx = axX * f[5] + ayX * f[6] + azX * f[7]
+        local wny = axY * f[5] + ayY * f[6] + azY * f[7]
+        local wnz = axZ * f[5] + ayZ * f[6] + azZ * f[7]
+        local byteBase = n * VSTRIDE
+        for i = 1, 6 do
+            local c = CORNERS[f[QUAD_VERTS[i]] + 1]
+            local lx, ly, lz = c.x * hx, c.y * hy, c.z * hz
+            local wx = cx + axX * lx + ayX * ly + azX * lz
+            local wy = cy + axY * lx + ayY * ly + azY * lz
+            local wz = cz + axZ * lx + ayZ * ly + azZ * lz
+            local off = byteBase + (i - 1) * VSTRIDE
+            Vector.xyz(wx, wy, wz):writeVec4(self.stageO, off, 0)
+            Vector.xyz(wnx, wny, wnz):writeVec4(self.stageO, off + 16, 0)
+            Vector.xyz(mat, flag, 0):writeVec4(self.stageO, off + 32, 0)
         end
     end
 end
@@ -3173,11 +3369,89 @@ local function drawScene(self: any, renderer: Renderer)
         Vector.xyz(0, 0, 1):writeVec4(uboStag, 368, 0)
     end
     Vector.xyz(f1EmAmt, p2HitDist, myHitDist):writeVec4(uboStag, 384, 0)
+    HospMod.writeLightsUbo(self, uboStag, 400)
+
+    -- Update 1 offscreen CCTV camera texture per frame when inside Hospital Wing (scene bindGroup stays free of CCTV targets)
+    if self.phase == PHASE.play and bindGroup ~= nil then
+        HospMod.stepCctvRender(self, function(gs: any, cx: number, cy: number, cz: number, cYaw: number, cPitch: number, _idx: number, camCanvas: any, camDepthView: any)
+            local cfwd, cright, cup = camBasis(cYaw, cPitch)
+            local cEye = v3(cx, cy, cz)
+            local cW, cH = 256, 144
+            local cFocal = (cH * 0.5) / math.tan(math.rad(68) * 0.5)
+            gs.cctvRenderFloor4 = true
+            Vector.xyz(cx, cy, cz):writeVec4(uboStag, 0, math.max(1.35, gs.brightness))
+            Vector.xyz(cfwd.x, cfwd.y, cfwd.z):writeVec4(uboStag, 16, 0)
+            Vector.xyz(cright.x, cright.y, cright.z):writeVec4(uboStag, 32, 0)
+            Vector.xyz(cup.x, cup.y, cup.z):writeVec4(uboStag, 48, 0)
+            Vector.xyz(cFocal, cW, cH):writeVec4(uboStag, 64, gs.time)
+            Vector.xyz(0, 1, 0):writeVec4(uboStag, 80, 1.0)
+            uboBuf:write(uboStag, 0, 0, UBO_SIZE)
+            gs.vertO = 0
+            gs.vertE = 0
+            for _, b in gs.boxes do
+                if L3.showFloor(gs, b.floor, b.z) and string.sub(b.tag, 1, 8) ~= "hospMonitor" then
+                    addBoxFaces(gs, b, cEye, cfwd, cright, cup, cW, cH, cFocal, false, 1)
+                end
+            end
+            if gs.vertO > 0 then vbufO:write(stageO, 0, 0, gs.vertO * VSTRIDE) end
+            if gs.vertE > 0 then vbufE:write(stageE, 0, 0, gs.vertE * VSTRIDE) end
+            local cPass = camCanvas:beginRenderPass({
+                color = {{loadOp = 'clear', storeOp = 'store', clearColor = {0.02, 0.04, 0.04, 1}}},
+                depthStencil = {view = camDepthView, depthLoadOp = 'clear', depthStoreOp = 'discard', depthClearValue = 1.0},
+            })
+            cPass:setViewport(0, 0, cW, cH)
+            cPass:setBindGroup(0, bindGroup)
+            cPass:setPipeline(pipeO)
+            cPass:setVertexBuffer(0, vbufO)
+            if gs.vertO > 0 then cPass:draw(gs.vertO) end
+            if gs.pipeM ~= nil and gs.wraithVBuf ~= nil and gs.wraithIBuf ~= nil then
+                for _, hm in gs.monsters do
+                    if hm.bg ~= nil and not hm.hospNeutralized and hm.pos.y > 2.0 and HospMod.isHospZ(gs, hm.pos.z) then
+                        if hm.hospKind == HospMod.KIND.limper and hm.limperBg ~= nil and hm.limperSkin ~= nil then
+                            cPass:setPipeline(gs.pipeP)
+                            cPass:setBindGroup(1, hm.limperBg)
+                            cPass:setVertexBuffer(0, hm.limperSkin.vBuf)
+                            cPass:setIndexBuffer(hm.limperSkin.fullIBuf, 'uint16')
+                            cPass:drawIndexed(hm.limperSkin.fullIdxCount)
+                        else
+                            cPass:setPipeline(gs.pipeM)
+                            cPass:setBindGroup(1, hm.bg)
+                            cPass:setVertexBuffer(0, gs.wraithVBuf)
+                            cPass:setIndexBuffer(gs.wraithIBuf, 'uint16')
+                            cPass:drawIndexed(gs.wraithIdxCount)
+                        end
+                    end
+                end
+            end
+            if gs.pipeP ~= nil and gs.playerBG ~= nil and gs.playerVBuf ~= nil and gs.playerIBuf ~= nil and gs.pos.y > 2.0 then
+                cPass:setPipeline(gs.pipeP)
+                cPass:setBindGroup(1, gs.playerBG)
+                cPass:setVertexBuffer(0, gs.playerVBuf)
+                cPass:setIndexBuffer(gs.playerIBuf, 'uint16')
+                cPass:drawIndexed(gs.playerIdxCount)
+            end
+            if gs.pipeFX ~= nil and gs.vertE > 0 then
+                cPass:setPipeline(pipeE)
+                cPass:setVertexBuffer(0, vbufE)
+                cPass:draw(gs.vertE)
+            end
+            cPass:finish()
+            gs.cctvRenderFloor4 = false
+        end)
+        -- Restore main camera uniform after offscreen CCTV pass
+        Vector.xyz(eye.x, eye.y, eye.z):writeVec4(uboStag, 0, self.brightness)
+        Vector.xyz(fwd.x, fwd.y, fwd.z):writeVec4(uboStag, 16, 0)
+        Vector.xyz(right.x, right.y, right.z):writeVec4(uboStag, 32, 0)
+        Vector.xyz(up.x, up.y, up.z):writeVec4(uboStag, 48, 0)
+        Vector.xyz(focal, w, h):writeVec4(uboStag, 64, self.time)
+        Vector.xyz(if flash then 1 else 0, flicker, if self.signOn then 1 else 0):writeVec4(uboStag, 80, eyeGlow)
+    end
     uboBuf:write(uboStag, 0, 0, UBO_SIZE)
 
     -- one fresh quad stream per frame (the depth buffer is cleared in the pass)
     self.vertO = 0
     self.vertE = 0
+    self.vertCCTV = 0
     for _, b in self.boxes do
         if not L3.showFloor(self, b.floor, b.z) then
             continue
@@ -3186,6 +3460,7 @@ local function drawScene(self: any, renderer: Renderer)
     end
     L3.emitRotBoxes(self, eye, fwd, right, up, w, h, focal, flash, flicker)
     addWorldItems(self, eye, fwd, right, up, w, h, focal)
+    HospMod.emitWorldExtras(self, eye, fwd, right, up, w, h, focal)
     local usePlayerMesh = inWorld and not self.hidden
         and self.pipeP ~= nil and self.playerVBuf ~= nil and self.playerIBuf ~= nil and self.playerIdxCount > 0
     if usePlayerMesh and self.playerUbo ~= nil then
@@ -3295,19 +3570,84 @@ local function drawScene(self: any, renderer: Renderer)
             self.animTilt, self.animFreq, self.animCrawl, self.crawlTime, self.runTime
         for idx, m in list do
             if m.ubo == nil then continue end
-            if self.phase ~= PHASE.dead and (m.pos.y < -5.0 or not L3.showFloor(self, floorForY(m.pos.y), m.pos.z)) then
+            local mFl = if HospMod.isHospZ(self, m.pos.z) and floorForY(m.pos.y) == 2 then 4 else floorForY(m.pos.y)
+            if self.phase ~= PHASE.dead and (m.pos.y < -5.0 or not L3.showFloor(self, mFl, m.pos.z)) then
+                continue
+            end
+            if m.hospNeutralized then
+                local sy, cy = math.sin(m.headYaw), math.cos(m.headYaw)
+                local isZombie = (m.hospKind == HospMod.KIND.limper)
+                if isZombie and self.playerBones ~= nil then
+                    local dm = self.docMonsters
+                    local fallback = COOP.getSkinAsset(self, if (m.id % 2) == 0 then 2 else 4)
+                    local sk = m.limperSkin or (if dm ~= nil and #dm >= 2 then dm[(m.id % 2) + 1] elseif dm ~= nil and dm[1] ~= nil then dm[1] else fallback)
+                    if sk ~= nil and sk.img ~= nil and sk.img.width > 0 and m.limperBg == nil and self.wraithLayout ~= nil then
+                        m.limperSkin = sk
+                        m.limperBg = GPUBindGroup.new({
+                            layout = self.wraithLayout,
+                            ubos = {{ slot = 0, buffer = m.ubo }},
+                            textures = {{ slot = 1, view = sk.img:view() }},
+                            samplers = {{ slot = 2, sampler = self.wraithSampler }},
+                        })
+                    end
+                    local endT = if L3.playerDying ~= nil then L3.playerDying.dur else 2.0
+                    Anim.evalDyingPlayer(if sk then sk.bones else self.playerBones, m.world, m.skin, m.uboStag, L3.playerDying, endT)
+                    local rx, ry, rz = 0, 0, 0
+                    if L3.playerDying ~= nil then rx, ry, rz = Anim.sampleRootClamped(L3.playerDying, endT) end
+                    Vector.xyz(m.pos.x + cy * rx + sy * rz, m.pos.y + ry, m.pos.z - sy * rx + cy * rz):writeVec4(m.uboStag, 0, 1.0)
+                    Vector.xyz(sy, cy, self.time):writeVec4(m.uboStag, 16, if m.hospCured then 0.0 else 2.0)
+                else
+                    evalWraithSupine(self, m.uboStag, m.world, m.skin)
+                    Vector.xyz(m.pos.x, m.pos.y + 0.11, m.pos.z):writeVec4(m.uboStag, 0, 1.38)
+                    Vector.xyz(sy, cy, m.pale):writeVec4(m.uboStag, 16, 0)
+                end
+                m.ubo:write(m.uboStag, 0, 0, WRAITH_UBO_SIZE)
+                drawMonsters[#drawMonsters + 1] = m
+                continue
+            end
+            if m.hospKind == HospMod.KIND.limper and self.playerBones ~= nil then
+                local dm = self.docMonsters
+                local fallback = COOP.getSkinAsset(self, if (m.id % 2) == 0 then 2 else 4)
+                local sk = m.limperSkin or (if dm ~= nil and #dm >= 2 then dm[(m.id % 2) + 1] elseif dm ~= nil and dm[1] ~= nil then dm[1] else fallback)
+                if sk ~= nil and sk.img ~= nil and sk.img.width > 0 and m.limperBg == nil and self.wraithLayout ~= nil then
+                    m.limperSkin = sk
+                    m.limperBg = GPUBindGroup.new({
+                        layout = self.wraithLayout,
+                        ubos = {{ slot = 0, buffer = m.ubo }},
+                        textures = {{ slot = 1, view = sk.img:view() }},
+                        samplers = {{ slot = 2, sampler = self.wraithSampler }},
+                    })
+                end
+                local sy, cy = math.sin(m.headYaw), math.cos(m.headYaw)
+                local isCrawl = m.hospKind == HospMod.KIND.crawler
+                local useBones = if sk ~= nil then sk.bones else self.playerBones
+                local ry = Anim.evalZombie(useBones, m.world, m.skin, m.uboStag,
+                    self.zombieWalk or L3.playerWalk, self.zombieRun, self.zombieCrawl,
+                    m.runTime, m.crawlTime, isCrawl, m.state ~= MSTATE.patrol, self.time)
+                Vector.xyz(m.pos.x, m.pos.y + ry, m.pos.z):writeVec4(m.uboStag, 0, 1.02)
+                Vector.xyz(sy, cy, self.time):writeVec4(m.uboStag, 16, 1.0)
+                m.ubo:write(m.uboStag, 0, 0, WRAITH_UBO_SIZE)
+                drawMonsters[#drawMonsters + 1] = m
                 continue
             end
             L3.syncActiveMonster(self, m)
+            self.activeMonHospKind = m.hospKind or 0
+            self.activeMonFrozen = (m.hospKind == HospMod.KIND.stalker and (m.stalkerFrozen == true or (m.hospMoveSpeed or 0) < 0.15))
+            self.activeMonBayWait = (m.hospBayWait == true)
+            self.activeMonSpeed = m.hospMoveSpeed or 0
             local mpx = if self.phase == PHASE.dead then mx else m.pos.x
             local mpz = if self.phase == PHASE.dead then mz else m.pos.z
             local mpYaw = if self.phase == PHASE.dead then mYaw else m.headYaw
-            local moving = self.phase == PHASE.play and m.state ~= MSTATE.search and m.state ~= MSTATE.peek
+            local frozenStalker = self.activeMonFrozen == true
+            local bayWait = self.activeMonBayWait == true
+            local moving = self.phase == PHASE.play and m.state ~= MSTATE.search and m.state ~= MSTATE.peek and not frozenStalker and not bayWait
             local ph = m.animPhase
             local runShift, runBob = 0, 0
             local lxOff, lzOff = 0, 0
             local lClip = self.wraithLook
-            if m.state == MSTATE.peek then
+            if frozenStalker or bayWait then
+                runShift, runBob = 0, -0.02
+            elseif m.state == MSTATE.peek then
                 if lClip ~= nil and self.wraithBones ~= nil and lClip.bones == #self.wraithBones then
                     local sxL, syL, szL = Anim.sampleRootClamped(lClip, clampN(1.1 + m.stateT * 1.4, 0, 4.4))
                     lxOff, runBob, lzOff = sxL, syL - 0.18, szL
@@ -3320,8 +3660,11 @@ local function drawScene(self: any, renderer: Renderer)
                 runBob = (-0.01 - 0.09 * math.cos(2 * ph)) / wraithScale
             end
             local crawlShift, crawlBob = 0, -0.45
-            if self.wraithCrawl ~= nil then
-                crawlShift, crawlBob = Anim.sampleRoot(self.wraithCrawl, m.crawlTime)
+            local activeCrawlClip = if m.hospKind == HospMod.KIND.crawler and self.wraithDragCrawl ~= nil
+                then self.wraithDragCrawl
+                else self.wraithCrawl
+            if activeCrawlClip ~= nil then
+                crawlShift, crawlBob = Anim.sampleRoot(activeCrawlClip, m.crawlTime)
             end
             local bob = lerp(runBob, crawlBob, m.animCrawl) * wraithScale
             local wyBase = if self.phase == PHASE.dead and self.deadT < 2.85 then self.pos.y else m.pos.y
@@ -3354,6 +3697,10 @@ local function drawScene(self: any, renderer: Renderer)
                 Vector.xyz(sy, cy, m.pale):writeVec4(m.uboStag, 16, scareFlash)
             end
             evalWraithPose(self, m.uboStag, m.world, m.skin, rootFrame)
+            self.activeMonHospKind = 0
+            self.activeMonFrozen = false
+            self.activeMonBayWait = false
+            self.activeMonSpeed = nil
             m.ubo:write(m.uboStag, 0, 0, WRAITH_UBO_SIZE)
             drawMonsters[#drawMonsters + 1] = m
         end
@@ -3375,7 +3722,13 @@ local function drawScene(self: any, renderer: Renderer)
     end
     if useWraithMesh and self.pipeM ~= nil and self.wraithVBuf ~= nil and self.wraithIBuf ~= nil then
         for _, m in drawMonsters do
-            if m.bg ~= nil then
+            if m.hospKind == HospMod.KIND.limper and m.limperBg ~= nil and m.limperSkin ~= nil and self.pipeP ~= nil then
+                pass:setPipeline(self.pipeP)
+                pass:setBindGroup(1, m.limperBg)
+                pass:setVertexBuffer(0, m.limperSkin.vBuf)
+                pass:setIndexBuffer(m.limperSkin.fullIBuf, 'uint16')
+                pass:drawIndexed(m.limperSkin.fullIdxCount)
+            elseif m.bg ~= nil then
                 pass:setPipeline(self.pipeM)
                 pass:setBindGroup(1, m.bg)
                 pass:setVertexBuffer(0, self.wraithVBuf)
@@ -3384,6 +3737,7 @@ local function drawScene(self: any, renderer: Renderer)
             end
         end
     end
+    HospMod.drawStaticBodies(self, pass)
     if usePlayerMesh and self.pipeP ~= nil and self.playerBG ~= nil and self.playerVBuf ~= nil and self.playerIBuf ~= nil then
         pass:setPipeline(self.pipeP)
         pass:setBindGroup(1, self.playerBG)
@@ -3421,6 +3775,14 @@ local function drawScene(self: any, renderer: Renderer)
             pass:setVertexBuffer(0, self.fxVBuf)
             pass:draw(self.fxVerts)
         end
+    end
+    if (self.vertCCTV or 0) > 0 and self.pipeCCTV ~= nil and self.vbufCCTV ~= nil and self.cctvUboBG ~= nil and self.cctvImgBG ~= nil then
+        self.vbufCCTV:write(self.stageCCTV, 0, 0, self.vertCCTV * VSTRIDE)
+        pass:setPipeline(self.pipeCCTV)
+        pass:setBindGroup(0, self.cctvUboBG)
+        pass:setBindGroup(1, self.cctvImgBG)
+        pass:setVertexBuffer(0, self.vbufCCTV)
+        pass:draw(self.vertCCTV)
     end
     pass:finish()
     renderer:drawImage(canvas.image, imgSampler, 'srcOver', 1)
@@ -3474,6 +3836,20 @@ local function buildGpu(self: any, context: Context): boolean
     self.puddleRgh = pRgh
     local pReady = pAlb ~= nil and pNrm ~= nil and pRgh ~= nil and pAlb.width > 0 and pNrm.width > 0 and pRgh.width > 0
     self.puddleBound = pReady
+    local cctvTargets: { any } = {}
+    for ci = 1, 4 do
+        local cCanv = context:gpuCanvas({ width = 256, height = 144 })
+        local cDep = GPUTexture.new({ width = 256, height = 144, format = 'depth32float', renderTarget = true })
+        if cCanv ~= nil and cDep ~= nil then
+            cctvTargets[ci] = { canvas = cCanv, depthTex = cDep, depthView = cDep:view() }
+        end
+    end
+    self.cctvTargets = cctvTargets
+    self.dummyView = dummyView
+    local v5 = if cctvTargets[1] then cctvTargets[1].canvas:colorView() else dummyView
+    local v6 = if cctvTargets[2] then cctvTargets[2].canvas:colorView() else dummyView
+    local v7 = if cctvTargets[3] then cctvTargets[3].canvas:colorView() else dummyView
+    local v8 = if cctvTargets[4] then cctvTargets[4].canvas:colorView() else dummyView
     local bindGroup = GPUBindGroup.new({
         layout = layout,
         ubos = {{slot = 0, buffer = uboBuf}},
@@ -3493,6 +3869,36 @@ local function buildGpu(self: any, context: Context): boolean
         } :: { VertexAttribute }),
     }
     local fmt = canvas.format
+    local cctvShader = context:shader("cctv")
+    if cctvShader ~= nil then
+        local cLayout0 = GPUBindGroupLayout.new({shader = cctvShader, groupIndex = 0})
+        local cLayout1 = GPUBindGroupLayout.new({shader = cctvShader, groupIndex = 1})
+        self.vbufCCTV = GPUBuffer.new({size = 64 * VSTRIDE, usage = 'vertex', data = self.stageCCTV})
+        self.cctvUboBG = GPUBindGroup.new({
+            layout = cLayout0,
+            ubos = {{slot = 0, buffer = uboBuf}},
+        })
+        self.cctvImgBG = GPUBindGroup.new({
+            layout = cLayout1,
+            textures = {
+                {slot = 0, view = v5},
+                {slot = 1, view = v6},
+                {slot = 2, view = v7},
+                {slot = 3, view = v8},
+            },
+            samplers = {{slot = 4, sampler = pSamp}},
+        })
+        self.pipeCCTV = GPUPipeline.new({
+            vertex = {module = cctvShader, entryPoint = 'vsCctv'},
+            fragment = {module = cctvShader, entryPoint = 'fsCctv'},
+            vertexLayout = {vlayout},
+            bindGroupLayouts = {cLayout0, cLayout1},
+            colorTargets = {{format = fmt}},
+            depthStencil = {format = 'depth32float', compare = 'less', write = true},
+            cullMode = 'none',
+            topology = 'triangle-list',
+        })
+    end
     local pipeO = GPUPipeline.new({
         vertex = {module = shader, entryPoint = 'vs'},
         fragment = {module = shader, entryPoint = 'fsO'},
@@ -3586,6 +3992,10 @@ local function buildGpu(self: any, context: Context): boolean
         local wCrawl = context:blob("wraithCrawl")
         if wCrawl ~= nil then
             self.wraithCrawl = Anim.loadClip(wCrawl.data)
+        end
+        local wDragCrawl = context:blob("wraithDragCrawl")
+        if wDragCrawl ~= nil then
+            self.wraithDragCrawl = Anim.loadClip(wDragCrawl.data)
         end
         local wRun = context:blob("wraithRun")
         if wRun ~= nil then
@@ -3752,6 +4162,30 @@ local function buildGpu(self: any, context: Context): boolean
                 end
             end
             CoopMod.initSkins(self, context, loadWraithSkel, pBones, pImg)
+            self.docMonsters = {}
+            for di, pre in { "docf", "docm" } do
+                local dv = context:blob(pre .. "Verts")
+                local dsk = context:blob(pre .. "Skel")
+                local dfi = context:blob(pre .. "Idx")
+                local dimg = context:image(pre .. "Albedo")
+                if dv ~= nil and dsk ~= nil and dfi ~= nil and dimg ~= nil then
+                    local cnt = math.floor(dfi.size / 2)
+                    if (cnt % 3) ~= 0 then cnt -= (cnt % 3) end
+                    self.docMonsters[di] = {
+                        vBuf = GPUBuffer.new({size = dv.size, usage = 'vertex', data = dv.data, immutable = true}),
+                        fullIBuf = GPUBuffer.new({size = dfi.size, usage = 'index', data = dfi.data, immutable = true}),
+                        fullIdxCount = cnt,
+                        bones = loadWraithSkel(dsk.data),
+                        img = dimg,
+                    }
+                end
+            end
+            local zw = context:blob("zombieWalk")
+            if zw ~= nil then self.zombieWalk = Anim.loadClip(zw.data) end
+            local zr = context:blob("zombieRun")
+            if zr ~= nil then self.zombieRun = Anim.loadClip(zr.data) end
+            local zc = context:blob("zombieCrawl")
+            if zc ~= nil then self.zombieCrawl = Anim.loadClip(zc.data) end
         end
     end
     local compBlob = context:blob("computerMesh")
@@ -3816,7 +4250,7 @@ local function newGame(): Game
         wraithUbo = nil, wraithUboStag = buffer.create(WRAITH_UBO_SIZE),
         wraithLayout = nil, wraithBG = nil, wraithImg = nil, wraithSampler = nil,
         wraithBones = nil, wraithWorld = {}, wraithSkin = {},
-        wraithCrawl = nil, wraithRun = nil, wraithBite = nil, wraithLook = nil, crawlTime = 0, runTime = 0,
+        wraithCrawl = nil, wraithDragCrawl = nil, wraithRun = nil, wraithBite = nil, wraithLook = nil, crawlTime = 0, runTime = 0,
         pipeP = nil, playerVBuf = nil, playerIBuf = nil, playerIdxCount = 0,
         playerUbo = nil, playerUboStag = buffer.create(WRAITH_UBO_SIZE),
         playerBG = nil, playerImg = nil,
@@ -3871,6 +4305,13 @@ local function newGame(): Game
         vmNetAvail = nil, vmNetCmd = nil, vmNetStatus = nil, vmNetRoom = nil,
         vmNetOut = nil, vmNetIn = nil, vmNetSeqOut = nil, vmNetSeqIn = nil,
         tWarn = Text.new(), tWarnKey = "", tLobby = {},
+    hosp = nil, slowWalking = false, cctvRenderFloor4 = false,
+    stageCCTV = buffer.create(64 * VSTRIDE), vertCCTV = 0,
+    vbufCCTV = nil, pipeCCTV = nil, cctvUboBG = nil, cctvImgBG = nil,
+    cctvTargets = nil, dummyView = nil,
+    activeMonHospKind = 0, hospStaticUbos = nil,
+    docMonsters = nil, zombieWalk = nil, zombieRun = nil, zombieCrawl = nil,
+    waypoints4 = {}, guestCureFireSeq = 0,
     }
 end
 
@@ -4115,6 +4556,7 @@ local function resetGame(self: any, keepCheckpoint: boolean?)
             b.flag = 0
         end
     end
+    HospMod.onReset(self)
     stopAll(self)
     self.keys = {}
     self.turnVel = 0
@@ -4157,7 +4599,7 @@ local function buildHud(self: Game)
         makeText(self, "ESCAPE UNLOCKED", 26, green),
     }
     self.tDropHint = makeText(self, "[G] DROP", 20, dim)
-    self.tDev = if self.devMode then makeText(self, "DEV MODE: [N] NEXT LEVEL  [1/2/3] FLOOR", 18, Color.rgb(235, 190, 90)) else Text.new()
+    self.tDev = if self.devMode then makeText(self, "DEV MODE: [N] NEXT  [1/2/3]  [4] HOSP  [5] CURE  [6] SEC  [7] EXIT", 18, Color.rgb(235, 190, 90)) else Text.new()
     self.tHandText = makeText(self, "HAND: EMPTY", 24, dim)
     self.tHandKey = "EMPTY"
     self.tDynPrompt = makeText(self, "", 26, grey)
@@ -4204,6 +4646,7 @@ local function buildHud(self: Game)
     self.tCpDeath = {
         makeText(self, "CHECKPOINT: LEVEL 2 UNLOCKED", 24, green),
         makeText(self, "CHECKPOINT: LEVEL 3 UNLOCKED", 24, green),
+        makeText(self, "CHECKPOINT: LEVEL 4 HOSPITAL UNLOCKED", 24, green),
         makeText(self, "PRESS SPACE TO RESPAWN AT CHECKPOINT", 24, dim),
     }
 
@@ -4363,6 +4806,7 @@ local function segmentBlocked3D(self: Game, ax: number, ay: number, az: number, 
                     local b = self.boxes[idx]
                     if b ~= nil and b.collide
                         and b.tag ~= "low" and b.tag ~= "rail"
+                        and b.tag ~= "hospGlassCol" and b.tag ~= "hospPaneInvis"
                         and not (b.tag == "door" and self.doorOpen)
                         and not (b.tag == "wsDoor" and self.puz.workshopUnlocked)
                         and not (b.tag == "escapeDoor" and self.puz.escapeOpen) then
@@ -4699,10 +5143,11 @@ local function updatePlayer(self: any, dt: number)
         fwd, strafe = fwd / mag, strafe / mag
     end
 
-    self.sprinting = (self.keys[KEY.shiftL] or self.keys[KEY.shiftR]) == true
+    self.slowWalking = self.keys[KEY.space] == true and mag > 0
+    self.sprinting = not self.slowWalking and (self.keys[KEY.shiftL] or self.keys[KEY.shiftR]) == true
         and self.stamina > 0 and mag > 0
 
-    local speed = if self.sprinting then SPRINT else WALK
+    local speed = if self.slowWalking then 1.25 elseif self.sprinting then SPRINT else WALK
     -- W/S along the camera forward (sin, cos); A/D along its right (cos, -sin)
     local sy, cy = math.sin(self.yaw), math.cos(self.yaw)
     local dvx = (fwd * sy + strafe * cy) * speed
@@ -4771,9 +5216,9 @@ local NOISE_DECAY = 1.0           -- seconds to quiet back down when walking/sti
         self.noiseLevel = math.max(0, self.noiseLevel - dt / NOISE_DECAY)
     end
 
-    -- Water-only audio: slow water steps play single_step_water; fast/sprint wading plays waterWade loop; dry floors stay silent
-    local inL3Water = floorForY(self.pos.y) == 2 and COOP.isL3Z(self, self.pos.z) and not L3.isOnDrySpot(self, self.pos.x, self.pos.z)
-    if moving and inL3Water then
+    -- Water-only audio: Hold Space (slowWalking) glides silently through L3 water & L4 broken glass!
+    local inL3Water = floorForY(self.pos.y) == 2 and COOP.isL3Z(self, self.pos.z) and not HospMod.isHospZ(self, self.pos.z) and not L3.isOnDrySpot(self, self.pos.x, self.pos.z)
+    if moving and inL3Water and not self.slowWalking then
         if self.sprinting or speedMag > WALK + 0.5 then
             L3.wadeVolTarget = lerp(0.62, 0.94, clampN(speedMag / SPRINT, 0, 1))
             L3.dryStepT = 0.35
@@ -4802,6 +5247,7 @@ local NOISE_DECAY = 1.0           -- seconds to quiet back down when walking/sti
     if COOP.inLobby(self) then
         return
     end
+    HospMod.step(self, dt)
     COOP.stepToolAction(self, dt)
     -- Subtle spatial hiss/drip pulse when walking right under a leaking ceiling pipe
     for _, pl in self.pipeLeaks do
@@ -4826,7 +5272,8 @@ local NOISE_DECAY = 1.0           -- seconds to quiet back down when walking/sti
             self.glowHolding = false
             COOP.buildRunSummary(self, true)
             COOP.playWorldSfx(self, "exitBuzzer", self.pos.x, self.pos.y, self.pos.z, 30, 0.6)
-            stopAll(self)
+            HospMod.onReset(self)
+    stopAll(self)
         end
     end
 end
@@ -5138,12 +5585,46 @@ local function triggerDeath(self: Game, idxOpt: number?, victimOpt: number?)
     end
     COOP.clearMonsterSurface(self.killerIdx)
     COOP.playWorldSfx(self, "jumpscare", self.mpos.x, self.mpos.y, self.mpos.z, 40, 1.0)
+    HospMod.onReset(self)
     stopAll(self)
 end
 
 -- Evaluate detection/chase against whichever player (1=Host or 2=Guest) is closest/visible/noisy
 function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
-    if m.pos.y < -5.0 then
+    if m.pos.y < -5.0 or m.hospNeutralized then
+        return
+    end
+    if m.hospBayWait then
+        -- Wait hunched/pacing visibly inside the breached Containment Bay behind the broken floor-to-ceiling window
+        m.state = MSTATE.patrol
+        m.stateT += dt
+        local home = m.hospHome or m.pos
+        local osc = math.sin(self.time * 1.1 + m.id) * 0.55
+        local tx, tz = home.x + math.cos(self.time * 0.5) * 0.25, home.z + osc
+        local dx, dz = tx - m.pos.x, tz - m.pos.z
+        if dx * dx + dz * dz > 0.04 then
+            local ang = math.atan2(dz, dx)
+            m.pos.x += math.cos(ang) * 0.65 * dt
+            m.pos.z += math.sin(ang) * 0.65 * dt
+        end
+        m.headYaw = math.atan2(-1, 0) -- Facing out the broken window toward the corridor!
+        L3.syncActiveMonster(self, m)
+        self.activeMonHospKind = m.hospKind or 0
+        self.activeMonBayWait = true
+        updateWraithAnim(self, dt)
+        L3.saveActiveMonster(self, m)
+        return
+    end
+    if (m.hospLeapT or 0) > 0 then
+        -- Just spotted/triggered: screech and stand upright inside bay briefly, then charge physically out through the broken glass!
+        m.hospLeapT = math.max(0, (m.hospLeapT or 0) - dt)
+        m.state = MSTATE.hunt
+        m.animCrawl = 0.0
+        m.headYaw = math.atan2(-1, 0)
+        L3.syncActiveMonster(self, m)
+        self.activeMonHospKind = m.hospKind or 0
+        updateWraithAnim(self, dt)
+        L3.saveActiveMonster(self, m)
         return
     end
     self.mstateT += dt
@@ -5162,11 +5643,14 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
         end
         local hearR = if los then HEAR_OPEN else HEAR_WALL
         local hearing = (sameHeight or los) and noise >= 1 and pd < hearR
-        local lRate, ltx, ltz, directBeam = senseLightFor(self, px, py, pz, yaw, pitch, flashOn, hidden, pd, los)
-        if not directBeam and not hidden then
-            local sightRate = COOP.monsterSightRate(self, monX, monY, monZ, px, py, pz, pd, los, activelyMoving)
-            if sightRate > lRate then
-                lRate, ltx, ltz = sightRate, px, pz
+        local lRate, ltx, ltz, directBeam = 0, 0, 0, false
+        if m.hospKind ~= HospMod.KIND.limper then
+            lRate, ltx, ltz, directBeam = senseLightFor(self, px, py, pz, yaw, pitch, flashOn, hidden, pd, los)
+            if not directBeam and not hidden then
+                local sightRate = COOP.monsterSightRate(self, monX, monY, monZ, px, py, pz, pd, los, activelyMoving)
+                if sightRate > lRate then
+                    lRate, ltx, ltz = sightRate, px, pz
+                end
             end
         end
         return false, pd, hearing, lRate, ltx, ltz, (if los then 0 else 4.0), directBeam
@@ -5204,9 +5688,10 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
     end
 
     local nmLockHunt = self.nightmare and m.watchHostile and m.watchSlot > 0
+    local isStalker = (m.hospKind == HospMod.KIND.stalker)
 
-    -- 1) sound: walking/running too fast for too long within hearing range
-    if hearingFast and not nmLockHunt then
+    -- 1) sound: walking/running too fast for too long within hearing range (Stalker ignores sound; driven purely by sight & darkness)
+    if hearingFast and not nmLockHunt and not isStalker then
         m.listenMax = if COOP.hasMod(self, COOP.MOD_PARANOID) then 4.2 else 3.2
         m.watchSlot = 0
         m.watchHostile = false
@@ -5232,7 +5717,7 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
     end
 
     -- 2) light: direct beam hits or lit Floor 1 LOS trigger immediate hunt; wall spill builds exposure
-    if lightRate > 0 and not nmLockHunt then
+    if lightRate > 0 and not nmLockHunt and not isStalker then
         m.listenMax = if COOP.hasMod(self, COOP.MOD_PARANOID) then 4.2 else 3.2
         self.lightExposure = if directAggro then 1.0 else math.min(1, self.lightExposure + lightRate * dt)
         self.lightPos = v3(ltx, tPos.y, ltz)
@@ -5271,7 +5756,7 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
         return
     end
     -- 4) wall & ceiling surface crawling (stays crawling fast on walls/ceiling; only stands upright to sprint on ground)
-    if COOP.stepMonsterSurface(self, dt, m, pd, nmLockHunt) then
+    if (m.hospKind == nil or m.hospKind == HospMod.KIND.wraith) and COOP.stepMonsterSurface(self, dt, m, pd, nmLockHunt) then
         updateWraithAnim(self, dt)
         return
     end
@@ -5346,7 +5831,7 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
             setMonsterState(self, MSTATE.search)
         else
             local sx, sz
-            if td < 2.4 and tSame and segmentBlocked(self, self.mpos.x, self.mpos.z, self.mtarget.x, self.mtarget.z, MON_R * 0.70, self.mpos.y) == nil then
+            if td < 6.5 and tSame and segmentBlocked(self, self.mpos.x, self.mpos.z, self.mtarget.x, self.mtarget.z, MON_R * 0.70, self.mpos.y) == nil then
                 sx, sz = steerAroundProps(self, self.mpos.x, self.mpos.z, self.mtarget.x, self.mtarget.z, self.mpos.y)
             else
                 sx, sz = nextMazeStep(self, self.mpos.x, self.mpos.y, self.mpos.z, self.mtarget.x, self.mtarget.y, self.mtarget.z)
@@ -5373,7 +5858,103 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
         end
     end
 
-    if m.id == 2 and speed > 0 and self.mstate ~= MSTATE.hunt then
+    if m.hospKind == HospMod.KIND.crawler then
+        if speed > 0 then
+            local avgSpeed = if self.mstate == MSTATE.hunt then 0.56 elseif self.mstate == MSTATE.investigate then 0.46 else 0.34
+            local cadence = 1.0
+            if self.wraithDragCrawl ~= nil then
+                local _, _, cVal = Anim.sampleRootDrag(self.wraithDragCrawl, self.crawlTime)
+                cadence = cVal
+            end
+            speed = avgSpeed * cadence
+        end
+        self.animCrawl = 1.0
+        if pd < 3.6 and self.mstate ~= MSTATE.hunt and not self.hidden and p1Moving then
+            setMonsterState(self, MSTATE.hunt, v3(tPos.x, tPos.y, tPos.z))
+            COOP.playWorldSfx(self, "huntCue", self.mpos.x, self.mpos.y, self.mpos.z, 36, 0.90)
+            loudSound(self, self.mpos.x, self.mpos.z, 38, self.mpos.y)
+        end
+    elseif m.hospKind == HospMod.KIND.limper then
+        if speed > 0 then
+            speed = if self.mstate == MSTATE.hunt then 1.88 elseif self.mstate == MSTATE.investigate then 1.55 else 1.18
+        end
+        self.animCrawl = 0.0
+    elseif m.hospKind == HospMod.KIND.stalker then
+        self.animCrawl = 0.0
+        -- Only perceive players within actual clear line-of-sight (never wallhack across rooms or closed CCTV!)
+        local monX, _, monZ, monY = COOP.monsterEye(self)
+        local stalkLos, stalkD, stalkPos: Vec3? = false, 999, nil
+        if not self.downed and not self.hidden and math.abs(self.mpos.y - self.pos.y) < 1.35 then
+            local d1 = dist2(self.mpos.x, self.mpos.z, self.pos.x, self.pos.z)
+            if d1 < 22.0 and hasLineOfSight(self, monX, monZ, self.pos.x, self.pos.z, monY, self.pos.y) then
+                stalkLos, stalkD, stalkPos = true, d1, v3(self.pos.x, self.pos.y, self.pos.z)
+            end
+        end
+        if self.coopMode then
+            for _, rp in COOP.remotePlayers(self) do
+                if not rp.downed and not rp.hidden and math.abs(self.mpos.y - rp.pos.y) < 1.35 then
+                    local dr = dist2(self.mpos.x, self.mpos.z, rp.pos.x, rp.pos.z)
+                    if dr < 22.0 and dr < stalkD and hasLineOfSight(self, monX, monZ, rp.pos.x, rp.pos.z, monY, rp.pos.y) then
+                        stalkLos, stalkD, stalkPos = true, dr, v3(rp.pos.x, rp.pos.y, rp.pos.z)
+                    end
+                end
+            end
+        end
+        local obs, obsPx, obsPz = HospMod.isStalkerObserved(self, self.mpos.x, self.mpos.y, self.mpos.z)
+        if stalkLos and stalkPos ~= nil then
+            m.hospStalkMem = 4.5
+            m.hospStalkPos = stalkPos
+        elseif not obs then
+            m.hospStalkMem = math.max(0, (m.hospStalkMem or 0) - dt)
+        end
+        if obs then
+            m.stalkerFrozen = true
+            speed = 0
+            self.mheadYaw = math.atan2(obsPx - self.mpos.x, obsPz - self.mpos.z)
+        else
+            m.stalkerFrozen = false
+            local memPos = m.hospStalkPos
+            if (m.hospStalkMem or 0) > 0 and memPos ~= nil and self.mNoProgT > 0.65 then
+                -- Blocked by a closed door or wall (e.g. CCTV room): drop aggro instead of sprinting against the door
+                m.hospStalkMem = 0
+                m.hospStalkPos = nil
+                setMonsterState(self, MSTATE.patrol, pickWaypoint(self, 8.0, m.id))
+            end
+            if (m.hospStalkMem or 0) > 0 and m.hospStalkPos ~= nil then
+                local gp = m.hospStalkPos :: Vec3
+                if not stalkLos and dist2(self.mpos.x, self.mpos.z, gp.x, gp.z) < 0.95 then
+                    m.hospStalkMem = 0
+                    m.hospStalkPos = nil
+                    setMonsterState(self, MSTATE.patrol, pickWaypoint(self, 8.0, m.id))
+                    speed = 0.90
+                else
+                    local anotherHunting = false
+                    for _, om in self.monsters do
+                        if om.id ~= m.id and not om.hospNeutralized and om.state == MSTATE.hunt
+                            and dist2(om.pos.x, om.pos.z, gp.x, gp.z) < 9.5 then
+                            anotherHunting = true
+                            break
+                        end
+                    end
+                    local sx, sz = nextMazeStep(self, self.mpos.x, self.mpos.y, self.mpos.z, gp.x, gp.y, gp.z)
+                    dir = math.atan2(sz - self.mpos.z, sx - self.mpos.x)
+                    self.mangle = 0
+                    if anotherHunting and stalkD > 7.0 then
+                        speed = 1.45
+                        self.mstate = MSTATE.investigate
+                    else
+                        speed = 3.55
+                        self.mstate = MSTATE.hunt
+                    end
+                end
+            else
+                if self.mstate ~= MSTATE.patrol then
+                    setMonsterState(self, MSTATE.patrol, pickWaypoint(self, 6.0, m.id))
+                end
+                speed = if speed > 0 then 0.90 else 0
+            end
+        end
+    elseif m.id == 2 and speed > 0 and self.mstate ~= MSTATE.hunt then
         speed *= (if self.mstate == MSTATE.investigate then 0.94 else 0.89)
     elseif m.id == 3 and speed > 0 and self.mstate ~= MSTATE.hunt then
         speed *= 0.96
@@ -5384,12 +5965,19 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
     if COOP.hasMod(self, COOP.MOD_PARANOID) and speed > 0 then
         speed *= 1.12
     end
+    if m.hospKind == HospMod.KIND.limper then
+        HospMod.stepDoorOpening(self, m, speed, dt)
+    end
     local moveDir = dir + self.mangle
     if speed > 0 then
         local faceYaw = math.atan2(math.cos(moveDir), math.sin(moveDir))
         self.mheadYaw = angleLerp(self.mheadYaw, faceYaw, 1 - math.exp(-8 * dt))
     end
+    local prevMx, prevMz = self.mpos.x, self.mpos.z
     moveMonster(self, moveDir, speed, dt, m.id)
+    local actualDisp = dist2(prevMx, prevMz, self.mpos.x, self.mpos.z)
+    local animSpeed = if speed <= 0.05 or (dt > 0.001 and actualDisp < 0.12 * speed * dt) then 0 else speed
+    m.hospMoveSpeed = animSpeed
 
     if speed > 0 then
         if dist2(self.mpos.x, self.mpos.z, self.mProgPos.x, self.mProgPos.z) > 0.45
@@ -5398,7 +5986,8 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
             self.mNoProgT = 0
         else
             self.mNoProgT += dt
-            if self.mNoProgT > 1.35 then
+            local noProgLimit = if m.hospKind == HospMod.KIND.crawler then 3.4 else 1.35
+            if self.mNoProgT > noProgLimit then
                 self.mangle = 0
                 self.mStuckT = 0
                 self.mNoProgT = 0
@@ -5426,8 +6015,8 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
     elseif self.mstate == MSTATE.search then
         stride = 1.20
     end
-    if speed > 0 then
-        self.mStepPhase += speed * dt
+    if animSpeed > 0.05 then
+        self.mStepPhase += animSpeed * dt
         if self.mStepPhase > stride then
             self.mStepPhase = 0
             local localDist = dist2(self.mpos.x, self.mpos.z, self.pos.x, self.pos.z) + math.abs(self.mpos.y - self.pos.y) * 1.8
@@ -5451,7 +6040,13 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
     else
         self.mStepPhase = 0
     end
+    self.activeMonHospKind = m.hospKind or 0
+    self.activeMonFrozen = (m.hospKind == HospMod.KIND.stalker and (m.stalkerFrozen == true or animSpeed < 0.15))
+    self.activeMonSpeed = animSpeed
     updateWraithAnim(self, dt)
+    self.activeMonHospKind = 0
+    self.activeMonFrozen = false
+    self.activeMonSpeed = nil
 end
 
 local function updateMonster(self: Game, dt: number)
@@ -5518,6 +6113,9 @@ local function itemSelectable(self: Game, it: Item): boolean
         return false
     end
     if it.id == 6 and not self.puz.safeOpen then
+        return false
+    end
+    if it.id == 9 or (it.id == 10 and self.hosp ~= nil and self.hosp.activeFuse ~= 0) then
         return false
     end
     return true
@@ -6154,6 +6752,7 @@ function L3.pauseGame(self: Game)
     self.pitchVel = 0
     self.lastPointerX = nil
     self.lastPointerY = nil
+    HospMod.onReset(self)
     stopAll(self)
 end
 
@@ -6244,6 +6843,8 @@ CoopMod.bind({
     segmentBlocked3D = segmentBlocked3D,
     onLocalDowned = L3.onLocalDowned, onLocalRevived = L3.onLocalRevived,
     setLocalProfile = COOP.setLocalProfile,
+    emitTexturedQuad = emitTexturedQuad, emitRotBoxQuad = emitRotBoxQuad,
+    evalWraithPoseStatic = evalWraithPose, evalWraithSupine = evalWraithSupine,
 })
 UiMod.bind({
     PHASE = PHASE, KEY = KEY, COOP = CoopMod,
@@ -6259,6 +6860,7 @@ UiMod.bind({
     setNetCmd = setNetCmd,
     genRoomCode = COOP.genRoomCode, rebuildMaze = COOP.rebuildMaze, resetGame = resetGame,
     sendHostSnapshot = COOP.sendHostSnapshot, resumeGame = L3.resumeGame, stopAll = stopAll,
+    devSkip = function(s: Game, target: number) L3.devSkip(s, target) end,
 })
 
 function L3.advance(self: any, seconds: number): boolean
@@ -6310,8 +6912,8 @@ function L3.advance(self: any, seconds: number): boolean
         end
         local speedMag = math.sqrt(self.vel.x * self.vel.x + self.vel.z * self.vel.z)
         local moving = speedMag > 0.25 and not self.hidden
-        local inL3Water = floorForY(self.pos.y) == 2 and COOP.isL3Z(self, self.pos.z) and not L3.isOnDrySpot(self, self.pos.x, self.pos.z)
-        local waterNoise = if moving and inL3Water then (if self.sprinting or speedMag > WALK + 0.5 then 0.92 else 0.44) else 0
+        local inL3Water = floorForY(self.pos.y) == 2 and COOP.isL3Z(self, self.pos.z) and not HospMod.isHospZ(self, self.pos.z) and not L3.isOnDrySpot(self, self.pos.x, self.pos.z)
+        local waterNoise = if moving and inL3Water and not self.slowWalking then (if self.sprinting or speedMag > WALK + 0.5 then 0.92 else 0.44) else 0
         local actTarget = if self.actKind ~= "" then 1 else 0
         self.actArmRaise = lerp(self.actArmRaise, actTarget, 1 - math.exp(-20 * dt))
         local sprintNoise = if self.noiseLevel > 0.05 then (0.35 + 0.65 * self.noiseLevel) elseif self.sprinting then 0.40 else 0
@@ -6321,7 +6923,7 @@ function L3.advance(self: any, seconds: number): boolean
         local alert = 0
         local maxExp = 0
         for _, m in self.monsters do
-            if m.pos.y < -5.0 then continue end
+            if m.pos.y < -5.0 or m.hospNeutralized then continue end
             maxExp = math.max(maxExp, m.lightExposure)
             local md = dist2(m.pos.x, m.pos.z, self.pos.x, self.pos.z) + math.abs(m.pos.y - self.pos.y) * 1.4
             if m.state == MSTATE.hunt and md < 30.0 then
@@ -6403,16 +7005,84 @@ function L3.resize(self: Game, size: Vector, scale: number)
     end
 end
 
-local function devSkip(self: Game, targetFloor: number)
+local function devSkipNumKey(key: number): number?
+    if key >= KEY.k1 and key <= KEY.k7 then
+        return key - KEY.k1 + 1
+    elseif key >= KEY.kp1 and key <= KEY.kp7 then
+        return key - KEY.kp1 + 1
+    end
+    return nil
+end
+
+local function devSkipApply(self: Game, targetFloor: number)
     resetGame(self, false)
     if targetFloor <= 1 then
         return
     end
-    L3.applyLevelUnlocks(self, targetFloor, true)
+    L3.applyLevelUnlocks(self, math.min(targetFloor, 4), true)
     local cfg = self.cfg
     if targetFloor == 2 then
         self.pos = v3(cfg.stairX, 0, cfg.stairZLo + cfg.stairDir * 0.4)
         self.yaw = if cfg.stairDir < 0 then math.pi else 0
+        self.pitch = 0
+        self.flashOn = true
+        self.flashRaise = 1
+        return
+    elseif targetFloor == 4 then
+        local z0 = cfg.hospZ0 or (cfg.l3ExitWinZ + 5.0)
+        self.pos = v3(28.5, FLOOR_H, z0 + 1.8)
+        self.yaw = 0
+        self.pitch = 0
+        self.flashOn = true
+        self.flashRaise = 1
+        return
+    elseif targetFloor == 5 then
+        local z0 = cfg.hospZ0 or (cfg.l3ExitWinZ + 5.0)
+        if self.hosp ~= nil then
+            self.hosp.vaultCards = self.hosp.vaultNeedCards
+            self.hosp.vaultCodeVerified = true
+            self.hosp.vaultOpen = true
+            shrinkTagged(self, "hospVaultDoor", false)
+            HospMod.onCurePickedUp(self)
+        end
+        COOP.setHeld(self, COOP.myId(self), 9)
+        self.pos = v3(19.5, FLOOR_H, z0 + 5.5)
+        self.yaw = 0
+        self.pitch = 0
+        self.flashOn = true
+        self.flashRaise = 1
+        return
+    elseif targetFloor == 6 then
+        local z0 = cfg.hospZ0 or (cfg.l3ExitWinZ + 5.0)
+        self.pos = v3(28.5, FLOOR_H, z0 + 26.2)
+        self.yaw = math.pi
+        self.pitch = 0
+        self.flashOn = true
+        self.flashRaise = 1
+        return
+    elseif targetFloor == 7 then
+        if self.hosp ~= nil then
+            self.hosp.vaultCards = self.hosp.vaultNeedCards
+            self.hosp.vaultCodeVerified = true
+            self.hosp.vaultOpen = true
+            shrinkTagged(self, "hospVaultDoor", false)
+            HospMod.onCurePickedUp(self)
+            for _, bm in self.monsters do
+                bm.hospNeutralized = true
+                bm.hospDead = true
+                if bm.patrolSnd ~= nil then bm.patrolSnd:stop(0.05); bm.patrolSnd = nil end
+            end
+            self.hosp.curedDoctorSaved = true
+            self.hosp.frontDoorOpen = true
+            self.hosp.facilityCleared = true
+            shrinkTagged(self, "hospFrontExit", false)
+            local fs = self.boxes[self.hosp.frontSignBox]
+            if fs ~= nil then fs.flag = 3 end
+        end
+        COOP.setHeld(self, COOP.myId(self), 9)
+        local fx = if self.hosp ~= nil and self.hosp.frontDoorPos ~= nil then self.hosp.frontDoorPos else v3(1.8, 1.3, 13.5)
+        self.pos = v3(fx.x + 2.8, 0, fx.z)
+        self.yaw = -math.pi * 0.5
         self.pitch = 0
         self.flashOn = true
         self.flashRaise = 1
@@ -6431,6 +7101,16 @@ local function devSkip(self: Game, targetFloor: number)
     self.pitch = 0
     self.flashOn = true
     self.flashRaise = 1
+end
+
+function L3.devSkip(self: Game, targetFloor: number)
+    if self.netRole == "guest" then
+        return
+    end
+    devSkipApply(self, targetFloor)
+    if self.coopMode and self.netRole == "host" then
+        COOP.sendHostSnapshot(self)
+    end
 end
 
 function L3.draw(self: Game, renderer: Renderer)
@@ -6465,6 +7145,11 @@ function L3.keyboardEvent(self: any, event: KeyboardEvent): boolean
                 self.menuHoverId = ""
             else
                 L3.resumeGame(self)
+            end
+        elseif self.pauseSub == "skips" and self.netRole ~= "guest" then
+            local target = devSkipNumKey(key)
+            if target ~= nil then
+                L3.devSkip(self, target)
             end
         elseif self.pauseSub == "main" and (key == KEY.space or key == KEY.enter or key == KEY.kpEnter) then
             L3.resumeGame(self)
@@ -6525,18 +7210,19 @@ function L3.keyboardEvent(self: any, event: KeyboardEvent): boolean
         if not self.hidden then
             dropHeldItem(self, false)
         end
-    elseif self.devMode then
-        if key == KEY.k1 then
-            devSkip(self, 1)
-        elseif key == KEY.k2 then
-            devSkip(self, 2)
-        elseif key == KEY.k3 then
-            devSkip(self, 3)
+    elseif self.devMode and self.netRole ~= "guest" then
+        local skipNum = devSkipNumKey(key)
+        if skipNum ~= nil then
+            L3.devSkip(self, skipNum)
         elseif key == KEY.n then
             if not self.doorOpen then
-                devSkip(self, 2)
+                L3.devSkip(self, 2)
+            elseif not self.puz.escapeOpen then
+                L3.devSkip(self, 3)
+            elseif not self.puz.l3ExitOpen then
+                L3.devSkip(self, 4)
             else
-                devSkip(self, 3)
+                L3.devSkip(self, 5)
             end
         elseif key == KEY.l then
             for cli, cl in self.closets do
@@ -6675,6 +7361,11 @@ function L3.pointerDown(self: any, event: PointerEvent)
     end
     if self.suppressLeftClick then
         self.suppressLeftClick = false
+        return
+    end
+    if self.heldItem == 9 then
+        local fwd = camBasis(self.yaw, self.pitch)
+        HospMod.fireCureGun(self, v3(self.pos.x, self.pos.y + 1.56, self.pos.z), fwd)
         return
     end
     COOP.toggleFlash(self)

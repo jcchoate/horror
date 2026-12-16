@@ -468,6 +468,15 @@ function MeshMod.build(MAT: any): { [string]: LocalMesh }
     addTubeMesh(sf, { { -0.45, -0.38, 0.02 }, { -0.45, -0.24, 0.02 } }, { 0.022, 0.022 }, { 0.022, 0.022 }, 8, MAT.hand, 2, true, true)
     meshes["safeFace"] = sf
 
+    -- Item 9 (held) / Cure Dart Gun: pneumatic barrel, grip, tactical sight + glowing cyan Cure Serum vial
+    local cg = newMesh()
+    addBoxMesh(cg, 0.0, 0.018, 0.085, 0.022, 0.024, 0.145, MAT.hand, 3)   -- receiver body
+    addBoxMesh(cg, 0.0, -0.048, -0.022, 0.019, 0.056, 0.024, MAT.hand, 3) -- pistol grip
+    addTubeMesh(cg, { { 0.0, 0.024, 0.220 }, { 0.0, 0.024, 0.395 } }, { 0.011, 0.009 }, { 0.011, 0.009 }, 10, MAT.hand, 2, false, true) -- stainless dart barrel
+    addTubeMesh(cg, { { 0.0, 0.024, 0.030 }, { 0.0, 0.024, 0.175 } }, { 0.016, 0.016 }, { 0.016, 0.016 }, 10, MAT.item, 11, true, true) -- glowing Cure Vial chamber!
+    addBoxMesh(cg, 0.0, 0.046, 0.065, 0.010, 0.010, 0.024, MAT.hand, 4)   -- crimson rear sight
+    meshes["cureGun"] = cg
+
     return meshes
 
 end

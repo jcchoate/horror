@@ -141,6 +141,7 @@
     <BlobAsset file="assets/wraith_run.bin" name="wraithRun" id="0:115"/>
     <BlobAsset file="assets/wraith_bite.bin" name="wraithBite" id="0:116"/>
     <BlobAsset file="assets/wraith_look.bin" name="wraithLook" id="0:204"/>
+    <BlobAsset file="assets/wraith_drag_crawl.bin" name="wraithDragCrawl" id="0:251"/>
 
     <ImageAsset file="assets/player_albedo.jpg" format="jpeg" name="playerAlbedo" id="0:120"/>
     <BlobAsset file="assets/player_verts.bin" name="playerVerts" id="0:121"/>
@@ -180,6 +181,17 @@
     <ImageAsset file="assets/puddle_normal.jpg" format="jpeg" name="puddleNormal" id="0:202"/>
     <ImageAsset file="assets/puddle_rough.jpg" format="jpeg" name="puddleRough" id="0:203"/>
     <BlobAsset file="assets/computer_mesh.bin" name="computerMesh" id="0:234"/>
+    <ImageAsset file="assets/docf_albedo.png" format="png" name="docfAlbedo" id="0:240"/>
+    <BlobAsset file="assets/docf_verts.bin" name="docfVerts" id="0:241"/>
+    <BlobAsset file="assets/docf_idx.bin" name="docfIdx" id="0:242"/>
+    <BlobAsset file="assets/docf_skel.bin" name="docfSkel" id="0:243"/>
+    <ImageAsset file="assets/docm_albedo.png" format="png" name="docmAlbedo" id="0:244"/>
+    <BlobAsset file="assets/docm_verts.bin" name="docmVerts" id="0:245"/>
+    <BlobAsset file="assets/docm_idx.bin" name="docmIdx" id="0:246"/>
+    <BlobAsset file="assets/docm_skel.bin" name="docmSkel" id="0:247"/>
+    <BlobAsset file="assets/zombie_walk.bin" name="zombieWalk" id="0:248"/>
+    <BlobAsset file="assets/zombie_run.bin" name="zombieRun" id="0:249"/>
+    <BlobAsset file="assets/zombie_crawl.bin" name="zombieCrawl" id="0:250"/>
     <ScriptAsset file="anim_mod.luau" isModule="true" name="anim_mod" id="0:72" codeFileId="0:194"/>
     <ScriptAsset file="coop_mod.luau" isModule="true" name="coop_mod" id="0:73" codeFileId="0:195"/>
     <ScriptAsset file="mesh_mod.luau" isModule="true" name="mesh_mod" id="0:196" codeFileId="0:197"/>

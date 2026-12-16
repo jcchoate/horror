@@ -120,8 +120,38 @@ function UiMod.drawPlay(self: any, renderer: Renderer)
     self.dotPaint.color = Color.rgb(160, 158, 150)
     renderer:restore()
 
-    -- objective tracker, top-left (breakers downstairs -> escape locks -> Level 3 keycards)
-    if self.puz.escapeOpen then
+    -- objective tracker, top-left (breakers downstairs -> escape locks -> L3 keycards -> L4 hospital & cure endgame)
+    local hMod = if coop ~= nil then coop.Hosp else nil
+    local hospData = self.hosp
+    local inHospOrCure = hMod ~= nil and hospData ~= nil and (hospData.curePickedAny or (self.puz.l3ExitOpen and hMod.isHospZ(self, self.pos.z)))
+    if inHospOrCure and hMod ~= nil and hospData ~= nil then
+        local hStr: string
+        local hCol: Color
+        if hospData.curePickedAny then
+            local rem, f1, f2, f3, f4 = hMod.countRemainingThreats(self)
+            if rem == 0 then
+                hStr = "FACILITY PURGED — WALK OUT LEVEL 1 FRONT EXIT"
+                hCol = Color.rgb(110, 240, 145)
+            else
+                hStr = string.format("CURE TARGETS: %d  [F1:%d  F2:%d  F3:%d  HOSP:%d]", rem, f1, f2, f3, f4)
+                hCol = Color.rgb(120, 230, 245)
+            end
+        elseif hospData.vaultOpen then
+            hStr = "CURE BIO-VAULT OPEN — GRAB CURE DART GUN (SOUTH-WEST)"
+            hCol = Color.rgb(120, 230, 245)
+        elseif hospData.vaultCards >= hospData.vaultNeedCards then
+            hStr = string.format("USE VAULT OVERRIDE [%s] AT BIO-VAULT (SOUTH-WEST)", hospData.vaultCode or "")
+            hCol = Color.rgb(120, 220, 120)
+        else
+            hStr = string.format("HOSPITAL KEYCARDS %d/%d  (SEARCH WARDS)", hospData.vaultCards, hospData.vaultNeedCards)
+            hCol = Color.rgb(225, 198, 130)
+        end
+        if hStr ~= self.tKeycardKey then
+            self.tKeycardText = makeText(self, hStr, 26, hCol)
+            self.tKeycardKey = hStr
+        end
+        drawTextLeft(self.tKeycardText, renderer, 26, 20)
+    elseif self.puz.escapeOpen then
         local goal = self.cfg.keycardGoal
         local kcStr = if self.puz.l3ExitOpen then "SOUTH EXIT UNLOCKED — ENTER AIRLOCK"
             elseif self.keycardsHeld >= goal then string.format("KEYCARDS %d/%d  ->  UNLOCK SOUTH EXIT", goal, goal)
@@ -163,7 +193,7 @@ function UiMod.drawPlay(self: any, renderer: Renderer)
         end
     end
     if self.devMode then
-        drawTextLeft(self.tDev, renderer, 26, 52)
+        drawTextRight(self.tDev, renderer, w - 26, 20)
     end
     if self.netWarnT > 0 and self.netWarnText ~= "" then
         if self.netWarnText ~= self.tWarnKey then
@@ -241,7 +271,7 @@ function UiMod.drawPlay(self: any, renderer: Renderer)
             end
             drawTextCentered(self.tDynPrompt, renderer, w / 2, h - 60)
         end
-        if gStr ~= "" then
+        if gStr ~= "" and gStr ~= pStr then
             local gCol = if gTone == "green" then Color.rgb(130, 232, 165) elseif gTone == "red" then Color.rgb(200, 60, 45) else Color.rgb(190, 188, 178)
             local gy = if pStr ~= "" then h - 94 else h - 60
             drawTextCentered(makeText(self, gStr, 24, gCol), renderer, w / 2, gy)
@@ -249,15 +279,21 @@ function UiMod.drawPlay(self: any, renderer: Renderer)
     end
 
     -- 1-hand held item + glowsticks readout, bottom-right
-    local heldName = if self.heldItem > 0 and self.items[self.heldItem] ~= nil then self.items[self.heldItem].name else "EMPTY"
+    local heldName = if self.heldItem == 9 then "CURE DART GUN [LMB]"
+        elseif self.heldItem > 0 and self.items[self.heldItem] ~= nil then self.items[self.heldItem].name
+        else "EMPTY"
     local handStr = "HAND: " .. heldName
     if handStr ~= self.tHandKey then
-        local hCol = if self.heldItem > 0 then Color.rgb(235, 210, 130) else Color.rgb(120, 118, 110)
+        local hCol = if self.heldItem == 9 then Color.rgb(120, 235, 248) elseif self.heldItem > 0 then Color.rgb(235, 210, 130) else Color.rgb(120, 118, 110)
         self.tHandText = makeText(self, handStr, 24, hCol)
         self.tHandKey = handStr
     end
     local showGlowHud = self.glowSticks > 0 or self.glowHolding
     local handBaseY = if self.heldItem > 0 then h - 62 else h - 42
+    if self.heldItem == 9 and self.hosp ~= nil and (self.hosp.cureReloadT or 0) > 0 then
+        local rt = self.hosp.cureReloadT or 0
+        drawTextRight(makeText(self, string.format("RELOADING DART... %.1fs", rt), 20, Color.rgb(130, 220, 235)), renderer, w - 26, handBaseY - (if showGlowHud then 54 else 28))
+    end
     if showGlowHud then
         local glowStr = if self.glowHolding
             then string.format("GLOWSTICK READY (%d LEFT) [R / T THROW]", self.glowSticks)
@@ -445,6 +481,26 @@ function UiMod.hitSlider(self: any, x: number, y: number): UiSlider?
     return nil
 end
 
+local function skipsMenuButtons(self: any, w: number, h: number): { MenuBtn }
+    local canSkip = self.netRole ~= "guest"
+    local sy = h * 0.27
+    local lx = w * 0.5 - 355
+    local rx = w * 0.5 + 15
+    local bw, bh = 340, 46
+    local devLabel = "DEV HOTKEYS [1-7, N]: " .. (if self.devMode then "ON" else "OFF")
+    return {
+        { id = "skip_1",   label = "[1] LEVEL 1: BASEMENT START",     x = lx, y = sy,        w = bw, h = bh, enabled = canSkip, ready = false, danger = false },
+        { id = "skip_2",   label = "[2] LEVEL 2: STAIRWAY / ATTIC",   x = lx, y = sy + 56,   w = bw, h = bh, enabled = canSkip, ready = false, danger = false },
+        { id = "skip_3",   label = "[3] LEVEL 3: FLOODED WING",       x = lx, y = sy + 112,  w = bw, h = bh, enabled = canSkip, ready = false, danger = false },
+        { id = "skip_4",   label = "[4] LEVEL 4: HOSPITAL ENTRY",     x = rx, y = sy,        w = bw, h = bh, enabled = canSkip, ready = true,  danger = false },
+        { id = "skip_6",   label = "[6] LEVEL 4: SECURITY CCTV",      x = rx, y = sy + 56,   w = bw, h = bh, enabled = canSkip, ready = true,  danger = false },
+        { id = "skip_5",   label = "[5] LEVEL 4: CURE VAULT + GUN",   x = rx, y = sy + 112,  w = bw, h = bh, enabled = canSkip, ready = true,  danger = false },
+        { id = "skip_7",   label = "[7] LEVEL 4 -> L1 EXIT OPEN",     x = rx, y = sy + 168,  w = bw, h = bh, enabled = canSkip, ready = true,  danger = false },
+        { id = "dev_mode", label = devLabel,                          x = w * 0.5 - 265, y = h * 0.72, w = 310, h = 46, enabled = true, ready = self.devMode == true, danger = false },
+        { id = "sub_back", label = "BACK",                            x = w * 0.5 + 65,  y = h * 0.72, w = 200, h = 46, enabled = true, ready = false, danger = false },
+    }
+end
+
 function UiMod.menuButtons(self: any): { MenuBtn }
     local w, h = self.size.x, self.size.y
     local P = OPS.PHASE
@@ -453,28 +509,33 @@ function UiMod.menuButtons(self: any): { MenuBtn }
             local invLabel = "INVERT Y-AXIS: " .. (if self.invertY then "ON" else "OFF")
             local coop = OPS.COOP
             local micLab = if coop ~= nil and coop.Voice ~= nil then coop.Voice.modeLabel() else "MIC MODE: OPEN"
+            local devLabel = "DEV SKIPS: " .. (if self.devMode then "ON" else "OFF")
             return {
-                { id = "invert_y", label = invLabel, x = w * 0.5 - 310, y = h * 0.645, w = 295, h = 44, enabled = true, ready = self.invertY == true, danger = false },
-                { id = "mic_mode", label = micLab,   x = w * 0.5 + 15,  y = h * 0.645, w = 295, h = 44, enabled = true, ready = false, danger = false },
+                { id = "invert_y", label = invLabel, x = w * 0.5 - 320, y = h * 0.645, w = 205, h = 44, enabled = true, ready = self.invertY == true, danger = false },
+                { id = "mic_mode", label = micLab,   x = w * 0.5 - 102, y = h * 0.645, w = 205, h = 44, enabled = true, ready = false, danger = false },
+                { id = "dev_mode", label = devLabel, x = w * 0.5 + 116, y = h * 0.645, w = 205, h = 44, enabled = true, ready = self.devMode == true, danger = false },
                 { id = "sub_back", label = "BACK",   x = w * 0.5 - 110, y = h * 0.77,  w = 220, h = 48, enabled = true, ready = false, danger = false },
             }
         elseif self.pauseSub == "controls" then
             return {
                 { id = "sub_back", label = "BACK", x = w * 0.5 - 110, y = h * 0.80, w = 220, h = 48, enabled = true, ready = false, danger = false },
             }
+        elseif self.pauseSub == "skips" then
+            return skipsMenuButtons(self, w, h)
         else
-            local bw, bh = 290, 44
+            local bw, bh = 290, 42
             local bx = w * 0.5 - bw * 0.5
-            local sy = h * 0.34
+            local sy = h * 0.31
             local canRestart = self.netRole ~= "guest"
             local noCp = OPS.COOP ~= nil and OPS.COOP.noCheckpoints(self)
             local rLabel = if self.checkpointLevel >= 2 and not noCp then "RESTART CHECKPOINT" else "RESTART RUN"
             return {
-                { id = "resume",     label = "RESUME",     x = bx, y = sy,           w = bw, h = bh, enabled = true,       ready = true,  danger = false },
-                { id = "controls",   label = "CONTROLS",   x = bx, y = sy + 54,      w = bw, h = bh, enabled = true,       ready = false, danger = false },
-                { id = "settings",   label = "SETTINGS",   x = bx, y = sy + 108,     w = bw, h = bh, enabled = true,       ready = false, danger = false },
-                { id = "restart_cp", label = rLabel,       x = bx, y = sy + 162,     w = bw, h = bh, enabled = canRestart, ready = false, danger = false },
-                { id = "quit_title", label = "QUIT TO TITLE", x = bx, y = sy + 216,  w = bw, h = bh, enabled = true,       ready = false, danger = true },
+                { id = "resume",     label = "RESUME",              x = bx, y = sy,           w = bw, h = bh, enabled = true,       ready = true,  danger = false },
+                { id = "skips",      label = "LEVEL SKIPS (L1-L4)", x = bx, y = sy + 50,      w = bw, h = bh, enabled = canRestart, ready = false, danger = false },
+                { id = "controls",   label = "CONTROLS",            x = bx, y = sy + 100,     w = bw, h = bh, enabled = true,       ready = false, danger = false },
+                { id = "settings",   label = "SETTINGS",            x = bx, y = sy + 150,     w = bw, h = bh, enabled = true,       ready = false, danger = false },
+                { id = "restart_cp", label = rLabel,                x = bx, y = sy + 200,     w = bw, h = bh, enabled = canRestart, ready = false, danger = false },
+                { id = "quit_title", label = "QUIT TO TITLE",       x = bx, y = sy + 250,     w = bw, h = bh, enabled = true,       ready = false, danger = true },
             }
         end
     end
@@ -536,13 +597,18 @@ function UiMod.menuButtons(self: any): { MenuBtn }
         btns[#btns + 1] = { id = "sub_back", label = "BACK", x = w * 0.5 - 110, y = h * 0.78, w = 220, h = 48, enabled = true, ready = false, danger = false }
         return btns
     end
+    if self.menuSub == "skips" then
+        return skipsMenuButtons(self, w, h)
+    end
     if self.menuSub == "settings" then
         local invLabel = "INVERT Y-AXIS: " .. (if self.invertY then "ON" else "OFF")
         local coop = OPS.COOP
         local micLab = if coop ~= nil and coop.Voice ~= nil then coop.Voice.modeLabel() else "MIC MODE: OPEN"
+        local devLabel = "DEV SKIPS: " .. (if self.devMode then "ON" else "OFF")
         return {
-            { id = "invert_y", label = invLabel, x = w * 0.5 - 310, y = h * 0.645, w = 295, h = 44, enabled = true, ready = self.invertY == true, danger = false },
-            { id = "mic_mode", label = micLab,   x = w * 0.5 + 15,  y = h * 0.645, w = 295, h = 44, enabled = true, ready = false, danger = false },
+            { id = "invert_y", label = invLabel, x = w * 0.5 - 320, y = h * 0.645, w = 205, h = 44, enabled = true, ready = self.invertY == true, danger = false },
+            { id = "mic_mode", label = micLab,   x = w * 0.5 - 102, y = h * 0.645, w = 205, h = 44, enabled = true, ready = false, danger = false },
+            { id = "dev_mode", label = devLabel, x = w * 0.5 + 116, y = h * 0.645, w = 205, h = 44, enabled = true, ready = self.devMode == true, danger = false },
             { id = "sub_back", label = "BACK",   x = w * 0.5 - 110, y = h * 0.77,  w = 220, h = 48, enabled = true, ready = false, danger = false },
         }
     end
@@ -554,8 +620,8 @@ function UiMod.menuButtons(self: any): { MenuBtn }
         local by = h * 0.72 - bh * 0.5
         local modeLabel = if self.nightmare then "MODE: NIGHTMARE" else "MODE: NORMAL"
         local modLabel = if mCnt > 0 then string.format("MODIFIERS (%d)", mCnt) else "MODIFIERS"
-        local rw, rGap = 192, 14
-        local rsx = w * 0.5 - (rw * 4 + rGap * 3) * 0.5
+        local rw, rGap = 166, 12
+        local rsx = w * 0.5 - (rw * 5 + rGap * 4) * 0.5
         return {
             { id = "solo",        label = "SOLO",          x = sx,                  y = by,      w = bw, h = bh, enabled = true, ready = false,       danger = false },
             { id = "multiplayer", label = "MULTIPLAYER",   x = sx + bw + gap,       y = by,      w = bw, h = bh, enabled = true, ready = false,       danger = false },
@@ -563,6 +629,7 @@ function UiMod.menuButtons(self: any): { MenuBtn }
             { id = "modifiers",   label = modLabel,        x = rsx + rw + rGap,     y = by + 68, w = rw, h = 46, enabled = true, ready = mCnt > 0,    danger = false },
             { id = "character",   label = "NAME / SKIN",   x = rsx + (rw + rGap)*2, y = by + 68, w = rw, h = 46, enabled = true, ready = false,       danger = false },
             { id = "settings",    label = "SETTINGS",      x = rsx + (rw + rGap)*3, y = by + 68, w = rw, h = 46, enabled = true, ready = false,       danger = false },
+            { id = "skips",       label = "LEVEL SKIPS",   x = rsx + (rw + rGap)*4, y = by + 68, w = rw, h = 46, enabled = true, ready = self.devMode == true, danger = false },
         }
     elseif self.lobbySub == "mp" then
         local bw, bh, gap = 236, 52, 22
@@ -681,6 +748,14 @@ local function drawMenuButtons(self: any, renderer: Renderer)
         local fontSize = if b.h <= 38 then 18 elseif string.sub(b.id, 1, 4) == "mod_" then 20 elseif b.w <= 200 and b.h <= 46 then 22 elseif b.h <= 46 then 24 else 28
         drawTextCentered(makeText(self, b.label, fontSize, tCol), renderer, b.x + b.w * 0.5, b.y + b.h * 0.52)
     end
+end
+
+local function drawSkipsPanel(self: any, renderer: Renderer)
+    local makeText, drawTextCentered = OPS.makeText, OPS.drawTextCentered
+    local w, h = self.size.x, self.size.y
+    drawTextCentered(makeText(self, "L E V E L   S K I P S", 50, Color.rgb(215, 205, 180)), renderer, w * 0.5, h * 0.145)
+    drawTextCentered(makeText(self, "CLICK ANY FLOOR OR LEVEL 4 AREA  (PRESS [1]-[7] HERE OR IN-GAME WITH HOTKEYS ON)", 20, Color.rgb(185, 198, 175)), renderer, w * 0.5, h * 0.215)
+    drawMenuButtons(self, renderer)
 end
 
 local function drawSettingsPanel(self: any, renderer: Renderer)
@@ -918,6 +993,8 @@ function UiMod.drawMenu(self: any, renderer: Renderer)
         drawModifiersPanel(self, renderer)
     elseif self.menuSub == "settings" then
         drawSettingsPanel(self, renderer)
+    elseif self.menuSub == "skips" then
+        drawSkipsPanel(self, renderer)
     elseif self.lobbySub == "root" then
         drawTextCentered(self.tMenu[1], renderer, w / 2, h * 0.21)
         drawTextCentered(self.tMenu[2], renderer, w / 2, h * 0.33)
@@ -1069,14 +1146,14 @@ function UiMod.drawDead(self: any, renderer: Renderer)
             if (self.summaryMode or "") ~= "" then
                 drawTextCentered(makeText(self, self.summaryMode, 21, Color.rgb(198, 192, 178)), renderer, w / 2, h * 0.545)
             end
-        elseif self.checkpointLevel >= 2 and self.tCpDeath[self.checkpointLevel - 1] ~= nil then
-            drawTextCentered(self.tCpDeath[self.checkpointLevel - 1], renderer, w / 2, h * 0.50)
+        elseif self.checkpointLevel >= 2 and self.tCpDeath[math.min(3, self.checkpointLevel - 1)] ~= nil then
+            drawTextCentered(self.tCpDeath[math.min(3, self.checkpointLevel - 1)], renderer, w / 2, h * 0.50)
         end
         renderer:modulateOpacity(0.55 + 0.45 * math.sin(self.time * 2.2))
         local retryText = if self.netRole == "guest"
             then makeText(self, "WAITING FOR HOST TO RESTART CHECKPOINT...", 24, Color.rgb(170, 168, 158))
             elseif noCp then self.tDeath[2]
-            elseif self.checkpointLevel >= 2 and self.tCpDeath[3] ~= nil then self.tCpDeath[3]
+            elseif self.checkpointLevel >= 2 and self.tCpDeath[4] ~= nil then self.tCpDeath[4]
             else self.tDeath[2]
         drawTextCentered(retryText, renderer, w / 2, h * 0.63)
         renderer:modulateOpacity(1)
@@ -1137,6 +1214,8 @@ function UiMod.drawPaused(self: any, renderer: Renderer)
         drawSettingsPanel(self, renderer)
     elseif self.pauseSub == "controls" then
         drawControlsPanel(self, renderer)
+    elseif self.pauseSub == "skips" then
+        drawSkipsPanel(self, renderer)
     else
         drawTextCentered(self.tPause[1], renderer, w / 2, h * 0.21)
         local coop = OPS.COOP
@@ -1152,9 +1231,34 @@ function UiMod.drawPaused(self: any, renderer: Renderer)
     end
 end
 
+local function triggerMenuSkip(self: any, target: number)
+    local P = OPS.PHASE
+    local coop = OPS.COOP
+    if self.phase == P.menu then
+        if coop ~= nil and coop.Lobby ~= nil then coop.Lobby.leaveLobby(self) end
+        if coop ~= nil then coop.lanMode = false end
+        self.coopMode = false; self.netRole = ""; OPS.setNetCmd(self, "leave", "")
+    end
+    self.menuSub = "main"; self.pauseSub = "main"; self.menuHoverId = ""
+    local skipFn: ((any, number) -> ())? = OPS.devSkip
+    if skipFn ~= nil then
+        skipFn(self, target)
+    end
+end
+
 function UiMod.handleMenuKey(self: any, key: number): boolean
     local KEY = OPS.KEY
     local coop = OPS.COOP
+    if self.menuSub == "skips" then
+        if key == KEY.esc then
+            self.menuSub = "main"; self.menuHoverId = ""
+        elseif key >= KEY.k1 and key <= KEY.k7 then
+            triggerMenuSkip(self, key - KEY.k1 + 1)
+        elseif KEY.kp1 ~= nil and key >= KEY.kp1 and key <= KEY.kp7 then
+            triggerMenuSkip(self, key - KEY.kp1 + 1)
+        end
+        return true
+    end
     if self.menuSub == "character" and coop ~= nil then
         if coop.editingName then
             if key == KEY.esc then
@@ -1323,6 +1427,14 @@ function UiMod.handleMenuClick(self: any, x: number, y: number)
     elseif id == "settings" then
         if self.phase == P.menu then self.menuSub = "settings" else self.pauseSub = "settings" end
         self.menuHoverId = ""
+    elseif id == "skips" then
+        if self.phase == P.menu then self.menuSub = "skips" else self.pauseSub = "skips" end
+        self.menuHoverId = ""
+    elseif string.sub(id, 1, 5) == "skip_" then
+        local target = tonumber(string.sub(id, 6))
+        if target ~= nil then
+            triggerMenuSkip(self, target)
+        end
     elseif id == "modifiers" then
         self.menuSub = "modifiers"; self.menuHoverId = ""
     elseif string.sub(id, 1, 4) == "mod_" and coop ~= nil then
@@ -1352,6 +1464,9 @@ function UiMod.handleMenuClick(self: any, x: number, y: number)
         self.invertY = not self.invertY
     elseif id == "mic_mode" and coop ~= nil and coop.Voice ~= nil then
         coop.Voice.cycleMode()
+    elseif id == "dev_mode" then
+        self.devMode = not self.devMode
+        self.tDev = if self.devMode then OPS.makeText(self, "DEV MODE: [N] NEXT  [1/2/3]  [4] HOSP  [5] CURE  [6] SEC  [7] EXIT", 18, Color.rgb(235, 190, 90)) else Text.new()
     elseif id == "nightmare" then
         self.nightmare = not self.nightmare
     elseif id == "cycle_map" and coop ~= nil then

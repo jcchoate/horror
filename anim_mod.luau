@@ -139,6 +139,17 @@ function Anim.sampleRoot(clip: AnimClip, time: number): (number, number)
     return rx, ry
 end
 
+function Anim.sampleRootDrag(clip: AnimClip, time: number): (number, number, number)
+    local f0, f1, alpha = Anim.sampleParams(clip, time)
+    local stride = 16 + clip.bones * 16
+    local off0 = 16 + f0 * stride
+    local off1 = 16 + f1 * stride
+    local rx = lerp(buffer.readf32(clip.buf, off0), buffer.readf32(clip.buf, off1), alpha)
+    local ry = lerp(buffer.readf32(clip.buf, off0 + 4), buffer.readf32(clip.buf, off1 + 4), alpha)
+    local cad = lerp(buffer.readf32(clip.buf, off0 + 12), buffer.readf32(clip.buf, off1 + 12), alpha)
+    return rx, ry, cad
+end
+
 function Anim.sampleRootClamped(clip: AnimClip, time: number): (number, number, number)
     local f0, f1, alpha = Anim.sampleClamped(clip, time)
     local stride = 16 + clip.bones * 16
@@ -569,6 +580,24 @@ function Anim.evalActionRightArm(self: any): (number, number, number, number, nu
         local gp = clampN(1 - gT / gDur, 0, 1)
         local s = math.sin(gp * math.pi)
         rReach, rPush, rLift, rYaw, rPitch = clampN(s * 1.4, 0, 1), 0.88 * s, -0.04 * s, -0.06 * s, 0.34 * s
+    elseif self.hosp ~= nil and self.heldItem == 9 and (self.hosp.cureReloadT or 0) > 0 then
+        local rt = self.hosp.cureReloadT or 0
+        local dur = math.max(self.hosp.cureReloadDur or 2.1, 0.1)
+        local p = clampN(1 - rt / dur, 0, 1)
+        if p < 0.14 then
+            local rk = math.sin((p / 0.14) * math.pi)
+            rReach, rPush, rLift, rPitch = 1.0, -0.25 * rk, 0.09 * rk, -0.55 * rk
+        elseif p < 0.82 then
+            local w = clampN((p - 0.14) / 0.68, 0, 1)
+            local dip = math.sin(w * math.pi)
+            rReach, rPush, rLift, rYaw, rPitch, rRoll = 1.0, 0.10 * dip, -0.10 * dip, 0.24 * dip, 0.22 * dip, -0.95 * dip
+        else
+            local w = 1 - clampN((p - 0.82) / 0.18, 0, 1)
+            rReach, rRoll = 1.0, -0.22 * w
+        end
+    elseif self.heldItem == 9 then
+        -- Ready-aim tactical grip so Cure Dart Gun stays clearly visible in right hand
+        rReach, rPush, rLift, rYaw, rPitch, rRoll = 1.0, 0.08, 0.04, 0.02, 0.0, 0.0
     end
     return rReach :: number, rPush :: number, rLift :: number, rYaw :: number, rPitch :: number, rRoll :: number
 end
@@ -605,6 +634,10 @@ end
 -- Downed Remy full-body pose: plays Dying Backwards once and stays laying down on the final frame
 function Anim.evalDyingPlayer(bones: { AnimBone }, world: { Mat4 }, skin: { Mat4 }, uboStag: buffer,
     dClip: AnimClip?, downT: number)
+    while #world < #bones do
+        world[#world + 1] = Mat4.identity()
+        skin[#skin + 1] = Mat4.identity()
+    end
     local hasClip = dClip ~= nil and dClip.bones == #bones and dClip.frames > 0
     local f0, f1, alpha = 0, 0, 0
     if hasClip and dClip ~= nil then
@@ -618,6 +651,52 @@ function Anim.evalDyingPlayer(bones: { AnimBone }, world: { Mat4 }, skin: { Mat4
             local qx, qy, qz, qw = Anim.sampleQuat(dClip :: AnimClip, f0, f1, alpha, i)
             lmat = Mat4.multiplyAffine(tmp, b.localRest, Anim.quatMat4(qx, qy, qz, qw))
         end
+        local pw = if b.parent > 0 then world[b.parent] else nil
+        if pw ~= nil then
+            Mat4.multiplyAffine(world[i], pw, lmat)
+        else
+            Mat4.multiplyAffine(world[i], Mat4.identity(), lmat)
+        end
+        Mat4.multiplyAffine(skin[i], world[i], b.ibm)
+        skin[i]:writeToBuffer(uboStag, 32 + (i - 1) * 64)
+    end
+end
+
+-- Infected Hospital Staff zombie-limp procedural clip blend (dragging foot, twisted neck, reaching hands)
+function Anim.evalLimper(bones: { AnimBone }, world: { Mat4 }, skin: { Mat4 }, uboStag: buffer,
+    walkClip: AnimClip?, walkT: number, t: number, alert: boolean)
+    local pb = Anim.playerRig.PB
+    local hasWalk = walkClip ~= nil and walkClip.bones == #bones and walkClip.frames > 0
+    local f0, f1, alpha = 0, 0, 0
+    if hasWalk and walkClip ~= nil then
+        f0, f1, alpha = Anim.sampleParams(walkClip, walkT)
+    end
+    local ph = walkT * 5.0
+    local limpBob = math.sin(ph)
+    local reachAmt = if alert then 1.0 else 0.45
+    local tmp = Mat4.identity()
+    for i = 1, #bones do
+        local b = bones[i]
+        local lmat = b.localRest
+        if hasWalk and walkClip ~= nil then
+            local qx, qy, qz, qw = Anim.sampleQuat(walkClip :: AnimClip, f0, f1, alpha, i)
+            lmat = Mat4.multiplyAffine(tmp, b.localRest, Anim.quatMat4(qx, qy, qz, qw))
+        end
+        local delta: Mat4? = nil
+        if i == pb.spine1 or i == pb.spine2 then
+            delta = Anim.armEuler(b, 0.26 + 0.08 * limpBob, 0.12 * math.cos(ph), 0.22 * math.sin(ph * 0.5))
+        elseif i == pb.neck or i == pb.head then
+            delta = Anim.armEuler(b, -0.22, 0.28 * math.sin(t * 1.8), 0.42 + 0.12 * math.cos(t * 2.7))
+        elseif i == pb.lUpperArm then
+            delta = Anim.armEuler(b, -0.95 * reachAmt + 0.18 * limpBob, 0.35, 0.85)
+        elseif i == pb.rUpperArm then
+            delta = Anim.armEuler(b, -0.82 * reachAmt - 0.18 * limpBob, -0.35, -0.85)
+        elseif i == pb.rForearm then
+            delta = Anim.armEuler(b, -0.35 * reachAmt, 0.0, -0.30)
+        end
+        if delta ~= nil then
+            lmat = Mat4.multiplyAffine(tmp, lmat, delta)
+        end
         if b.parent > 0 then
             Mat4.multiplyAffine(world[i], world[b.parent], lmat)
         else
@@ -626,6 +705,51 @@ function Anim.evalDyingPlayer(bones: { AnimBone }, world: { Mat4 }, skin: { Mat4
         Mat4.multiplyAffine(skin[i], world[i], b.ibm)
         skin[i]:writeToBuffer(uboStag, 32 + (i - 1) * 64)
     end
+end
+
+-- Infected Hospital Doctor / Nurse evaluation using zombie_walk, zombie_run, and zombie_crawl
+-- Returns vertical rootY offset so zombie_crawl lies flat on the hospital floor.
+function Anim.evalZombie(bones: { AnimBone }, world: { Mat4 }, skin: { Mat4 }, uboStag: buffer,
+    walkClip: AnimClip?, runClip: AnimClip?, crawlClip: AnimClip?,
+    runTime: number, crawlTime: number, isCrawl: boolean, alert: boolean, t: number): number
+    while #world < #bones do
+        world[#world + 1] = Mat4.identity()
+        skin[#skin + 1] = Mat4.identity()
+    end
+    local pb = Anim.playerRig.PB
+    local clip: AnimClip? = if isCrawl then crawlClip elseif alert then (runClip or walkClip) else (walkClip or runClip)
+    local animT = if isCrawl then (crawlTime * 0.92) elseif alert then runTime else (crawlTime * 0.85)
+    local hasClip = clip ~= nil and clip.bones == #bones and clip.frames > 0
+    local f0, f1, alpha = 0, 0, 0
+    local ry = 0
+    if hasClip and clip ~= nil then
+        f0, f1, alpha = Anim.sampleParams(clip, animT)
+        local _rx, rootY = Anim.sampleRoot(clip, animT)
+        ry = rootY
+    end
+    local twitch = math.sin(t * 7.4) * (if math.sin(t * 1.9) > 0.55 then 0.22 else 0.04)
+    local tmp = Mat4.identity()
+    for i = 1, #bones do
+        local b = bones[i]
+        local lmat = b.localRest
+        if hasClip and clip ~= nil then
+            local qx, qy, qz, qw = Anim.sampleQuat(clip :: AnimClip, f0, f1, alpha, i)
+            lmat = Mat4.multiplyAffine(tmp, b.localRest, Anim.quatMat4(qx, qy, qz, qw))
+        end
+        if not isCrawl and (i == pb.neck or i == pb.head) then
+            local tilt = Anim.armEuler(b, -0.08, twitch * 0.65, 0.24 + twitch)
+            lmat = Mat4.multiplyAffine(tmp, lmat, tilt)
+        end
+        local pw = if b.parent > 0 then world[b.parent] else nil
+        if pw ~= nil then
+            Mat4.multiplyAffine(world[i], pw, lmat)
+        else
+            Mat4.multiplyAffine(world[i], Mat4.identity(), lmat)
+        end
+        Mat4.multiplyAffine(skin[i], world[i], b.ibm)
+        skin[i]:writeToBuffer(uboStag, 32 + (i - 1) * 64)
+    end
+    return ry
 end
 
 return Anim
