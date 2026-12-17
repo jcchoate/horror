@@ -12,7 +12,7 @@ local WALLH = 3.0
 local FLOOR_H = 3.6
 local MON_R = 0.45
 local NAV_STEP = 0.5
-local NAV_W, NAV_H = 132, 390
+local NAV_W, NAV_H = 144, 400
 local NAV_CELLS = NAV_W * NAV_H
 
 local GATE_TAG_ID: { [string]: number } = {
@@ -494,23 +494,50 @@ function CoopMod.revivePlayer(self: any, reviverId: number, targetId: number)
     OPS.playWorldSfx(self, "flashClick", tx, ty, tz, 14, 0.75)
 end
 
-function CoopMod.resetPartners(self: any, keepConnected: boolean)
+function CoopMod.checkpointSpawn(self: any, pid: number?): (number, number, number, number)
     local cfg = self.cfg
+    local id = pid or 1
+    local cp = math.floor(tonumber(self.checkpointLevel) or 1)
+    if cp <= 1 then
+        local sp = if id == 1 then cfg.spawn1 else (cfg.spawn2 or cfg.spawn1)
+        local offs = { { 0, 0 }, { 0, 0 }, { -1.1, 0.2 }, { 1.1, 0.2 } }
+        local off = offs[id] or { 0, 0 }
+        return sp.x + off[1], sp.y, sp.z + off[2], 0
+    elseif cp == 2 then
+        local offs = { { 0, 0 }, { 0, -0.75 }, { 0, 0.75 }, { -0.85, 0 } }
+        local off = offs[id] or { 0, 0 }
+        if self.cpDoorOpen then
+            local lx = (cfg.stairPartCol :: number) * CELL + 1.5
+            local lz = (cfg.stairUpperDoorRow :: number) * CELL + 1.5
+            return lx + off[1], FLOOR_H, lz + off[2], -math.pi * 0.5
+        end
+        local dp = cfg.doorPos
+        return dp.x - 1.85 + off[1], 0, dp.z + off[2], math.pi * 0.5
+    elseif cp == 3 then
+        local ep = cfg.escapePos
+        local offs = { { 0, 0 }, { -0.65, -0.35 }, { 0.65, -0.35 }, { 0, 0.75 } }
+        local off = offs[id] or { 0, 0 }
+        return ep.x + off[1], FLOOR_H, cfg.f2SplitZ + 1.8 + off[2], 0
+    else
+        local Z0 = cfg.hospZ0 or (if cfg.coop then 123.0 else 108.0)
+        local offs = { { 0, 0 }, { -1.2, 0 }, { 1.2, 0 }, { 0, 1.2 } }
+        local off = offs[id] or { 0, 0 }
+        return 36.0 + off[1], FLOOR_H, Z0 + 3.0 + off[2], 0
+    end
+end
+
+function CoopMod.resetPartners(self: any, keepConnected: boolean)
     local myId = CoopMod.myId(self)
-    local spBase = cfg.spawn2 or cfg.spawn1
-    local offs = { { 0, 0 }, { 0, 0 }, { -1.1, 0.2 }, { 1.1, 0.2 } }
     PARTNERS[2] = self.partner
     for id = 1, 4 do
         local p = CoopMod.getPartner(self, id)
         local wasConn = keepConnected and p.connected
-        local sp = if id == 1 then cfg.spawn1 else spBase
-        local off = offs[id] or { 0, 0 }
-        local sx, sz = sp.x + off[1], sp.z + off[2]
+        local sx, sy, sz, syaw = CoopMod.checkpointSpawn(self, id)
         p.id = id
         p.connected = wasConn
-        p.pos = v3(sx, sp.y, sz)
-        p.smoothPos = v3(sx, sp.y, sz)
-        p.yaw, p.smoothYaw, p.pitch, p.smoothPitch = 0, 0, 0, 0
+        p.pos = v3(sx, sy, sz)
+        p.smoothPos = v3(sx, sy, sz)
+        p.yaw, p.smoothYaw, p.pitch, p.smoothPitch = syaw, syaw, 0, 0
         p.flashOn, p.glowHolding, p.hidden, p.hiddenSlot = false, false, false, -1
         p.heldItem, p.walkAmp, p.walkT, p.walkBobPhase = 0, 0, 0, 0
         p.flashRaise, p.itemRaise, p.sprinting, p.noiseLevel, p.wadeT, p.stepT = 0, 0, false, 0, 0, 0
@@ -570,13 +597,14 @@ function CoopMod.buildL3(self: any)
         for c = 0, 17 do
             local x, z = CoopMod.cellCenter(c, r)
             if L3.isOpenCell(self, c, r) then
-                if not (c == 9 and r == 11) then
+                if not (c == 9 and (r == 11 or r == 40)) then
                     OPS.addBox(self, x, fy - 0.04, z, CELL, 0.16, CELL, MAT.floor, 2, false, "", 3)
                     OPS.addBox(self, x, ceilY, z, CELL, 0.08, CELL, MAT.ceiling, 0, false, "", 3)
                 end
             else
                 local f2Done = (r == 11) and (c >= 7 and c <= 11)
-                if not f2Done then
+                local hospAirlock = (r == 40) and (c >= 9 and c <= 12)
+                if not f2Done and not hospAirlock then
                     local adj = false
                     for dr = -1, 1 do
                         for dc = -1, 1 do
@@ -1011,8 +1039,14 @@ function CoopMod.bakeGridAndNav(self: any)
         local gate = 0
         for _, b in self.boxes do
             local matchFloor = (b.floor == 0) or (fl == 1 and b.floor == 1) or (fl >= 2 and b.floor >= 2)
-            local isDynDoor = (b.tag == "intDoor") or (string.sub(b.tag, 1, 9) == "hospDoor_")
-            if b.collide and matchFloor and not isDynDoor then
+            local isIntDoor = (b.tag == "intDoor")
+            local isHospDoor = string.sub(b.tag, 1, 9) == "hospDoor_"
+            if matchFloor and isHospDoor then
+                local di = tonumber(string.sub(b.tag, 10))
+                if di ~= nil and OPS.pointInBox(cx, cz, b, MON_R + 0.01) then
+                    gate = 100 + di
+                end
+            elseif b.collide and matchFloor and not isIntDoor then
                 local gid = GATE_TAG_ID[b.tag] or 0
                 if gid == 0 then
                     if OPS.pointInBox(cx, cz, b, MON_R + 0.01) then
@@ -1040,10 +1074,12 @@ function CoopMod.bakeGridAndNav(self: any)
                 if f == 0 then
                     open = mc < cfg.f1MapW and mr < cfg.f1MapH and (CoopMod.isOpenCell1(self, mc, mr) or (mc == cfg.stairCol and mr == cfg.stairDoorRow))
                 else
-                    if cfg.hospBaseR ~= nil and mr >= cfg.hospBaseR and mr <= cfg.hospBaseR + 20 then
-                        open = mc >= 1 and mc <= 17
+                    if cfg.hospBaseR ~= nil and mr >= cfg.hospBaseR and mr <= cfg.hospBaseR + 23 then
+                        open = mc >= 1 and mc <= 22
                     elseif mr >= l3StartR then
                         if not cfg.coop and mr == 35 and mc >= 9 and mc <= 12 then
+                            open = true
+                        elseif cfg.coop and mr == 40 and mc >= 9 and mc <= 12 then
                             open = true
                         else
                             open = (L3.isOpenCell(self, mc, mr) :: boolean)
@@ -2571,7 +2607,7 @@ function CoopMod.interactPlayer(self: any, actorId: number, px: number, py: numb
             if act then
                 self.puz.escapeOpen = true
                 self.cpDoorOpen = true
-                if not self.nightmare and self.checkpointLevel < 3 then
+                if not CoopMod.noCheckpoints(self) and self.checkpointLevel < 3 then
                     self.checkpointLevel = 3
                     self.cpNoticeT = 3.2
                 end
@@ -3314,8 +3350,17 @@ function CoopMod.stepRemoteHazardsAndExit(self: any, dt: number): boolean
         end
     end
     local enterZ = self.cfg.l3ExitWinZ
-    if not self.downed and self.puz.l3ExitOpen and floorForY(self.pos.y) == 2 and self.pos.z > enterZ then
-        if not self.nightmare and self.checkpointLevel < 4 then
+    local reachedHosp = not self.downed and floorForY(self.pos.y) == 2 and self.pos.z > enterZ
+    if not reachedHosp and self.coopMode then
+        for _, rp in CoopMod.remotePlayers(self) do
+            if not rp.downed and floorForY(rp.pos.y) == 2 and rp.pos.z > enterZ then
+                reachedHosp = true
+                break
+            end
+        end
+    end
+    if self.puz.l3ExitOpen and reachedHosp then
+        if not CoopMod.noCheckpoints(self) and self.checkpointLevel < 4 then
             self.checkpointLevel = 4
             self.cpNoticeT = 3.2
         end
@@ -4214,7 +4259,13 @@ local function navNodeForWorld(self: any, x: number, y: number, z: number): (num
     return f, ix, iz
 end
 
-local function gateOpenById(self: any, gid: number): boolean
+local function gateOpenById(self: any, gid: number, canOpenHosp: boolean?): boolean
+    if gid >= 100 then
+        if canOpenHosp then return true end
+        local h = self.hosp
+        local dr = if h ~= nil and h.hospDoors ~= nil then h.hospDoors[gid - 100] else nil
+        return dr == nil or dr.open == true
+    end
     if gid == 1 then return self.doorOpen
     elseif gid == 2 then return self.puz.workshopUnlocked
     elseif gid == 3 then return self.puz.escapeOpen
@@ -4231,7 +4282,7 @@ local function gateOpenById(self: any, gid: number): boolean
     return true
 end
 
-local function isNavWalkable(self: any, f: number, ix: number, iz: number): boolean
+local function isNavWalkable(self: any, f: number, ix: number, iz: number, canOpenHosp: boolean?): boolean
     if ix < 0 or ix >= NAV_W or iz < 0 or iz >= NAV_H then
         return false
     end
@@ -4240,23 +4291,23 @@ local function isNavWalkable(self: any, f: number, ix: number, iz: number): bool
         return false
     end
     local gid = self.navGate[idx] or 0
-    if gid > 0 and not gateOpenById(self, gid) then
+    if gid > 0 and not gateOpenById(self, gid, canOpenHosp) then
         return false
     end
     return true
 end
 
-local function snapToWalkable(self: any, f: number, ix: number, iz: number, wx: number, wz: number): (number, number)
-    if isNavWalkable(self, f, ix, iz) then
+local function snapToWalkable(self: any, f: number, ix: number, iz: number, wx: number, wz: number, canOpenHosp: boolean?): (number, number)
+    if isNavWalkable(self, f, ix, iz, canOpenHosp) then
         return ix, iz
     end
     local bestD = math.huge
     local bx, bz = ix, iz
-    for rad = 1, 3 do
+    for rad = 1, 5 do
         for dz = -rad, rad do
             for dx = -rad, rad do
                 local nx, nz = ix + dx, iz + dz
-                if isNavWalkable(self, f, nx, nz) then
+                if isNavWalkable(self, f, nx, nz, canOpenHosp) then
                     local d = OPS.dist2(wx, wz, nx * NAV_STEP, nz * NAV_STEP)
                     if d < bestD then
                         bestD = d
@@ -4280,7 +4331,7 @@ local DIRS8 = {
 local STEER_ANGLES = { 0.45, -0.45, 0.85, -0.85, 1.30, -1.30, 1.75, -1.75, 2.25, -2.25 }
 
 function CoopMod.steerAroundProps(self: any, sx: number, sz: number, tx: number, tz: number, y: number): (number, number)
-    local pad = MON_R - 0.04
+    local pad = MON_R
     if OPS.segmentBlocked(self, sx, sz, tx, tz, pad, y) == nil then
         return tx, tz
     end
@@ -4321,6 +4372,43 @@ local NAV_MEMO: any = {
 function CoopMod.clearPathMemo()
     NAV_MEMO.paths = {}
 end
+function CoopMod.clearPathMemoFor(monId: number)
+    NAV_MEMO.paths[monId] = nil
+end
+function CoopMod.nudgeToOpenNav(self: any, x: number, y: number, z: number, canOpenHosp: boolean?): (number, number)
+    local f, ix, iz = navNodeForWorld(self, x, y, z)
+    local bestD, bestX, bestZ = math.huge, x, z
+    for rad = 1, 4 do
+        for dz = -rad, rad do
+            for dx = -rad, rad do
+                local nx, nz = ix + dx, iz + dz
+                if isNavWalkable(self, f, nx, nz, canOpenHosp) then
+                    local openAdj = 0
+                    for _, d in DIRS8 do
+                        if isNavWalkable(self, f, nx + d[1], nz + d[2], canOpenHosp) then
+                            openAdj += 1
+                        end
+                    end
+                    if openAdj >= 6 then
+                        local wx, wz = nx * NAV_STEP, nz * NAV_STEP
+                        local d = OPS.dist2(x, z, wx, wz)
+                        if d > 0.35 and d < bestD then
+                            bestD, bestX, bestZ = d, wx, wz
+                        end
+                    end
+                end
+            end
+        end
+        if bestD < math.huge then
+            return bestX, bestZ
+        end
+    end
+    local bx, bz = snapToWalkable(self, f, ix, iz, x, z, canOpenHosp)
+    if isNavWalkable(self, f, bx, bz, canOpenHosp) then
+        return bx * NAV_STEP, bz * NAV_STEP
+    end
+    return x, z
+end
 
 local function gateStateKey(self: any): number
     local p = self.puz
@@ -4336,18 +4424,19 @@ local function gateStateKey(self: any): number
 end
 
 function CoopMod.nextMazeStep(self: any, sx: number, sy: number, sz: number, tx: number, ty: number, tz: number): (number, number)
+    local canOpenHosp = (self.activeMonHospKind or 0) == 2
     local sf, sRawX, sRawZ = navNodeForWorld(self, sx, sy, sz)
     local tf, tRawX, tRawZ = navNodeForWorld(self, tx, ty, tz)
-    if sf == tf and math.abs(sy - ty) < 1.2 and OPS.segmentBlocked(self, sx, sz, tx, tz, MON_R - 0.02, sy) == nil then
+    if sf == tf and math.abs(sy - ty) < 1.2 and OPS.segmentBlocked(self, sx, sz, tx, tz, MON_R, sy) == nil then
         return tx, tz
     end
-    local sxCell, szCell = snapToWalkable(self, sf, sRawX, sRawZ, sx, sz)
-    local txCell, tzCell = snapToWalkable(self, tf, tRawX, tRawZ, tx, tz)
+    local sxCell, szCell = snapToWalkable(self, sf, sRawX, sRawZ, sx, sz, canOpenHosp)
+    local txCell, tzCell = snapToWalkable(self, tf, tRawX, tRawZ, tx, tz, canOpenHosp)
     if sf == tf and sxCell == txCell and szCell == tzCell then
         return CoopMod.steerAroundProps(self, sx, sz, tx, tz, sy)
     end
     local monId: number = OPS.L3.activeMonId or 1
-    local gKey = gateStateKey(self)
+    local gKey = gateStateKey(self) + (if canOpenHosp then 8192 else 0)
     local ce = NAV_MEMO.paths[monId]
     if ce ~= nil and self.time < ce.expTime and ce.gateKey == gKey and ce.sf == sf and ce.tf == tf
         and math.abs(ce.tx - txCell) <= 1 and math.abs(ce.tz - tzCell) <= 1
@@ -4387,8 +4476,8 @@ function CoopMod.nextMazeStep(self: any, sx: number, sy: number, sz: number, tx:
         for _, d in DIRS8 do
             local dx, dz = d[1], d[2]
             local nx, nz = cx + dx, cz + dz
-            if isNavWalkable(self, cf, nx, nz) then
-                if dx == 0 or dz == 0 or (isNavWalkable(self, cf, cx + dx, cz) and isNavWalkable(self, cf, cx, cz + dz)) then
+            if isNavWalkable(self, cf, nx, nz, canOpenHosp) then
+                if dx == 0 or dz == 0 or (isNavWalkable(self, cf, cx + dx, cz, canOpenHosp) and isNavWalkable(self, cf, cx, cz + dz, canOpenHosp)) then
                     local nIdx = cf * NAV_CELLS + nz * NAV_W + nx + 1
                     if mark[nIdx] ~= stamp then
                         mark[nIdx] = stamp
@@ -4402,7 +4491,7 @@ function CoopMod.nextMazeStep(self: any, sx: number, sy: number, sz: number, tx:
         if self.doorOpen then
             local c = self.cfg
             local loZ, hiZ, xMin, xMax = c.stairBridgeLowZ, c.stairBridgeHiZ, c.stairBridgeXMin, c.stairBridgeXMax
-            if cf == 0 and cz == loZ and cx >= xMin and cx <= xMax and isNavWalkable(self, 1, cx, hiZ) then
+            if cf == 0 and cz == loZ and cx >= xMin and cx <= xMax and isNavWalkable(self, 1, cx, hiZ, canOpenHosp) then
                 local nIdx = NAV_CELLS + hiZ * NAV_W + cx + 1
                 if mark[nIdx] ~= stamp then
                     mark[nIdx] = stamp
@@ -4410,7 +4499,7 @@ function CoopMod.nextMazeStep(self: any, sx: number, sy: number, sz: number, tx:
                     tail += 1
                     queue[tail] = nIdx
                 end
-            elseif cf == 1 and cz == hiZ and cx >= xMin and cx <= xMax and isNavWalkable(self, 0, cx, loZ) then
+            elseif cf == 1 and cz == hiZ and cx >= xMin and cx <= xMax and isNavWalkable(self, 0, cx, loZ, canOpenHosp) then
                 local nIdx = loZ * NAV_W + cx + 1
                 if mark[nIdx] ~= stamp then
                     mark[nIdx] = stamp
@@ -4437,7 +4526,7 @@ function CoopMod.nextMazeStep(self: any, sx: number, sy: number, sz: number, tx:
             local wx, wz = ncx * NAV_STEP, ncz * NAV_STEP
             if step == 1 then
                 bestX, bestZ, haveBest = wx, wz, true
-            elseif nf == sf and OPS.segmentBlocked(self, sx, sz, wx, wz, MON_R - 0.02, sy) == nil then
+            elseif nf == sf and OPS.segmentBlocked(self, sx, sz, wx, wz, MON_R, sy) == nil then
                 bestX, bestZ = wx, wz
             else
                 break

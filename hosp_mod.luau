@@ -387,10 +387,10 @@ local function addFuseBoxRow(self: any, startX: number, wallZ: number)
 	OPS.addItem(self, 10, "CONTROL FUSE", v3(0, -25, 0), 0.14, 0.22, 0.10, 4)
 	if self.items[10] ~= nil then self.items[10].heldBy = -1 end
 	-- 3 broken/charred dead fuse shards scattered by the slumped security guard + crimson smear
-	OPS.addBox(self, 30.85, fy + 0.05, wallZ + 0.85, 0.14, 0.06, 0.08, 7.0, 0, false, "", 4)
-	OPS.addBox(self, 31.35, fy + 0.05, wallZ + 1.15, 0.12, 0.06, 0.09, 15.0, 12, false, "", 4)
-	OPS.addBox(self, 31.70, fy + 0.05, wallZ + 0.72, 0.15, 0.06, 0.07, 7.0, 0, false, "", 4)
-	OPS.addBox(self, 31.20, fy + 0.04, wallZ + 0.95, 1.85, 0.02, 1.55, 0.0, 4, false, "", 4)
+	OPS.addBox(self, startX + 1.00, fy + 0.05, wallZ + 0.85, 0.14, 0.06, 0.08, 7.0, 0, false, "", 4)
+	OPS.addBox(self, startX + 1.50, fy + 0.05, wallZ + 1.15, 0.12, 0.06, 0.09, 15.0, 12, false, "", 4)
+	OPS.addBox(self, startX + 1.85, fy + 0.05, wallZ + 0.72, 0.15, 0.06, 0.07, 7.0, 0, false, "", 4)
+	OPS.addBox(self, startX + 1.35, fy + 0.04, wallZ + 0.95, 1.85, 0.02, 1.55, 0.0, 4, false, "", 4)
 end
 
 -- Helper: Wall segment along X or Z with exact clean openings `{ posA, posB }`
@@ -450,8 +450,8 @@ function HospMod.build(self: any)
 	local Z0 = hospBaseR * CELL
 	cfg.hospBaseR = hospBaseR
 	cfg.hospZ0 = Z0
-	cfg.maxX = math.max(cfg.maxX or 60, 58.0)
-	cfg.maxZ = Z0 + 62.0
+	cfg.maxX = math.max(cfg.maxX or 60, 72.0)
+	cfg.maxZ = Z0 + 74.0
 
 	-- 0. Level 1 Front Exit Door right at Floor 1 Start (opens when Cure clears ALL monsters!)
 	local fxDoorX, fxDoorZ = if coop then 1.8 else 1.8, if coop then 22.5 else 13.5
@@ -461,161 +461,159 @@ function HospMod.build(self: any)
 
 	-- 1. Seamless Airlock Bridge connecting Level 3 Exit Door (z = 105 Solo / 117 Coop) -> Hospital Entrance (Z0)
 	if coop then
-		-- Extend col 9 row 40 cleanly into Hospital Entry Hall at Z0 (row 41 = 123)
-		OPS.addBox(self, 28.5, fy - 0.04, 121.5, 3.2, 0.16, 3.2, 0.0, 3, false, "", 4)
-		OPS.addBox(self, 28.5, ceilY, 121.5, 3.2, 0.08, 3.2, 2.0, 2, false, "", 4)
-		addWall(self, 26.9, 121.5, 0.22, 3.2, 1, true, "")
-		addWall(self, 30.1, 121.5, 0.22, 3.2, 1, true, "")
+		-- Extend col 9 row 40 (x=27..30) cleanly into Hospital Entry Hall at x=34..38, Z0=123 (zero slab overlap)
+		OPS.addBox(self, 33.0, fy - 0.04, 121.5, 12.0, 0.16, 2.98, 0.0, 3, false, "", 4)
+		OPS.addBox(self, 33.0, ceilY, 121.5, 12.0, 0.08, 2.98, 2.0, 2, false, "", 4)
+		addWall(self, 27.0, 121.5, 0.22, 2.98, 1, true, "")
+		addWall(self, 39.0, 121.5, 0.22, 2.98, 1, true, "")
+		addWall(self, 34.5, 120.0, 9.0, 0.22, 1, true, "")
 	else
-		-- Solo L3 Exit sits at x=37.5, z=105 -> Hospital Entry at x=28.5, Z0=108 -> crisp transitional gallery
-		OPS.addBox(self, 33.0, fy - 0.04, 106.5, 13.2, 0.16, 3.2, 0.0, 3, false, "", 4)
-		OPS.addBox(self, 33.0, ceilY, 106.5, 13.2, 0.08, 3.2, 2.0, 2, false, "", 4)
-		addWall(self, 26.4, 106.5, 0.22, 3.2, 1, true, "")
-		addWall(self, 39.6, 106.5, 0.22, 3.2, 1, true, "")
-		addWall(self, 31.2, 105.0, 9.6, 0.22, 1, true, "")
-		addWall(self, 34.8, 108.0, 9.6, 0.22, 1, true, "")
+		-- Solo L3 Exit col 12 row 35 (x=36..39, z=105..108) -> straight into Foyer at x=37.5, Z0=108
+		OPS.addBox(self, 37.5, fy - 0.04, 106.5, 3.0, 0.16, 2.98, 0.0, 3, false, "", 4)
+		OPS.addBox(self, 37.5, ceilY, 106.5, 3.0, 0.08, 2.98, 2.0, 2, false, "", 4)
 	end
 
-	-- 2. Main Hospital Wing Shell: 51m wide (x = 3..54), 60m deep (z = Z0..Z0+60) tiled in 6m bays
-	for gx = 0, 8 do
-		for gz = 0, 9 do
-			local tx = 3.0 + (gx + 0.5) * (51.0 / 9)
+	-- 2. Enlarged Hospital Wing Shell: 66m wide (x = 3..69), 72m deep (z = Z0..Z0+72) tiled in exact 6m bays
+	for gx = 0, 10 do
+		for gz = 0, 11 do
+			local tx = 3.0 + (gx + 0.5) * 6.0
 			local tz = Z0 + (gz + 0.5) * 6.0
-			OPS.addBox(self, tx, fy - 0.04, tz, 51.0 / 9 + 0.04, 0.16, 6.04, 0.0, 3, false, "", 4)
-			OPS.addBox(self, tx, ceilY, tz, 51.0 / 9 + 0.04, 0.08, 6.04, 2.0, 2, false, "", 4)
+			OPS.addBox(self, tx, fy - 0.04, tz, 6.04, 0.16, 6.04, 0.0, 3, false, "", 4)
+			OPS.addBox(self, tx, ceilY, tz, 6.04, 0.08, 6.04, 2.0, 2, false, "", 4)
 		end
 	end
 
-	-- Outer Perimeter Hospital Walls (South entry opens cleanly around x=27..30)
-	buildPartitionX(self, Z0, 3.0, 54.0, { { 28.5, 3.0, "arch" } }, 1)
-	addWall(self, 28.5, Z0 + 60.0, 51.2, 0.28, 1, true, "")
-	addWall(self, 3.0, Z0 + 30.0, 0.28, 60.2, 1, true, "")
-	addWall(self, 54.0, Z0 + 30.0, 0.28, 60.2, 1, true, "")
+	-- Outer Perimeter Hospital Walls (South entry opens cleanly onto the L3 airlock arch)
+	local entryArchX = if coop then 36.0 else 37.5
+	local entryArchW = if coop then 4.0 else 3.0
+	buildPartitionX(self, Z0, 3.0, 69.0, { { entryArchX, entryArchW, "arch" } }, 1)
+	addWall(self, 36.0, Z0 + 72.0, 66.2, 0.28, 1, true, "")
+	addWall(self, 3.0, Z0 + 36.0, 0.28, 72.2, 1, true, "")
+	addWall(self, 69.0, Z0 + 36.0, 0.28, 72.2, 1, true, "")
 
-	-- 3. Rectangular Hospital Racetrack Corridors & Wing Partitions
-	-- Outer-wing wall lines at x=12 (West wing rooms 3..12) and x=45 (East wing rooms 45..54)
+	-- 3. Double-Width (6.0m wide) Rectangular Hospital Racetrack Corridors & Wing Partitions
+	-- West Corridor x=13..19, East Corridor x=53..59, South Corridor zl=9..15, Cross-Hall zl=33..39, North Corridor zl=57..63
 	local var = h.variant
 	local brokenBay = h.brokenBay
 
-	-- WEST OUTER WING (x=3..12): Patient 401 (0..15), OR Suite (15..33), Patient 402 + Closet (33..45), Recovery 403 (45..60)
-	buildPartitionX(self, Z0 + 15.0, 3.0, 12.0, {}, 1)
-	buildPartitionX(self, Z0 + 33.0, 3.0, 12.0, {}, 2) -- bloody OR divider
-	buildPartitionX(self, Z0 + 45.0, 3.0, 12.0, {}, 1)
-	buildPartitionZ(self, 12.0, Z0, Z0 + 60.0, {
-		{ Z0 + 6.0,  1.65, "door", true, false, "patient" },               -- Open Patient 401
-		{ Z0 + 11.5, 1.65, "door", var == 2, false, "utility" },           -- Utility Closet A
-		{ Z0 + 21.0, 6.20, "window", false, true },                        -- Panoramic OR Observation Glass!
-		{ Z0 + 30.0, 1.65, "door", true, false, "or" },                    -- Scrub Door into OR Suite
-		{ Z0 + 37.5, 1.65, "door", var ~= 3, false, "patient" },           -- Patient 402
-		{ Z0 + 42.5, 1.65, "door", false, false, "utility" },              -- Utility Closet B (closed, openable)
-		{ Z0 + 52.0, 1.65, "door", true, false, "patient" },               -- NW Recovery 403
-		{ Z0 + 56.5, 3.20, "window", false, false },                       -- Recovery window
+	-- WEST OUTER WING (x=3..13): Patient 401/Util A (0..17), OR Suite (17..39), Patient 402/Closet B (39..54), Recovery 403 (54..72)
+	buildPartitionX(self, Z0 + 17.0, 3.0, 13.0, {}, 1)
+	buildPartitionX(self, Z0 + 39.0, 3.0, 13.0, {}, 2) -- bloody OR divider
+	buildPartitionX(self, Z0 + 54.0, 3.0, 13.0, {}, 1)
+	buildPartitionZ(self, 13.0, Z0, Z0 + 72.0, {
+		{ Z0 + 6.5,  1.65, "door", true, false, "patient" },               -- Open Patient 401
+		{ Z0 + 13.0, 1.65, "door", var == 2, false, "utility" },           -- Utility Closet A
+		{ Z0 + 25.0, 7.20, "window", false, true },                        -- Panoramic OR Observation Glass!
+		{ Z0 + 35.0, 1.65, "door", true, false, "or" },                    -- Scrub Door into OR Suite
+		{ Z0 + 43.0, 1.65, "door", var ~= 3, false, "patient" },           -- Patient 402
+		{ Z0 + 49.5, 1.65, "door", false, false, "utility" },              -- Utility Closet B (closed, openable)
+		{ Z0 + 60.0, 1.65, "door", true, false, "patient" },               -- NW Recovery 403
+		{ Z0 + 66.5, 4.00, "window", false, false },                       -- Recovery window
 	}, 1)
 
-	-- EAST OUTER WING (x=45..54): Utility/Records (0..15), Containment Bays 401/402/403 (15..25, 25..35, 35..45), Morgue (45..60)
-	buildPartitionX(self, Z0 + 15.0, 45.0, 54.0, {}, 1)
-	buildPartitionX(self, Z0 + 25.0, 45.0, 54.0, {}, if brokenBay == 1 or brokenBay == 2 then 2 else 1)
-	buildPartitionX(self, Z0 + 35.0, 45.0, 54.0, {}, if brokenBay == 2 or brokenBay == 3 then 2 else 1)
-	buildPartitionX(self, Z0 + 45.0, 45.0, 54.0, {}, 1)
-	buildPartitionZ(self, 45.0, Z0, Z0 + 60.0, {
-		{ Z0 + 5.5,  1.65, "door", true, false, "utility" },               -- Utility Closet C / Nurse Desk
-		{ Z0 + 11.0, 1.65, "door", var == 3, false, "patient" },           -- Records Alcove
-		{ Z0 + 20.0, 6.00, "window", brokenBay == 1, brokenBay ~= 1 },     -- Containment Bay 1 Window!
-		{ Z0 + 30.0, 6.00, "window", brokenBay == 2, brokenBay ~= 2 },     -- Containment Bay 2 Window!
-		{ Z0 + 40.0, 6.00, "window", brokenBay == 3, brokenBay ~= 3 },     -- Containment Bay 3 Window!
-		{ Z0 + 48.0, 1.65, "door", true, false, "morgue" },                -- Morgue Entry Door
-		{ Z0 + 54.0, 5.20, "window", false, false },                       -- Morgue White-Sheet Window!
+	-- EAST OUTER WING (x=59..69): Utility/Records (0..17), Containment Bays 401/402/403 (17..30, 30..43, 43..56), Morgue (56..72)
+	buildPartitionX(self, Z0 + 17.0, 59.0, 69.0, {}, 1)
+	buildPartitionX(self, Z0 + 30.0, 59.0, 69.0, {}, if brokenBay == 1 or brokenBay == 2 then 2 else 1)
+	buildPartitionX(self, Z0 + 43.0, 59.0, 69.0, {}, if brokenBay == 2 or brokenBay == 3 then 2 else 1)
+	buildPartitionX(self, Z0 + 56.0, 59.0, 69.0, {}, 1)
+	buildPartitionZ(self, 59.0, Z0, Z0 + 72.0, {
+		{ Z0 + 6.0,  1.65, "door", true, false, "utility" },               -- Utility Closet C / Nurse Desk
+		{ Z0 + 12.5, 1.65, "door", var == 3, false, "patient" },           -- Records Alcove
+		{ Z0 + 23.5, 7.50, "window", brokenBay == 1, brokenBay ~= 1 },     -- Containment Bay 1 Window!
+		{ Z0 + 36.5, 7.50, "window", brokenBay == 2, brokenBay ~= 2 },     -- Containment Bay 2 Window!
+		{ Z0 + 49.5, 7.50, "window", brokenBay == 3, brokenBay ~= 3 },     -- Containment Bay 3 Window!
+		{ Z0 + 59.5, 1.65, "door", true, false, "morgue" },                -- Morgue Entry Door
+		{ Z0 + 66.0, 6.00, "window", false, false },                       -- Morgue White-Sheet Window!
 	}, 1)
 
-	-- SOUTH ANNEX ROOMS (zl=0..9): Pathology Lab (x=34..45), Cure Bio-Vault (x=15..24)
-	buildPartitionZ(self, 15.0, Z0, Z0 + 9.0, {}, 1)
-	buildPartitionZ(self, 24.0, Z0, Z0 + 9.0, {}, 1)
-	buildPartitionZ(self, 34.0, Z0, Z0 + 9.0, {}, 1)
-	buildPartitionZ(self, 45.0, Z0, Z0 + 9.0, {}, 1)
-	-- South Wall of South Hall (zl = Z0 + 9): Cure Vault Blast Door at x=19.5, Pathology Door + Window at x=36.5..42.5
-	buildPartitionX(self, Z0 + 9.0, 12.0, 45.0, {
-		{ 12.0 + 1.5, 3.0, "arch" }, -- connects West Hall cleanly into zl=9..12 corridor
-		{ 19.5, 1.65, "arch" },      -- Cure Bio-Vault Blast Door placed separately below!
-		{ 28.5, 3.4, "arch" },       -- Entry foyer opening into South Hall
-		{ 37.0, 1.65, "door", true, false, "lab" },                        -- Pathology open door
-		{ 41.5, 3.80, "window", false, true },                             -- Pathology observation window (Code Clue!)
+	-- SOUTH ANNEX ROOMS (zl=0..9): Cure Bio-Vault (x=19..31), Entry Foyer (x=31..41), Pathology Lab (x=41..53)
+	buildPartitionZ(self, 19.0, Z0, Z0 + 9.0, {}, 1)
+	buildPartitionZ(self, 31.0, Z0, Z0 + 9.0, {}, 1)
+	buildPartitionZ(self, 41.0, Z0, Z0 + 9.0, {}, 1)
+	buildPartitionZ(self, 53.0, Z0, Z0 + 9.0, {}, 1)
+	-- South Wall of South Hall (zl = Z0 + 9, x=13..59): Vault Door at x=25.0, Foyer Arch at x=36.0, Pathology at x=44.5..51.4
+	buildPartitionX(self, Z0 + 9.0, 13.0, 59.0, {
+		{ 25.0, 1.65, "arch" },      -- Cure Bio-Vault Blast Door placed separately below!
+		{ 36.0, 4.6,  "arch" },      -- Entry foyer opening into 6m South Hall
+		{ 44.5, 1.65, "door", true, false, "lab" },                        -- Pathology open door
+		{ 49.2, 4.40, "window", false, true },                             -- Pathology observation window (Code Clue!)
 	}, 1)
 	-- Cure Bio-Vault heavy door (hospVaultDoor) + LEDs
-	h.vaultDoorPos = v3(19.5, fy + 1.3, Z0 + 9.0)
-	h.vaultDoorBox = OPS.addBox(self, 19.5, fy + 1.3, Z0 + 9.0, 1.72, 2.6, 0.22, 5.0, 3, true, "hospVaultDoor", 4)
-	OPS.addBox(self, 19.5, fy + 2.82, Z0 + 9.0, 1.60, 0.30, 0.26, 12.0, 2, false, "hospVaultSign", 4)
+	h.vaultDoorPos = v3(25.0, fy + 1.3, Z0 + 9.0)
+	h.vaultDoorBox = OPS.addBox(self, 25.0, fy + 1.3, Z0 + 9.0, 1.72, 2.6, 0.22, 5.0, 3, true, "hospVaultDoor", 4)
+	OPS.addBox(self, 25.0, fy + 2.82, Z0 + 9.0, 1.60, 0.30, 0.26, 12.0, 2, false, "hospVaultSign", 4)
 	for k = 1, h.vaultNeedCards do
-		local lx = 18.95 + (k - 1) * (1.10 / math.max(1, h.vaultNeedCards - 1))
+		local lx = 24.45 + (k - 1) * (1.10 / math.max(1, h.vaultNeedCards - 1))
 		OPS.addBox(self, lx, fy + 2.48, Z0 + 9.14, 0.08, 0.08, 0.06, 8.0 + ((k - 1) % 4), 0, false, "hospVaultLed" .. tostring(k), 4)
 	end
-	h.vaultPanelPos = v3(21.0, fy + 1.25, Z0 + 9.15)
-	OPS.addBox(self, 21.0, fy + 1.25, Z0 + 9.12, 0.34, 0.44, 0.12, 7.0, 0, false, "", 4)
-	OPS.addBox(self, 21.0, fy + 1.32, Z0 + 9.19, 0.22, 0.14, 0.02, 8.0, 0, false, "hospVaultPad", 4)
+	h.vaultPanelPos = v3(26.6, fy + 1.25, Z0 + 9.15)
+	OPS.addBox(self, 26.6, fy + 1.25, Z0 + 9.12, 0.34, 0.44, 0.12, 7.0, 0, false, "", 4)
+	OPS.addBox(self, 26.6, fy + 1.32, Z0 + 9.19, 0.22, 0.14, 0.02, 8.0, 0, false, "hospVaultPad", 4)
 
-	-- NORTH OUTER ROOMS (zl=51..60): Patient 404 (15..24), Locked Code Window Lab (24..33), Patient 405 & Closet (33..45)
-	buildPartitionZ(self, 15.0, Z0 + 51.0, Z0 + 60.0, {}, 1)
-	buildPartitionZ(self, 24.0, Z0 + 51.0, Z0 + 60.0, {}, 1)
-	buildPartitionZ(self, 33.0, Z0 + 51.0, Z0 + 60.0, {}, 1)
-	buildPartitionZ(self, 45.0, Z0 + 51.0, Z0 + 60.0, {}, 1)
-	buildPartitionX(self, Z0 + 51.0, 15.0, 42.0, {
-		{ 19.5, 1.65, "door", true, false, "patient" },                    -- Patient 404
-		{ 28.5, 4.40, "window", false, false },                            -- Locked Observation Terminal Room (Code Screen inside!)
-		{ 36.0, 1.65, "door", var ~= 1, false, "patient" },                -- Patient 405
-		{ 40.2, 1.65, "door", false, false, "utility" },                   -- North Utility Closet
+	-- NORTH OUTER ROOMS (zl=63..72): Patient 404 (19..30), Locked Code Window Lab (30..42), Patient 405 & Closet (42..53)
+	buildPartitionZ(self, 19.0, Z0 + 63.0, Z0 + 72.0, {}, 1)
+	buildPartitionZ(self, 30.0, Z0 + 63.0, Z0 + 72.0, {}, 1)
+	buildPartitionZ(self, 42.0, Z0 + 63.0, Z0 + 72.0, {}, 1)
+	buildPartitionZ(self, 53.0, Z0 + 63.0, Z0 + 72.0, {}, 1)
+	buildPartitionX(self, Z0 + 63.0, 13.0, 59.0, {
+		{ 24.5, 1.65, "door", true, false, "patient" },                    -- Patient 404
+		{ 36.0, 5.20, "window", false, false },                            -- Locked Observation Terminal Room (Code Screen inside!)
+		{ 46.0, 1.65, "door", var ~= 1, false, "patient" },                -- Patient 405
+		{ 50.2, 1.65, "door", false, false, "utility" },                   -- North Utility Closet
 	}, 1)
 
-	-- 4. Central Core Island (x=15..42, zl=12..48) split cleanly by Cross-Hall (zl=28.5..31.5)
-	-- South Core (x=15..42, zl=12..28.5): Prep Lounge (15..24.5), SECURITY ROOM (24.5..32.5), Linen Closet (32.5..42)
-	buildPartitionX(self, Z0 + 12.0, 15.0, 42.0, {
-		{ 19.5, 1.65, "door", true, false, "patient" },
-		{ 37.5, 1.65, "door", var == 1, false, "utility" },
+	-- 4. Central Core Island (x=19..53, zl=15..57) split cleanly by 6m Cross-Hall (zl=33..39)
+	-- South Core (x=19..53, zl=15..33): Prep Lounge (19..30.5), SECURITY ROOM (30.5..41.5), Linen Closet (41.5..53)
+	buildPartitionX(self, Z0 + 15.0, 19.0, 53.0, {
+		{ 25.0, 1.65, "door", true, false, "patient" },
+		{ 47.0, 1.65, "door", var == 1, false, "utility" },
 	}, 1)
-	buildPartitionZ(self, 15.0, Z0 + 12.0, Z0 + 28.5, {
-		{ Z0 + 20.5, 3.60, "window", false, true }, -- Pharmacy/Core observation window facing West Hall
+	buildPartitionZ(self, 19.0, Z0 + 15.0, Z0 + 33.0, {
+		{ Z0 + 24.0, 4.20, "window", false, true }, -- Pharmacy/Core observation window facing West Hall
 	}, 1)
-	buildPartitionZ(self, 42.0, Z0 + 12.0, Z0 + 28.5, {
-		{ Z0 + 20.5, 1.65, "door", true, false, "patient" },
+	buildPartitionZ(self, 53.0, Z0 + 15.0, Z0 + 33.0, {
+		{ Z0 + 24.0, 1.65, "door", true, false, "patient" },
 	}, 1)
-	buildPartitionZ(self, 24.5, Z0 + 12.0, Z0 + 28.5, {
-		{ Z0 + 18.0, 1.65, "door", true, false, "patient" },
+	buildPartitionZ(self, 30.5, Z0 + 15.0, Z0 + 33.0, {
+		{ Z0 + 21.0, 1.65, "door", true, false, "patient" },
 	}, 1)
-	buildPartitionZ(self, 32.5, Z0 + 12.0, Z0 + 28.5, {
-		{ Z0 + 18.0, 1.65, "door", true, false, "utility" },
+	buildPartitionZ(self, 41.5, Z0 + 15.0, Z0 + 33.0, {
+		{ Z0 + 21.0, 1.65, "door", true, false, "utility" },
 	}, 1)
-	buildPartitionX(self, Z0 + 21.5, 24.5, 32.5, {}, 1) -- Back wall of SECURITY Room
-	-- SECURITY ROOM FRONT WALL (zl = Z0 + 28.5, x=15..42): closeable Security Door at x=28.5!
-	buildPartitionX(self, Z0 + 28.5, 15.0, 42.0, {
-		{ 19.5, 1.65, "door", var == 2, false, "patient" },
-		{ 28.5, 1.65, "arch" }, -- SECURITY door placed below with special tag!
-		{ 37.5, 1.65, "door", true, false, "patient" },
+	buildPartitionX(self, Z0 + 24.5, 30.5, 41.5, {}, 1) -- Back wall of SECURITY Room
+	-- SECURITY ROOM FRONT WALL (zl = Z0 + 33.0, x=19..53): closeable Security Door at x=36.0!
+	buildPartitionX(self, Z0 + 33.0, 19.0, 53.0, {
+		{ 25.0, 1.65, "door", var == 2, false, "patient" },
+		{ 36.0, 1.65, "arch" }, -- SECURITY door placed below with special tag!
+		{ 47.0, 1.65, "door", true, false, "patient" },
 	}, 1)
-	h.secDoorPos = v3(28.5, fy + 1.25, Z0 + 28.5)
-	h.secDoorBox = OPS.addBox(self, 28.5, fy + 1.25, Z0 + 28.5, 1.65, 2.5, 0.14, 5.0, 4, true, "hospSecDoor", 4)
-	OPS.addBox(self, 28.5, fy + 2.76, Z0 + 28.5, 1.85, 0.48, 0.22, 1.0, 1, false, "", 4)
+	h.secDoorPos = v3(36.0, fy + 1.25, Z0 + 33.0)
+	h.secDoorBox = OPS.addBox(self, 36.0, fy + 1.25, Z0 + 33.0, 1.65, 2.5, 0.14, 5.0, 4, true, "hospSecDoor", 4)
+	OPS.addBox(self, 36.0, fy + 2.76, Z0 + 33.0, 1.85, 0.48, 0.22, 1.0, 1, false, "", 4)
 	-- Crisp "SECURITY" Glowing Header Sign outside & inside SECURITY door
-	OPS.addBox(self, 28.5, fy + 2.66, Z0 + 28.65, 1.35, 0.24, 0.08, 12.0, 1, false, "", 4)
+	OPS.addBox(self, 36.0, fy + 2.66, Z0 + 33.15, 1.35, 0.24, 0.08, 12.0, 1, false, "", 4)
 
-	-- North Core (x=15..42, zl=31.5..48): Inner Patient 406 (15..28.5), Inner Exam Bay (28.5..42)
-	buildPartitionX(self, Z0 + 31.5, 15.0, 42.0, {
-		{ 21.0, 1.65, "door", true, false, "patient" },
-		{ 35.0, 1.65, "door", true, false, "patient" },
+	-- North Core (x=19..53, zl=39..57): Inner Patient 406 (19..36), Inner Exam Bay (36..53)
+	buildPartitionX(self, Z0 + 39.0, 19.0, 53.0, {
+		{ 27.5, 1.65, "door", true, false, "patient" },
+		{ 44.5, 1.65, "door", true, false, "patient" },
 	}, 1)
-	buildPartitionX(self, Z0 + 48.0, 15.0, 42.0, {
-		{ 21.0, 1.65, "door", true, false, "patient" },
-		{ 35.0, 3.80, "window", false, true },
+	buildPartitionX(self, Z0 + 57.0, 19.0, 53.0, {
+		{ 27.5, 1.65, "door", true, false, "patient" },
+		{ 44.5, 4.80, "window", false, true },
 	}, 1)
-	buildPartitionZ(self, 15.0, Z0 + 31.5, Z0 + 48.0, {}, 1)
-	buildPartitionZ(self, 42.0, Z0 + 31.5, Z0 + 48.0, {}, 1)
-	buildPartitionZ(self, 28.5, Z0 + 31.5, Z0 + 48.0, {
-		{ Z0 + 40.0, 1.65, "door", true, false, "patient" },
+	buildPartitionZ(self, 19.0, Z0 + 39.0, Z0 + 57.0, {}, 1)
+	buildPartitionZ(self, 53.0, Z0 + 39.0, Z0 + 57.0, {}, 1)
+	buildPartitionZ(self, 36.0, Z0 + 39.0, Z0 + 57.0, {
+		{ Z0 + 48.0, 1.65, "door", true, false, "patient" },
 	}, 1)
 
-	-- 5. The 4 Bio-Containment Fire Gates along the Racetrack Corridors (Controlled by the 1 Fuse!)
+	-- 5. The 4 Bio-Containment Fire Gates spanning the full 6.0m Corridors (Controlled by the 1 Fuse!)
 	local gateDefs = {
-		{ id = 1, x = 28.5, z = Z0 + 49.5, horiz = false, sx = 0.22, sz = 2.88 }, -- Gate 1: North Corridor
-		{ id = 2, x = 13.5, z = Z0 + 25.5, horiz = true,  sx = 2.88, sz = 0.22 }, -- Gate 2: West Surgery Corridor
-		{ id = 3, x = 43.5, z = Z0 + 25.5, horiz = true,  sx = 2.88, sz = 0.22 }, -- Gate 3: East Observation Corridor
-		{ id = 4, x = 34.5, z = Z0 + 10.5, horiz = false, sx = 0.22, sz = 2.88 }, -- Gate 4: South Lab/Exit Corridor
+		{ id = 1, x = 36.0, z = Z0 + 60.0, horiz = false, sx = 0.24, sz = 5.88 }, -- Gate 1: North Corridor
+		{ id = 2, x = 16.0, z = Z0 + 30.0, horiz = true,  sx = 5.88, sz = 0.24 }, -- Gate 2: West Surgery Corridor
+		{ id = 3, x = 56.0, z = Z0 + 30.0, horiz = true,  sx = 5.88, sz = 0.24 }, -- Gate 3: East Observation Corridor
+		{ id = 4, x = 42.5, z = Z0 + 12.0, horiz = false, sx = 0.24, sz = 5.88 }, -- Gate 4: South Lab/Exit Corridor
 	}
 	for _, gd in gateDefs do
 		local closedNow = (h.activeFuse == gd.id)
@@ -625,140 +623,140 @@ function HospMod.build(self: any)
 		local bIdx = OPS.addBox(self, gd.x, gy, gd.z, gd.sx, gsy, gd.sz, 5.0, 3, closedNow, tag, 4)
 		-- Door frame housing + status LED
 		if gd.horiz then
-			OPS.addBox(self, gd.x - 1.44, fy + 1.5, gd.z, 0.16, 3.0, 0.34, 7.0, 0, false, "", 4)
-			OPS.addBox(self, gd.x + 1.44, fy + 1.5, gd.z, 0.16, 3.0, 0.34, 7.0, 0, false, "", 4)
+			OPS.addBox(self, gd.x - 2.94, fy + 1.5, gd.z, 0.18, 3.0, 0.36, 7.0, 0, false, "", 4)
+			OPS.addBox(self, gd.x + 2.94, fy + 1.5, gd.z, 0.18, 3.0, 0.36, 7.0, 0, false, "", 4)
 		else
-			OPS.addBox(self, gd.x, fy + 1.5, gd.z - 1.44, 0.34, 3.0, 0.16, 7.0, 0, false, "", 4)
-			OPS.addBox(self, gd.x, fy + 1.5, gd.z + 1.44, 0.34, 3.0, 0.16, 7.0, 0, false, "", 4)
+			OPS.addBox(self, gd.x, fy + 1.5, gd.z - 2.94, 0.36, 3.0, 0.18, 7.0, 0, false, "", 4)
+			OPS.addBox(self, gd.x, fy + 1.5, gd.z + 2.94, 0.36, 3.0, 0.18, 7.0, 0, false, "", 4)
 		end
-		local led = OPS.addBox(self, gd.x, fy + 2.75, gd.z, 0.16, 0.12, 0.16, 8.0 + ((gd.id - 1) % 4), if closedNow then 0 else 1, false, "hospGateLed" .. tostring(gd.id), 4)
+		local led = OPS.addBox(self, gd.x, fy + 2.75, gd.z, 0.18, 0.12, 0.18, 8.0 + ((gd.id - 1) % 4), if closedNow then 0 else 1, false, "hospGateLed" .. tostring(gd.id), 4)
 		h.hospGates[gd.id] = { id = gd.id, x = gd.x, z = gd.z, horiz = gd.horiz, sx = gd.sx, sz = gd.sz, boxIdx = bIdx, ledBox = led }
 	end
 
-	-- 6. Inside SECURITY ROOM: Console Desk, Office Chair, 4 Physical Live CCTV Monitors, 4 Open Breaker Fuse Boxes
-	-- Desk tight along south interior wall (z = Z0 + 22.15, x = 28.5) facing North (+Z) / chair on +Z side
-	OPS.addBox(self, 28.5, fy + 0.78, Z0 + 22.15, 3.60, 0.08, 0.72, 4.0, 3, true, "", 4)
-	OPS.addBox(self, 26.85, fy + 0.39, Z0 + 22.15, 0.12, 0.78, 0.64, 7.0, 0, true, "", 4)
-	OPS.addBox(self, 30.15, fy + 0.39, Z0 + 22.15, 0.12, 0.78, 0.64, 7.0, 0, true, "", 4)
+	-- 6. Inside SECURITY ROOM (x=30.5..41.5, zl=24.5..33.0): Console Desk, Chair, 4 CCTV Monitors, 4 Fuse Boxes
+	OPS.addBox(self, 36.0, fy + 0.78, Z0 + 25.15, 3.60, 0.08, 0.72, 4.0, 3, true, "", 4)
+	OPS.addBox(self, 34.35, fy + 0.39, Z0 + 25.15, 0.12, 0.78, 0.64, 7.0, 0, true, "", 4)
+	OPS.addBox(self, 37.65, fy + 0.39, Z0 + 25.15, 0.12, 0.78, 0.64, 7.0, 0, true, "", 4)
 	-- Office Chair tucked neatly in front of desk
-	OPS.addBox(self, 28.5, fy + 0.48, Z0 + 23.35, 0.56, 0.08, 0.54, 7.0, 0, false, "", 4)
-	OPS.addBox(self, 28.5, fy + 0.85, Z0 + 23.60, 0.52, 0.68, 0.08, 7.0, 0, false, "", 4)
-	OPS.addBox(self, 28.5, fy + 0.24, Z0 + 23.35, 0.10, 0.48, 0.10, 7.0, 0, false, "", 4)
+	OPS.addBox(self, 36.0, fy + 0.48, Z0 + 26.35, 0.56, 0.08, 0.54, 7.0, 0, false, "", 4)
+	OPS.addBox(self, 36.0, fy + 0.85, Z0 + 26.60, 0.52, 0.68, 0.08, 7.0, 0, false, "", 4)
+	OPS.addBox(self, 36.0, fy + 0.24, Z0 + 26.35, 0.10, 0.48, 0.10, 7.0, 0, false, "", 4)
 
 	-- 4 Live CCTV Monitors arrayed Left-to-Right (CAM 1..4) on the Security Desk facing North (+Z)!
 	for mIdx = 1, 4 do
-		local mx = 29.85 - (mIdx - 1) * 0.90
+		local mx = 37.35 - (mIdx - 1) * 0.90
 		local my = fy + 1.18
-		local mz = Z0 + 22.05
+		local mz = Z0 + 25.05
 		OPS.addBox(self, mx, my, mz - 0.10, 0.80, 0.56, 0.24, 7.0, 0, false, "", 4) -- Monitor CRT housing
 		h.cctvMonitors[mIdx] = { camIdx = mIdx, x = mx, y = my, z = mz + 0.03, w = 0.70, h = 0.44 }
 	end
 
 	-- 4 Open Breaker Fuse Boxes directly above Monitors 1..4 along back wall of SECURITY room (only 1 intact fuse!)
-	addFuseBoxRow(self, 29.85, Z0 + 21.61)
+	addFuseBoxRow(self, 37.35, Z0 + 24.61)
 
-	-- 4 Real Ceiling CCTV Camera Props mounted high in the 4 Wing Corridors!
-	addCctvMount(self, 1, 20.5, Z0 + 49.5, math.pi * 0.5, -0.34, "CAM 1: NORTH WARD")
-	addCctvMount(self, 2, 13.5, Z0 + 18.0, 0.0, -0.34, "CAM 2: WEST SURGERY")
-	addCctvMount(self, 3, 43.5, Z0 + 38.0, math.pi, -0.34, "CAM 3: EAST CONTAINMENT")
-	addCctvMount(self, 4, 23.0, Z0 + 10.5, math.pi * 0.5, -0.34, "CAM 4: SOUTH / VAULT")
+	-- 4 Real Ceiling CCTV Camera Props mounted high in the 4 Wide Wing Corridors!
+	addCctvMount(self, 1, 26.0, Z0 + 60.0, math.pi * 0.5, -0.34, "CAM 1: NORTH WARD")
+	addCctvMount(self, 2, 16.0, Z0 + 21.0, 0.0, -0.34, "CAM 2: WEST SURGERY")
+	addCctvMount(self, 3, 56.0, Z0 + 45.0, math.pi, -0.34, "CAM 3: EAST CONTAINMENT")
+	addCctvMount(self, 4, 28.0, Z0 + 12.0, math.pi * 0.5, -0.34, "CAM 4: SOUTH / VAULT")
 
 	-- 7. Dioramas, Clutter, Beds, Medical Carts, Hiding Lockers & Static Bodies
-	-- Operating Suite (x=3..12, zl=15..33): Operating Table + Dead Wraith + Blood + Surgical Cart
-	OPS.addBox(self, 7.2, fy + 0.78, Z0 + 23.0, 1.10, 0.12, 2.35, 4.0, 3, true, "", 4)
-	OPS.addBox(self, 7.2, fy + 0.39, Z0 + 23.0, 0.42, 0.78, 0.52, 7.0, 0, true, "", 4)
-	OPS.addBox(self, 7.2, fy + 0.04, Z0 + 23.0, 4.20, 0.02, 5.20, 0.0, 4, false, "", 4) -- Bloodstained OR tile
-	addMedicalCart(self, 5.2, Z0 + 21.2, true)
-	addMedicalCart(self, 9.4, Z0 + 25.0, true)
+	-- Operating Suite (x=3..13, zl=17..39): Operating Table + Dead Wraith + Blood + Surgical Carts
+	OPS.addBox(self, 8.0, fy + 0.78, Z0 + 27.0, 1.10, 0.12, 2.35, 4.0, 3, true, "", 4)
+	OPS.addBox(self, 8.0, fy + 0.39, Z0 + 27.0, 0.42, 0.78, 0.52, 7.0, 0, true, "", 4)
+	OPS.addBox(self, 8.0, fy + 0.04, Z0 + 27.0, 4.20, 0.02, 5.20, 0.0, 4, false, "", 4) -- Bloodstained OR tile
+	addMedicalCart(self, 5.5, Z0 + 25.0, true)
+	addMedicalCart(self, 10.5, Z0 + 29.0, true)
 	-- Overhead surgical light rig
-	OPS.addBox(self, 7.2, ceilY - 0.55, Z0 + 23.0, 0.85, 0.14, 0.85, 4.0, 3, false, "", 4)
-	OPS.addBox(self, 7.2, ceilY - 0.25, Z0 + 23.0, 0.12, 0.55, 0.12, 7.0, 0, false, "", 4)
-	-- Operating table surface is at fy + 0.84; center dead Wraith naturally flat on its back (feet at +1.05, head at -1.13)
-	h.staticBodies[#h.staticBodies + 1] = { kind = "wraithDead", pos = v3(7.2, fy + 0.84, Z0 + 23.98), yaw = 0.06 }
+	OPS.addBox(self, 8.0, ceilY - 0.55, Z0 + 27.0, 0.85, 0.14, 0.85, 4.0, 3, false, "", 4)
+	OPS.addBox(self, 8.0, ceilY - 0.25, Z0 + 27.0, 0.12, 0.55, 0.12, 7.0, 0, false, "", 4)
+	-- Operating table surface is at fy + 0.84; center dead Wraith naturally flat on its back
+	h.staticBodies[#h.staticBodies + 1] = { kind = "wraithDead", pos = v3(8.0, fy + 0.84, Z0 + 27.98), yaw = 0.06 }
 
 	-- Breached Containment Bay dead doctors + crimson blood pool
-	local bayZ = { Z0 + 20.0, Z0 + 30.0, Z0 + 40.0 }
+	local bayZ = { Z0 + 23.5, Z0 + 36.5, Z0 + 49.5 }
 	for bi = 1, 3 do
-		addHospitalBed(self, 50.0, bayZ[bi], false, false, false)
-		addMedicalCart(self, 47.4, bayZ[bi] - 2.6, bi == brokenBay)
+		addHospitalBed(self, 64.8, bayZ[bi], false, false, false)
+		addMedicalCart(self, 61.8, bayZ[bi] - 2.8, bi == brokenBay)
 		if bi == brokenBay then
-			OPS.addBox(self, 49.0, fy + 0.04, bayZ[bi], 4.80, 0.02, 5.40, 0.0, 4, false, "", 4)
+			OPS.addBox(self, 63.5, fy + 0.04, bayZ[bi], 4.80, 0.02, 5.40, 0.0, 4, false, "", 4)
 			-- Broken glass floor hazard outside the breached window on East Hall!
-			OPS.addBox(self, 43.8, fy + 0.042, bayZ[bi], 2.20, 0.02, 4.40, 0.0, 5, false, "", 4)
-			h.glassPatches[#h.glassPatches + 1] = { x = 43.8, z = bayZ[bi], hx = 1.15, hz = 2.25, armed = true }
-			h.staticBodies[#h.staticBodies + 1] = { kind = "deadDoc", pos = v3(48.5, fy, bayZ[bi] + 1.4), yaw = 2.3, skin = 4 }
-			h.staticBodies[#h.staticBodies + 1] = { kind = "deadDoc", pos = v3(51.4, fy, bayZ[bi] - 1.3), yaw = -0.8, skin = 3 }
+			OPS.addBox(self, 57.6, fy + 0.042, bayZ[bi], 2.40, 0.02, 4.60, 0.0, 5, false, "", 4)
+			h.glassPatches[#h.glassPatches + 1] = { x = 57.6, z = bayZ[bi], hx = 1.25, hz = 2.45, armed = true }
+			h.staticBodies[#h.staticBodies + 1] = { kind = "deadDoc", pos = v3(63.0, fy, bayZ[bi] + 1.5), yaw = 2.3, skin = 4 }
+			h.staticBodies[#h.staticBodies + 1] = { kind = "deadDoc", pos = v3(66.2, fy, bayZ[bi] - 1.4), yaw = -0.8, skin = 3 }
 		end
 	end
 	-- Slumped Dead Security Guard inside SECURITY Office next to smashed fuses
-	h.staticBodies[#h.staticBodies + 1] = { kind = "deadDoc", pos = v3(31.1, fy, Z0 + 22.6), yaw = -2.4, skin = 2 }
+	h.staticBodies[#h.staticBodies + 1] = { kind = "deadDoc", pos = v3(38.6, fy, Z0 + 25.6), yaw = -2.4, skin = 2 }
 
-	-- Morgue & White-Sheet Specimen Ward (x=45..54, zl=45..60)
+	-- Morgue & White-Sheet Specimen Ward (x=59..69, zl=56..72)
 	for mi = 1, 4 do
-		local bz = Z0 + 47.5 + (mi - 1) * 3.0
+		local bz = Z0 + 58.5 + (mi - 1) * 3.2
 		local isWokenBed = (mi == h.morgueWake)
-		addHospitalBed(self, 50.6, bz, true, not isWokenBed, isWokenBed)
+		addHospitalBed(self, 65.2, bz, true, not isWokenBed, isWokenBed)
 	end
-	OPS.addBox(self, 48.0, fy + 0.04, Z0 + 53.0, 4.0, 0.02, 6.0, 0.0, 4, false, "", 4)
-	addHospLocker(self, 46.0, Z0 + 57.5, 2)
+	addMedicalCart(self, 61.8, Z0 + 59.5, false)
+	OPS.addBox(self, 62.5, fy + 0.04, Z0 + 64.0, 4.0, 0.02, 6.0, 0.0, 4, false, "", 4)
+	addHospLocker(self, 60.2, Z0 + 69.0, 2)
 
 	-- Patient Rooms, Utility Closets & Hallway Cover (beds you can hide under, carts, lockers)
-	addHospitalBed(self, 6.2, Z0 + 6.5, true, false, true)
-	addMedicalCart(self, 7.2, Z0 + 9.5, false)
-	addHospLocker(self, 4.0, Z0 + 13.5, 0) -- Utility A
-	addHospitalBed(self, 6.4, Z0 + 38.0, true, false, true)
-	addHospLocker(self, 4.0, Z0 + 43.2, 0) -- Utility B
-	addHospitalBed(self, 6.5, Z0 + 54.0, true, true, false)
-	addMedicalCart(self, 9.5, Z0 + 52.0, true)
+	addHospitalBed(self, 7.0, Z0 + 6.5, true, false, true)
+	addMedicalCart(self, 8.0, Z0 + 10.0, false)
+	addHospLocker(self, 4.0, Z0 + 14.0, 0) -- Utility A
+	addHospitalBed(self, 7.0, Z0 + 43.0, true, false, true)
+	addHospLocker(self, 4.0, Z0 + 50.0, 0) -- Utility B
+	addHospitalBed(self, 7.2, Z0 + 63.0, true, true, false)
+	addMedicalCart(self, 10.2, Z0 + 60.0, true)
 
-	addHospitalBed(self, 19.2, Z0 + 55.5, false, false, true) -- North 404
-	-- Locked Observation Room (x=24..33, zl=51..60): Glowing Code Monitor legible through the glass window!
-	OPS.addBox(self, 28.5, fy + 1.12, Z0 + 55.0, 1.50, 0.08, 0.85, 4.0, 3, true, "", 4)
-	OPS.addBox(self, 28.5, fy + 1.56, Z0 + 55.0, 0.72, 0.56, 0.14, 12.0, 1, false, "hospCodeScreen", 4)
-	addHospitalBed(self, 37.5, Z0 + 55.5, false, false, true) -- North 405
-	addHospLocker(self, 41.2, Z0 + 58.6, 3)
+	addHospitalBed(self, 24.5, Z0 + 67.5, false, false, true) -- North 404
+	-- Locked Observation Room (x=30..42, zl=63..72): Glowing Code Monitor legible through the glass window!
+	OPS.addBox(self, 36.0, fy + 1.12, Z0 + 67.0, 1.50, 0.08, 0.85, 4.0, 3, true, "", 4)
+	OPS.addBox(self, 36.0, fy + 1.56, Z0 + 67.0, 0.72, 0.56, 0.14, 12.0, 1, false, "hospCodeScreen", 4)
+	addHospitalBed(self, 46.0, Z0 + 67.5, false, false, true) -- North 405
+	addHospLocker(self, 50.8, Z0 + 70.6, 3)
 
-	-- Hallway medical clutter along racetrack corridors (break up straight lines without feeling mazey)
-	addMedicalCart(self, 12.60, Z0 + 19.0, false)
-	addMedicalCart(self, 14.40, Z0 + 36.5, true)
-	addMedicalCart(self, 42.60, Z0 + 15.5, false)
-	addMedicalCart(self, 44.40, Z0 + 34.0, true)
-	addHospitalBed(self, 24.0, Z0 + 48.9, true, false, true) -- Parked gurney in North Hall
-	addHospitalBed(self, 24.0, Z0 + 29.15, true, false, true) -- Cross-hall gurney tucked south leaving clear aisle
-	addHospLocker(self, 23.0, Z0 + 14.0, 2)
-	addHospLocker(self, 39.0, Z0 + 45.0, 3)
+	-- Hallway medical clutter tucked against walls leaving > 4.5m open lane to sidestep slow monsters
+	addMedicalCart(self, 13.80, Z0 + 22.0, false)
+	addMedicalCart(self, 18.20, Z0 + 44.0, true)
+	addMedicalCart(self, 53.80, Z0 + 18.0, false)
+	addMedicalCart(self, 58.20, Z0 + 41.0, true)
+	addHospitalBed(self, 28.0, Z0 + 57.9, true, false, true) -- Parked gurney along North Hall south edge
+	addHospitalBed(self, 28.0, Z0 + 33.9, true, false, true) -- Cross-hall gurney tucked south leaving wide aisle
+	addHospLocker(self, 26.0, Z0 + 17.0, 2)
+	addHospLocker(self, 47.0, Z0 + 53.0, 3)
 
-	-- Extra Broken Glass Vial spills outside OR & Labs
-	OPS.addBox(self, 13.5, fy + 0.042, Z0 + 31.0, 2.20, 0.02, 2.40, 0.0, 5, false, "", 4)
-	h.glassPatches[#h.glassPatches + 1] = { x = 13.5, z = Z0 + 31.0, hx = 1.15, hz = 1.25, armed = true }
-	OPS.addBox(self, 36.5, fy + 0.042, Z0 + 10.5, 2.00, 0.02, 2.20, 0.0, 5, false, "", 4)
-	h.glassPatches[#h.glassPatches + 1] = { x = 36.5, z = Z0 + 10.5, hx = 1.05, hz = 1.15, armed = true }
+	-- Extra Broken Glass Vial spills (covering one side of 6m hall so careful players can skirt or slow-walk)
+	OPS.addBox(self, 14.6, fy + 0.042, Z0 + 37.5, 2.40, 0.02, 2.50, 0.0, 5, false, "", 4)
+	h.glassPatches[#h.glassPatches + 1] = { x = 14.6, z = Z0 + 37.5, hx = 1.30, hz = 1.35, armed = true }
+	OPS.addBox(self, 46.0, fy + 0.042, Z0 + 11.5, 2.20, 0.02, 2.50, 0.0, 5, false, "", 4)
+	h.glassPatches[#h.glassPatches + 1] = { x = 46.0, z = Z0 + 11.5, hx = 1.20, hz = 1.35, armed = true }
 
-	-- Pathology Lab (x=34..45, zl=0..9)
-	OPS.addBox(self, 39.5, fy + 0.85, Z0 + 4.5, 2.4, 0.10, 1.0, 4.0, 3, true, "", 4)
-	OPS.addBox(self, 39.5, fy + 0.42, Z0 + 4.5, 2.2, 0.84, 0.85, 7.0, 0, true, "", 4)
-	OPS.addBox(self, 39.5, fy + 0.04, Z0 + 4.5, 3.8, 0.02, 3.4, 0.0, 4, false, "", 4)
-	h.staticBodies[#h.staticBodies + 1] = { kind = "deadDoc", pos = v3(42.2, fy, Z0 + 3.2), yaw = 1.5, skin = 5 }
+	-- Pathology Lab (x=41..53, zl=0..9)
+	OPS.addBox(self, 47.0, fy + 0.85, Z0 + 4.5, 2.4, 0.10, 1.0, 4.0, 3, true, "", 4)
+	OPS.addBox(self, 47.0, fy + 0.42, Z0 + 4.5, 2.2, 0.84, 0.85, 7.0, 0, true, "", 4)
+	OPS.addBox(self, 47.0, fy + 0.04, Z0 + 4.5, 3.8, 0.02, 3.4, 0.0, 4, false, "", 4)
+	h.staticBodies[#h.staticBodies + 1] = { kind = "deadDoc", pos = v3(49.8, fy, Z0 + 3.2), yaw = 1.5, skin = 5 }
 
-	-- Inside Cure Bio-Vault (x=15..24, zl=0..9): Cure Dart Gun Rack (up to 4 guns so full squad gets armed!)
-	h.cureRackPos = v3(19.5, fy + 0.90, Z0 + 3.2)
-	OPS.addBox(self, 19.5, fy + 0.86, Z0 + 3.2, 2.8, 0.10, 1.0, 4.0, 3, true, "", 4)
-	OPS.addBox(self, 19.5, fy + 0.42, Z0 + 3.2, 2.6, 0.84, 0.84, 7.0, 0, true, "", 4)
+	-- Inside Cure Bio-Vault (x=19..31, zl=0..9): Cure Dart Gun Rack (up to 4 guns so full squad gets armed!)
+	h.cureRackPos = v3(25.0, fy + 0.90, Z0 + 3.2)
+	OPS.addBox(self, 25.0, fy + 0.86, Z0 + 3.2, 2.8, 0.10, 1.0, 4.0, 3, true, "", 4)
+	OPS.addBox(self, 25.0, fy + 0.42, Z0 + 3.2, 2.6, 0.84, 0.84, 7.0, 0, true, "", 4)
 	local gunCount = if coop then 4 else 1
 	for gi = 1, gunCount do
-		local gx = if gunCount == 1 then 19.5 else (18.45 + (gi - 1) * 0.70)
+		local gx = if gunCount == 1 then 25.0 else (23.95 + (gi - 1) * 0.70)
 		local gb = OPS.addBox(self, gx, fy + 0.98, Z0 + 3.2, 0.48, 0.14, 0.10, 15.0, 11, false, "hospCureGun", 4)
 		h.curePickups[gi] = { id = gi, pos = v3(gx, fy + 0.98, Z0 + 3.2), takenBy = 0, boxIdx = gb }
 	end
 
 	-- 8. Randomized Red Hospital Keycards (reachably scattered across open patient/OR/morgue/pathology rooms)
 	local cardPools = {
-		{ x = 7.2,  y = fy + 0.96, z = Z0 + 21.2 }, -- OR Instrument Cart
-		{ x = 6.2,  y = fy + 0.78, z = Z0 + 6.5  }, -- Patient 401 Bed
-		{ x = 39.5, y = fy + 0.94, z = Z0 + 4.5  }, -- Pathology Lab Bench
-		{ x = 47.4, y = fy + 0.96, z = Z0 + 48.0 }, -- Morgue Tray
-		{ x = 19.2, y = fy + 0.78, z = Z0 + 55.5 }, -- North Patient 404 Bed
-		{ x = 6.4,  y = fy + 0.78, z = Z0 + 38.0 }, -- West Patient 402 Bed
+		{ x = 5.5,  y = fy + 0.96, z = Z0 + 25.0 }, -- OR Instrument Cart
+		{ x = 7.0,  y = fy + 0.78, z = Z0 + 6.5  }, -- Patient 401 Bed
+		{ x = 47.0, y = fy + 0.94, z = Z0 + 4.5  }, -- Pathology Lab Bench
+		{ x = 61.8, y = fy + 0.96, z = Z0 + 59.5 }, -- Morgue Tray
+		{ x = 24.5, y = fy + 0.78, z = Z0 + 67.5 }, -- North Patient 404 Bed
+		{ x = 7.0,  y = fy + 0.78, z = Z0 + 43.0 }, -- West Patient 402 Bed
 	}
 	-- Shuffle deterministic order via runSeed
 	for i = #cardPools, 2, -1 do
@@ -772,35 +770,35 @@ function HospMod.build(self: any)
 	end
 
 	-- Extra Glowstick Pickups in Utility Closets & Nurse Stations
-	OPS.L3.addGlowPickup(self, 5.2, fy + 0.72, Z0 + 11.5, 3, "")
-	OPS.L3.addGlowPickup(self, 49.5, fy + 0.72, Z0 + 5.5, 3, "")
-	OPS.L3.addGlowPickup(self, 5.2, fy + 0.72, Z0 + 42.5, 1, "")
-	OPS.L3.addGlowPickup(self, 19.5, fy + 0.98, Z0 + 2.6, 5, "") -- Vault bonus 5-pack!
+	OPS.L3.addGlowPickup(self, 5.2, fy + 0.72, Z0 + 13.0, 3, "")
+	OPS.L3.addGlowPickup(self, 64.0, fy + 0.72, Z0 + 6.0, 3, "")
+	OPS.L3.addGlowPickup(self, 5.2, fy + 0.72, Z0 + 49.5, 1, "")
+	OPS.L3.addGlowPickup(self, 25.0, fy + 0.98, Z0 + 2.6, 5, "") -- Vault bonus 5-pack!
 
 	-- Readable Clinical Lore & Through-the-Glass Code Notes
 	self.notes = self.notes or {}
 	local hospNotes = {
-		{ kind = "PATIENT FILE", title = "SUBJECT #04 AUTOPSY", x = 9.4, y = fy + 0.96, z = Z0 + 25.0, floor = 4, wall = false,
+		{ kind = "PATIENT FILE", title = "SUBJECT #04 AUTOPSY", x = 10.5, y = fy + 0.96, z = Z0 + 29.0, floor = 4, wall = false,
 		  msg = "Total optical atrophy confirmed. Subjects hunt vibration, sound, and sudden movement—except Strain S (Shadow), which freezes in direct light." },
-		{ kind = "BREACH LOG", title = "SECURITY FUSE REPORT", x = 28.5, y = fy + 0.88, z = Z0 + 23.0, floor = 4, wall = false,
+		{ kind = "BREACH LOG", title = "SECURITY FUSE REPORT", x = 36.0, y = fy + 0.88, z = Z0 + 26.0, floor = 4, wall = false,
 		  msg = "Only ONE intact containment fuse remains. Swap it between Gate Boxes 1–4. WARNING: Infected Staff retain motor memory and can open doors." },
-		{ kind = "RESEARCH MEMO", title = "VAULT CLEARANCE CODE", x = 41.5, y = fy + 1.15, z = Z0 + 8.85, floor = 4, wall = false,
+		{ kind = "RESEARCH MEMO", title = "VAULT CLEARANCE CODE", x = 49.0, y = fy + 1.15, z = Z0 + 8.85, floor = 4, wall = false,
 		  msg = string.format("Pathology Backup Code visible through observation glass: [ %s ]. Combine with %d Doctor Keycards to open Cure Bio-Vault.", h.vaultCode, h.vaultNeedCards) },
 	}
 	for _, nt in hospNotes do
 		self.notes[#self.notes + 1] = nt
 	end
 
-	-- 9. 8 Staggered Flickering Hospital Ceiling Lights (5-7 quick flickers -> 7-10s dead dark)
+	-- 9. 8 Staggered Flickering Hospital Ceiling Lights (5-7 quick flickers -> 7-10s dead black)
 	local lightSpots = {
-		{ 28.5, ceilY - 0.14, Z0 + 6.5  }, -- Entry Reception / South Hall
-		{ 13.5, ceilY - 0.14, Z0 + 22.0 }, -- West Hall / OR Window
-		{ 7.2,  ceilY - 0.14, Z0 + 23.0 }, -- Operating Theater inside
-		{ 43.5, ceilY - 0.14, Z0 + 29.0 }, -- East Containment Bays
-		{ 28.5, ceilY - 0.14, Z0 + 30.0 }, -- Central Cross-Hall outside SECURITY
-		{ 28.5, ceilY - 0.14, Z0 + 49.5 }, -- North Ward Hall
-		{ 50.0, ceilY - 0.14, Z0 + 52.0 }, -- Morgue White-Sheet Ward
-		{ 28.5, ceilY - 0.14, Z0 + 25.0 }, -- Inside SECURITY Office (stays dim steady/rare flicker!)
+		{ 36.0, ceilY - 0.14, Z0 + 8.0  }, -- Entry Reception / South Hall
+		{ 16.0, ceilY - 0.14, Z0 + 26.0 }, -- West Hall / OR Window
+		{ 8.0,  ceilY - 0.14, Z0 + 27.0 }, -- Operating Theater inside
+		{ 56.0, ceilY - 0.14, Z0 + 36.0 }, -- East Containment Bays
+		{ 36.0, ceilY - 0.14, Z0 + 36.0 }, -- Central Cross-Hall outside SECURITY
+		{ 36.0, ceilY - 0.14, Z0 + 60.0 }, -- North Ward Hall
+		{ 64.0, ceilY - 0.14, Z0 + 64.0 }, -- Morgue White-Sheet Ward
+		{ 36.0, ceilY - 0.14, Z0 + 28.5 }, -- Inside SECURITY Office (stays dim steady/rare flicker!)
 	}
 	for li, lp in lightSpots do
 		-- Fluorescent fixture bar on ceiling
@@ -818,12 +816,12 @@ function HospMod.build(self: any)
 	-- Register Hospital patrol waypoints into self.waypoints4
 	self.waypoints4 = {}
 	local hWps = {
-		{ 28.5, Z0 + 4.5 },  { 20.0, Z0 + 10.5 }, { 30.0, Z0 + 10.5 }, { 40.0, Z0 + 10.5 },
-		{ 13.5, Z0 + 15.0 }, { 13.5, Z0 + 28.5 }, { 13.5, Z0 + 42.0 }, { 13.5, Z0 + 49.5 },
-		{ 43.5, Z0 + 15.0 }, { 43.5, Z0 + 29.5 }, { 43.5, Z0 + 42.0 }, { 43.5, Z0 + 49.5 },
-		{ 22.0, Z0 + 30.0 }, { 35.0, Z0 + 30.0 }, { 22.0, Z0 + 49.5 }, { 36.0, Z0 + 49.5 },
-		{ 7.5,  Z0 + 6.5 },  { 7.5,  Z0 + 28.0 }, { 7.5,  Z0 + 38.0 }, { 7.5,  Z0 + 53.0 },
-		{ 49.5, Z0 + 6.0 },  { 49.5, Z0 + 49.5 }, { 39.5, Z0 + 5.5 },  { 20.5, Z0 + 54.0 },
+		{ 36.0, Z0 + 4.5 },  { 25.0, Z0 + 12.0 }, { 36.0, Z0 + 12.0 }, { 48.0, Z0 + 12.0 },
+		{ 16.0, Z0 + 18.0 }, { 16.0, Z0 + 34.0 }, { 16.0, Z0 + 48.0 }, { 16.0, Z0 + 60.0 },
+		{ 56.0, Z0 + 18.0 }, { 56.0, Z0 + 35.0 }, { 56.0, Z0 + 48.0 }, { 56.0, Z0 + 60.0 },
+		{ 25.0, Z0 + 36.0 }, { 47.0, Z0 + 36.0 }, { 25.0, Z0 + 60.0 }, { 47.0, Z0 + 60.0 },
+		{ 8.0,  Z0 + 6.5 },  { 8.0,  Z0 + 33.0 }, { 8.0,  Z0 + 44.0 }, { 8.0,  Z0 + 63.0 },
+		{ 64.0, Z0 + 6.0 },  { 64.0, Z0 + 62.0 }, { 47.0, Z0 + 5.5 },  { 25.0, Z0 + 67.5 },
 	}
 	for _, wp in hWps do
 		self.waypoints4[#self.waypoints4 + 1] = v3(wp[1], fy, wp[2])
@@ -851,25 +849,25 @@ function HospMod.build(self: any)
 		return id
 	end
 
-	local stalkZ1 = if brokenBay == 3 then (Z0 + 16.0) else (Z0 + 43.0)
-	local stalkZ2 = if brokenBay == 3 then (Z0 + 24.0) else (Z0 + 52.0)
+	local stalkZ1 = if brokenBay == 3 then (Z0 + 18.0) else (Z0 + 50.0)
+	local stalkZ2 = if brokenBay == 3 then (Z0 + 28.0) else (Z0 + 60.0)
 	if coop then
 		-- 8 Monsters total in Hospital Wing for Co-op
-		spawnH(K.wraith,  "north",  22.0, fy, Z0 + 49.5, 36.0, Z0 + 49.5, 0.15)
-		spawnH(K.wraith,  "ambush", 46.8, fy, brokenZ,   43.5, brokenZ,   0.95) -- Visible behind broken floor-to-ceiling window!
-		spawnH(K.crawler, "east",   43.5, fy, Z0 + 18.0, 43.5, Z0 + 42.0, 0.45)
-		spawnH(K.crawler, "west",   13.5, fy, Z0 + 40.0, 13.5, Z0 + 16.0, 0.45)
-		spawnH(K.crawler, "north",  35.0, fy, Z0 + 30.0, 20.0, Z0 + 30.0, 0.45)
-		spawnH(K.limper,  "west",   7.5,  fy, Z0 + 28.0, 13.5, Z0 + 30.0, 0.70) -- Infected Doctor (opens doors!)
-		spawnH(K.limper,  "south",  39.5, fy, Z0 + 10.5, 28.5, Z0 + 10.5, 0.70) -- Infected Staff #2 (patrols near SECURITY!)
-		spawnH(K.stalker, "east",   43.5, fy, stalkZ1,   43.5, stalkZ2,   -1.0) -- Pitch-Black Shadow Stalker (East corridor, separated from breached bay)
+		spawnH(K.wraith,  "north",  25.0, fy, Z0 + 60.0, 47.0, Z0 + 60.0, 0.15)
+		spawnH(K.wraith,  "ambush", 61.2, fy, brokenZ,   56.0, brokenZ,   0.95) -- Visible behind broken floor-to-ceiling window!
+		spawnH(K.crawler, "east",   56.0, fy, Z0 + 19.0, 56.0, Z0 + 48.0, 0.45)
+		spawnH(K.crawler, "west",   16.0, fy, Z0 + 48.0, 16.0, Z0 + 18.0, 0.45)
+		spawnH(K.crawler, "north",  46.0, fy, Z0 + 36.0, 25.0, Z0 + 36.0, 0.45)
+		spawnH(K.limper,  "west",   8.0,  fy, Z0 + 33.0, 16.0, Z0 + 36.0, 0.70) -- Infected Doctor (opens doors!)
+		spawnH(K.limper,  "south",  48.0, fy, Z0 + 12.0, 36.0, Z0 + 12.0, 0.70) -- Infected Staff #2 (patrols near SECURITY!)
+		spawnH(K.stalker, "east",   56.0, fy, stalkZ1,   56.0, stalkZ2,   -1.0) -- Pitch-Black Shadow Stalker
 	else
 		-- 5 Monsters in Solo (every archetype represented cleanly & separated)
-		spawnH(K.wraith,  "north",  16.0, fy, Z0 + 49.5, 28.0, Z0 + 49.5, 0.15)
-		spawnH(K.wraith,  "ambush", 46.8, fy, brokenZ,   43.5, brokenZ,   0.95) -- Visible inside breached bay behind broken glass!
-		spawnH(K.crawler, "west",   13.5, fy, Z0 + 36.0, 13.5, Z0 + 16.0, 0.45)
-		spawnH(K.limper,  "south",  39.5, fy, Z0 + 10.5, 28.5, Z0 + 10.5, 0.70)
-		spawnH(K.stalker, "east",   43.5, fy, stalkZ1,   43.5, stalkZ2,   -1.0) -- Patrols East corridor (separated from North Wraith & breached bay)
+		spawnH(K.wraith,  "north",  22.0, fy, Z0 + 60.0, 38.0, Z0 + 60.0, 0.15)
+		spawnH(K.wraith,  "ambush", 61.2, fy, brokenZ,   56.0, brokenZ,   0.95) -- Visible inside breached bay behind broken glass!
+		spawnH(K.crawler, "west",   16.0, fy, Z0 + 44.0, 16.0, Z0 + 18.0, 0.45)
+		spawnH(K.limper,  "south",  48.0, fy, Z0 + 12.0, 36.0, Z0 + 12.0, 0.70)
+		spawnH(K.stalker, "east",   56.0, fy, stalkZ1,   56.0, stalkZ2,   -1.0) -- Patrols East corridor
 	end
 
 	-- Pick 1 secret Curable Doctor among infected/facility targets (invisible visually!)
@@ -928,7 +926,7 @@ function HospMod.pointLitByCeiling(self: any, x: number, y: number, z: number): 
 	local h = self.hosp
 	if h == nil or y < 3.0 then return false end
 	for _, lt in h.lights do
-		if lt.intensity > 0.16 and dist2(x, z, lt.x, lt.z) < 11.5 then
+		if lt.intensity > 0.16 and dist2(x, z, lt.x, lt.z) < 13.5 then
 			return true
 		end
 	end
@@ -1248,26 +1246,86 @@ function HospMod.fireCureGun(self: any, eye: any, fwd: any): boolean
 		self.guestCureFireSeq = (self.guestCureFireSeq or 0) + 1
 		return true
 	end
-	HospMod.applyDartRay(self, eye.x, eye.y, eye.z, fwd.x, fwd.y, fwd.z, wallD)
+	local hitD = HospMod.applyDartRay(self, eye.x, eye.y, eye.z, fwd.x, fwd.y, fwd.z, 24.0)
+	if hitD ~= nil then
+		h.cureBeamTo = v3(eye.x + fwd.x * hitD, eye.y + fwd.y * hitD, eye.z + fwd.z * hitD)
+	end
 	return true
 end
 
-function HospMod.applyDartRay(self: any, ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, maxD: number)
+function HospMod.applyDartRay(self: any, ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, maxD: number): number?
 	local h = self.hosp
-	if h == nil then return end
+	if h == nil then return nil end
 	local bestIdx, bestT = 0, maxD
+	local blkFn: ((any, number, number, number, number, number, number) -> boolean)? = OPS.segmentBlocked3D
+
+	local function testSphere(tx: number, ty: number, tz: number, r: number): number?
+		local vx, vy, vz = tx - ox, ty - oy, tz - oz
+		local proj = vx * dx + vy * dy + vz * dz
+		if proj <= 0.05 or proj >= bestT then
+			return nil
+		end
+		local perpSq = (vx * vx + vy * vy + vz * vz) - proj * proj
+		if perpSq > r * r then
+			return nil
+		end
+		-- Pull 3D LOS check slightly in front of surface so wall/prop-wedged bodies remain targetable
+		local chkT = math.max(0.10, proj - 0.50)
+		local cx, cy, cz = ox + dx * chkT, oy + dy * chkT, oz + dz * chkT
+		if blkFn ~= nil and blkFn(self, ox, oy, oz, cx, cy, cz) then
+			return nil
+		end
+		return proj
+	end
+
 	for i, m in self.monsters do
 		if not m.hospNeutralized and m.pos.y > -5.0 then
-			local hOff = if m.hospKind == HospMod.KIND.crawler then 0.30 else 0.90
-			local mx, my, mz = m.pos.x, m.pos.y + hOff, m.pos.z
-			local vx, vy, vz = mx - ox, my - oy, mz - oz
-			local proj = vx * dx + vy * dy + vz * dz
-			if proj > 0.15 and proj < bestT then
-				local px, py, pz = ox + dx * proj, oy + dy * proj, oz + dz * proj
-				local dSq = (mx - px)^2 + (my - py)^2 + (mz - pz)^2
-				if dSq <= 0.78 * 0.78 then
-					bestT = proj
-					bestIdx = i
+			local usedBones = false
+			if m.uboStag ~= nil and m.world ~= nil and #m.world > 0 then
+				local px = buffer.readf32(m.uboStag, 0)
+				local py = buffer.readf32(m.uboStag, 4)
+				local pz = buffer.readf32(m.uboStag, 8)
+				local s = buffer.readf32(m.uboStag, 12)
+				local sy = buffer.readf32(m.uboStag, 16)
+				local cy = buffer.readf32(m.uboStag, 20)
+				if s > 0.2 and s < 4.0 and (math.abs(sy) + math.abs(cy)) > 0.2 then
+					usedBones = true
+					local r = if s > 1.2 then 0.44 else 0.36
+					for _, wm in m.world do
+						local lx, ly, lz = wm.m14 * s, wm.m24 * s, wm.m34 * s
+						local wx = px + lx * cy + lz * sy
+						local wy = py + ly
+						local wz = pz - lx * sy + lz * cy
+						local hitT = testSphere(wx, wy, wz, r)
+						if hitT ~= nil then
+							bestT = hitT
+							bestIdx = i
+						end
+					end
+				end
+			end
+			if not usedBones then
+				local isCrawl = (m.hospKind == HospMod.KIND.crawler) or ((m.animCrawl or 0) > 0.35)
+				if isCrawl then
+					local fx, fz = math.sin(m.headYaw or 0), math.cos(m.headYaw or 0)
+					for _, off in { -0.70, -0.25, 0.25, 0.70 } do
+						local hitT = testSphere(m.pos.x + fx * off, m.pos.y + 0.45, m.pos.z + fz * off, 0.56)
+						if hitT ~= nil then
+							bestT = hitT
+							bestIdx = i
+						end
+					end
+				else
+					local heights = if m.hospKind == HospMod.KIND.limper
+						then { 0.35, 0.80, 1.25, 1.65 }
+						else { 0.35, 0.85, 1.35, 1.85, 2.28 }
+					for _, hy in heights do
+						local hitT = testSphere(m.pos.x, m.pos.y + hy, m.pos.z, 0.54)
+						if hitT ~= nil then
+							bestT = hitT
+							bestIdx = i
+						end
+					end
 				end
 			end
 		end
@@ -1299,7 +1357,9 @@ function HospMod.applyDartRay(self: any, ox: number, oy: number, oz: number, dx:
 			self.netWarnT = 6.0
 			OPS.playWorldSfx(self, "exitBuzzer", h.frontDoorPos.x, 1.3, h.frontDoorPos.z, 80, 0.95)
 		end
+		return bestT
 	end
+	return nil
 end
 
 -- Step Broken-Window Ambush Trigger, Cure timers, Broken Glass Hazard & Infected Staff door opening
@@ -1335,14 +1395,14 @@ function HospMod.step(self: any, dt: number)
 	-- Broken-window monster breach! Trigger only after player sees the broken glass (< 3.5m), then leaps OUT from the room!
 	if not h.brokenTriggered and self.netRole ~= "guest" then
 		local Z0 = self.cfg.hospZ0 or 0
-		local bayZ = { Z0 + 20.0, Z0 + 30.0, Z0 + 40.0 }
+		local bayZ = { Z0 + 23.5, Z0 + 36.5, Z0 + 49.5 }
 		local bz = bayZ[h.brokenBay]
 		local trigPos: any = nil
-		if dist2(self.pos.x, self.pos.z, 43.6, bz) < 5.2 and pFloor == 2 and not self.hidden and not self.downed then
+		if dist2(self.pos.x, self.pos.z, 57.4, bz) < 6.2 and pFloor == 2 and not self.hidden and not self.downed then
 			trigPos = self.pos
 		elseif self.coopMode then
 			for _, rp in COOP.remotePlayers(self) do
-				if not rp.downed and not rp.hidden and OPS.floorForY(rp.pos.y) == 2 and dist2(rp.pos.x, rp.pos.z, 43.6, bz) < 5.2 then
+				if not rp.downed and not rp.hidden and OPS.floorForY(rp.pos.y) == 2 and dist2(rp.pos.x, rp.pos.z, 57.4, bz) < 6.2 then
 					trigPos = rp.pos
 					break
 				end
@@ -1350,15 +1410,15 @@ function HospMod.step(self: any, dt: number)
 		end
 		if trigPos ~= nil then
 			h.brokenTriggered = true
-			OPS.playWorldSfx(self, "crunch", 45.0, FLOOR_H + 1.4, bz, 30, 1.0)
+			OPS.playWorldSfx(self, "crunch", 59.0, FLOOR_H + 1.4, bz, 30, 1.0)
 			for _, m in self.monsters do
 				if m.hospBayWait then
-					-- Do NOT teleport onto the player: wind up and charge physically OUT through the broken window at x=45!
+					-- Do NOT teleport onto the player: wind up and charge physically OUT through the broken window at x=59!
 					m.hospBayWait = false
 					m.hospLeapT = 0.24
 					m.state = OPS.MSTATE.hunt
 					m.stateT = 0
-					m.target = v3(43.2, FLOOR_H, bz)
+					m.target = v3(56.0, FLOOR_H, bz)
 					m.headYaw = math.atan2(-1, 0)
 					OPS.playWorldSfx(self, "huntCue", m.pos.x, FLOOR_H + 1.0, m.pos.z, 36, 0.98)
 				end
@@ -1456,9 +1516,9 @@ function HospMod.pickWingWaypoint(self: any, m: any): { x: number, y: number, z:
 		if d < 5.0 then continue end
 		-- Never camp right on top of the SECURITY doorway
 		if h ~= nil and dist2(wp.x, wp.z, h.secDoorPos.x, h.secDoorPos.z) < 3.2 then continue end
-		local inWing = (wing == "north" and wp.z >= Z0 + 44.0)
-			or (wing == "west" and wp.x <= 18.0)
-			or (wing == "east" and wp.x >= 40.0)
+		local inWing = (wing == "north" and wp.z >= Z0 + 52.0)
+			or (wing == "west" and wp.x <= 22.0)
+			or (wing == "east" and wp.x >= 50.0)
 			or (wing == "south" and wp.z <= Z0 + 18.0)
 		if inWing then
 			cands[#cands + 1] = wp

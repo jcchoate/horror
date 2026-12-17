@@ -222,6 +222,8 @@ type Monster = {
     hospMoveSpeed: number?,
     limperBg: GPUBindGroup?,
     limperSkin: any?,
+    stuckRescue: number?,
+    lastRescuePos: Vec3?,
 }
 
 type Voice = { src: AudioSource?, snd: AudioSound?, vol: number, base: number }
@@ -1429,7 +1431,7 @@ function L3.build(self: Game)
         for c = 0, 18 do
             local x, z = cellCenter(c, r)
             if L3.isOpenCell(self, c, r) then
-                if not (c == 12 and r == 9) then
+                if not (c == 12 and (r == 9 or r == 35)) then
                     addBox(self, x, fy - 0.04, z, CELL, 0.16, CELL, MAT.floor, 2, false, "", 3)
                     addBox(self, x, ceilY, z, CELL, 0.08, CELL, MAT.ceiling, 0, false, "", 3)
                 end
@@ -4375,17 +4377,19 @@ local function resetGame(self: any, keepCheckpoint: boolean?)
     self.battery = 100
     self.batteryOut = false
     self.lastStimPid = 1
+    if not keepCheckpoint or COOP.noCheckpoints(self) then
+        self.checkpointLevel = 1
+        self.cpDoorOpen = false
+    end
     COOP.rebuildMaze(self, self.coopMode)
     COOP.randomizeItems(self)
     COOP.onResetRun(self, keepCheckpoint == true)
     COOP.clearPathMemo()
     local cfg = self.cfg
     local myId = COOP.myId(self)
-    local offs = { { 0, 0 }, { 0, 0 }, { -1.1, 0.2 }, { 1.1, 0.2 } }
-    local off = offs[myId] or { 0, 0 }
-    local sp = if myId == 1 then cfg.spawn1 else (cfg.spawn2 or cfg.spawn1)
-    self.pos = v3(sp.x + off[1], sp.y, sp.z + off[2])
-    self.yaw = 0
+    local spX, spY, spZ, spYaw = COOP.checkpointSpawn(self, myId)
+    self.pos = v3(spX, spY, spZ)
+    self.yaw = spYaw
     self.pitch = 0
     self.vel = v3(0, 0, 0)
     self.stamina = 100
@@ -4397,7 +4401,7 @@ local function resetGame(self: any, keepCheckpoint: boolean?)
     self.seenEntering = false
     self.noiseLevel = 0
     self.lightExposure = 0
-    self.lightPos = v3(sp.x, sp.y, sp.z)
+    self.lightPos = v3(spX, spY, spZ)
     self.walkBobPhase = 0
     self.walkBobAmp = 0
     L3.playerWalkT = 0
@@ -4484,7 +4488,7 @@ local function resetGame(self: any, keepCheckpoint: boolean?)
     self.actLeftT = 0
     self.landDip = 0
     self.landVel = 0
-    self.prevGroundY = sp.y
+    self.prevGroundY = spY
     self.wasSprinting = false
     self.stepShake = 0
     self.heldItem = 0
@@ -4611,10 +4615,7 @@ local function resetGame(self: any, keepCheckpoint: boolean?)
     self.lastPointerX = nil
     self.lastPointerY = nil
     self.cpNoticeT = 0
-    if not keepCheckpoint then
-        self.checkpointLevel = 1
-        self.cpDoorOpen = false
-    elseif self.checkpointLevel >= 2 then
+    if keepCheckpoint and self.checkpointLevel >= 2 then
         L3.applyLevelUnlocks(self, self.checkpointLevel, self.cpDoorOpen)
     end
     L3.stepClosetDoors(self, 10)
@@ -5491,19 +5492,18 @@ local function moveMonster(self: Game, dir: number, speed: number, dt: number, c
     end
     local moved = dist2(px, pz, nx, nz)
     local aheadClear = segmentBlocked(self, nx, nz,
-        nx + math.cos(dir) * 0.9, nz + math.sin(dir) * 0.9, MON_R - 0.05, self.mpos.y) == nil
-    if aheadClear or (speed > 0 and moved > speed * dt * 0.70) then
+        nx + math.cos(dir) * 0.9, nz + math.sin(dir) * 0.9, MON_R, self.mpos.y) == nil
+    if aheadClear and (speed <= 0 or moved > speed * dt * 0.55) then
         self.mStuckT = 0
         self.mangle = lerp(self.mangle, 0, 1 - math.exp(-8 * dt))
     elseif speed > 0 and moved < speed * dt * 0.55 then
-        -- Snagged on an edge or closed dynamic door: bounded lateral slide (±75° max so it never turns 135° backwards)
         self.mStuckT += dt
         if self.mStuckT > 0.75 then
             self.mStuckT = 0
             self.mangle = 0
-        elseif self.mStuckT > 0.22 then
-            local hR = segmentBlocked(self, px, pz, px + math.cos(dir + 0.70) * 1.1, pz + math.sin(dir + 0.70) * 1.1, MON_R - 0.05, self.mpos.y)
-            local hL = segmentBlocked(self, px, pz, px + math.cos(dir - 0.70) * 1.1, pz + math.sin(dir - 0.70) * 1.1, MON_R - 0.05, self.mpos.y)
+        elseif self.mStuckT > 0.18 then
+            local hR = segmentBlocked(self, px, pz, px + math.cos(dir + 0.70) * 1.1, pz + math.sin(dir + 0.70) * 1.1, MON_R, self.mpos.y)
+            local hL = segmentBlocked(self, px, pz, px + math.cos(dir - 0.70) * 1.1, pz + math.sin(dir - 0.70) * 1.1, MON_R, self.mpos.y)
             local dirSign = if hR == nil then 1 elseif hL == nil then -1 elseif hR >= hL then 1 else -1
             self.mangle = clampN(self.mangle + dirSign * math.rad(35), -math.rad(75), math.rad(75))
         end
@@ -5641,6 +5641,7 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
     if m.pos.y < -5.0 or m.hospNeutralized then
         return
     end
+    self.activeMonHospKind = m.hospKind or 0
     if m.hospBayWait then
         -- Wait hunched/pacing visibly inside the breached Containment Bay behind the broken floor-to-ceiling window
         m.state = MSTATE.patrol
@@ -5878,7 +5879,7 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
             setMonsterState(self, MSTATE.search)
         else
             local sx, sz
-            if td < 6.5 and tSame and segmentBlocked(self, self.mpos.x, self.mpos.z, self.mtarget.x, self.mtarget.z, MON_R * 0.70, self.mpos.y) == nil then
+            if td < 6.5 and tSame and segmentBlocked(self, self.mpos.x, self.mpos.z, self.mtarget.x, self.mtarget.z, MON_R, self.mpos.y) == nil then
                 sx, sz = steerAroundProps(self, self.mpos.x, self.mpos.z, self.mtarget.x, self.mtarget.z, self.mpos.y)
             else
                 sx, sz = nextMazeStep(self, self.mpos.x, self.mpos.y, self.mpos.z, self.mtarget.x, self.mtarget.y, self.mtarget.z)
@@ -6031,19 +6032,33 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
             or math.abs(self.mpos.y - self.mProgPos.y) > 0.45 then
             self.mProgPos = v3(self.mpos.x, self.mpos.y, self.mpos.z)
             self.mNoProgT = 0
+            if m.lastRescuePos ~= nil and dist2(self.mpos.x, self.mpos.z, m.lastRescuePos.x, m.lastRescuePos.z) > 1.8 then
+                m.stuckRescue = 0
+            end
         else
             self.mNoProgT += dt
-            local noProgLimit = if m.hospKind == HospMod.KIND.crawler then 3.4 else 1.35
+            local noProgLimit = if m.hospKind == HospMod.KIND.crawler then 3.2 else 1.25
             if self.mNoProgT > noProgLimit then
+                COOP.clearPathMemoFor(m.id)
+                local sameSpot = m.lastRescuePos ~= nil and dist2(self.mpos.x, self.mpos.z, m.lastRescuePos.x, m.lastRescuePos.z) < 1.15
+                m.stuckRescue = if sameSpot then ((m.stuckRescue or 0) + 1) else 1
+                m.lastRescuePos = v3(self.mpos.x, self.mpos.y, self.mpos.z)
+                if (m.stuckRescue or 0) >= 2 then
+                    local nx, nz = COOP.nudgeToOpenNav(self, self.mpos.x, self.mpos.y, self.mpos.z, (m.hospKind or 0) == 2)
+                    if dist2(nx, nz, self.mpos.x, self.mpos.z) > 0.08 then
+                        self.mpos.x, self.mpos.z = collide(self, nx, nz, MON_R, self.mpos.y)
+                    elseif m.hospHome ~= nil then
+                        self.mpos.x, self.mpos.z = m.hospHome.x, m.hospHome.z
+                    end
+                    m.stuckRescue = 0
+                end
                 self.mangle = 0
                 self.mStuckT = 0
                 self.mNoProgT = 0
                 self.mProgPos = v3(self.mpos.x, self.mpos.y, self.mpos.z)
-                if self.mstate == MSTATE.patrol then
-                    self.mtarget = pickWaypoint(self, 6.0, m.id)
-                    self.mstateT = 0
-                elseif self.mstate == MSTATE.search or self.mstate == MSTATE.investigate
-                    or (self.mstate == MSTATE.hunt and lightRate == 0 and not hearingFast) then
+                if self.mstate == MSTATE.patrol or (m.stuckRescue == 0 and self.mstate ~= MSTATE.peek) then
+                    setMonsterState(self, MSTATE.patrol, pickWaypoint(self, 6.0, m.id))
+                elseif self.mstate == MSTATE.search or self.mstate == MSTATE.investigate or self.mstate == MSTATE.hunt then
                     m.listenMax = 3.2
                     setMonsterState(self, MSTATE.patrol, pickWaypoint(self, 9.0, m.id))
                 end
@@ -6290,7 +6305,7 @@ local function flipBreaker(self: Game, br: Breaker)
         self.powerSurgeT = 2.2
         self.netWarnText = "POWER SURGE — LIGHTS ON (FREEZE OR HIDE!)"
         self.netWarnT = 4.2
-        if not self.nightmare and self.checkpointLevel < 2 then
+        if not COOP.noCheckpoints(self) and self.checkpointLevel < 2 then
             self.checkpointLevel = 2
             self.cpNoticeT = 3.2
         end
@@ -7089,7 +7104,7 @@ function L3.keyboardEvent(self: any, event: KeyboardEvent): boolean
             L3.resumeGame(self)
             L3.writeVm(self)
         elseif key == KEY.r and self.netRole ~= "guest" and self.pauseSub == "main" then
-            resetGame(self, self.checkpointLevel >= 2 and not self.nightmare)
+            resetGame(self, self.checkpointLevel >= 2 and not COOP.noCheckpoints(self))
             if self.coopMode then COOP.sendHostSnapshot(self) end
             L3.writeVm(self)
         end
@@ -7098,7 +7113,7 @@ function L3.keyboardEvent(self: any, event: KeyboardEvent): boolean
     if self.phase == PHASE.dead then
         if self.netRole ~= "guest" then
             if key == KEY.space or key == KEY.enter or key == KEY.kpEnter then
-                resetGame(self, true)
+                resetGame(self, self.checkpointLevel >= 2 and not COOP.noCheckpoints(self))
                 if self.coopMode then COOP.sendHostSnapshot(self) end
             elseif key == KEY.r then
                 resetGame(self, false)

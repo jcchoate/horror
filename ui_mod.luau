@@ -1423,7 +1423,7 @@ function UiMod.handleMenuClick(self: any, x: number, y: number)
         self.dragSlider = ""; self.menuHoverId = ""
     elseif id == "restart_cp" then
         if self.netRole ~= "guest" then
-            OPS.resetGame(self, self.checkpointLevel >= 2 and not self.nightmare)
+            OPS.resetGame(self, self.checkpointLevel >= 2 and not (coop ~= nil and coop.noCheckpoints(self)) and not self.nightmare)
             if self.coopMode then OPS.sendHostSnapshot(self) end
         end
     elseif id == "quit_title" then
