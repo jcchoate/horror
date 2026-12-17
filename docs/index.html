@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Kill the Light</title>
   <link rel="preconnect" href="https://unpkg.com" crossorigin />
-  <link rel="preload" as="fetch" href="./horror.riv?v=20261216c" crossorigin />
+  <link rel="preload" as="fetch" href="./riv-manifest.json" crossorigin />
   <style>
     * { box-sizing: border-box; }
     html, body {
@@ -134,8 +134,11 @@
     </div>
   </div>
 
-  <script src="https://unpkg.com/@rive-app/webgl2@2.60.0"></script>
+  <script src="https://unpkg.com/@rive-app/webgl2@2.60.0/rive.js"></script>
   <script>
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    }
     (() => {
       const canvas = document.getElementById("rive-canvas");
       const hint = document.getElementById("lock-hint");
@@ -1472,8 +1475,11 @@
         }
       };
 
-      const RIV_URL = "./horror.riv?v=20261216c";
-      const fetchRivWithProgress = async () => {
+      const RIV_URL = "./horror.riv?v=20261216d";
+      const MANIFEST_URL = "./riv-manifest.json";
+      const CHUNK_CACHE = "ktl-riv-chunks-v1";
+
+      const fetchRivFullFallback = async () => {
         try {
           const res = await fetch(RIV_URL);
           if (!res.ok) throw new Error("HTTP " + res.status);
@@ -1510,8 +1516,115 @@
         }
       };
 
+      const fetchRivDelta = async () => {
+        if (!("caches" in window)) return fetchRivFullFallback();
+        let cache = null;
+        try { cache = await caches.open(CHUNK_CACHE); } catch (_) { return fetchRivFullFallback(); }
+        let manifest = null;
+        try {
+          const mRes = await fetch(MANIFEST_URL + "?t=" + Date.now(), { cache: "no-store" });
+          if (mRes.ok) {
+            manifest = await mRes.json();
+            cache.put(MANIFEST_URL, new Response(JSON.stringify(manifest), {
+              headers: { "Content-Type": "application/json" }
+            })).catch(() => {});
+          }
+        } catch (_) {}
+        if (!manifest && cache) {
+          try {
+            const cachedM = await cache.match(MANIFEST_URL);
+            if (cachedM) manifest = await cachedM.json();
+          } catch (_) {}
+        }
+        if (!manifest || !Array.isArray(manifest.chunks) || !manifest.size) {
+          return fetchRivFullFallback();
+        }
+        try {
+          const uniq = new Map();
+          for (const c of manifest.chunks) {
+            if (!uniq.has(c.h)) uniq.set(c.h, c.s);
+          }
+          const buffers = new Map();
+          const missing = [];
+          await Promise.all(Array.from(uniq.keys()).map(async (h) => {
+            const url = `./chunks/${h}.bin`;
+            const hit = await cache.match(url);
+            if (hit) {
+              const ab = await hit.arrayBuffer();
+              if (ab.byteLength === uniq.get(h)) {
+                buffers.set(h, ab);
+                return;
+              }
+            }
+            missing.push(h);
+          }));
+
+          const totalBytes = manifest.size;
+          let readyBytes = 0;
+          for (const c of manifest.chunks) {
+            if (buffers.has(c.h)) readyBytes += c.s;
+          }
+          const mbCached = (readyBytes / 1048576).toFixed(1);
+          const mbTotal = (totalBytes / 1048576).toFixed(1);
+
+          if (missing.length === 0) {
+            setLoadProgress(90, `CACHED  ${mbTotal} MB  •  STARTING...`);
+          } else {
+            let dlBytes = 0;
+            const needBytes = missing.reduce((acc, h) => acc + (uniq.get(h) || 0), 0);
+            const mbNeed = (needBytes / 1048576).toFixed(1);
+            let idx = 0;
+            const worker = async () => {
+              while (idx < missing.length) {
+                const h = missing[idx++];
+                const url = `./chunks/${h}.bin`;
+                const res = await fetch(url);
+                if (!res.ok) throw new Error("Chunk HTTP " + res.status);
+                const ab = await res.arrayBuffer();
+                if (ab.byteLength !== uniq.get(h)) throw new Error("Chunk size mismatch");
+                buffers.set(h, ab);
+                dlBytes += ab.byteLength;
+                await cache.put(url, new Response(ab.slice(0), {
+                  headers: { "Content-Type": "application/octet-stream" }
+                })).catch(() => {});
+                const pct = ((readyBytes + dlBytes) / totalBytes) * 88;
+                if (readyBytes > 0) {
+                  setLoadProgress(pct, `CACHED ${mbCached} MB  •  UPDATING ${(dlBytes / 1048576).toFixed(1)} / ${mbNeed} MB`);
+                } else {
+                  setLoadProgress(pct, `DOWNLOADING  ${(dlBytes / 1048576).toFixed(1)} / ${mbTotal} MB`);
+                }
+              }
+            };
+            await Promise.all(Array.from({ length: Math.min(8, missing.length) }, worker));
+          }
+
+          setLoadProgress(92, "COMPILING SHADERS & WORLD...");
+          const out = new Uint8Array(totalBytes);
+          let off = 0;
+          for (const c of manifest.chunks) {
+            const ab = buffers.get(c.h);
+            if (!ab) throw new Error("Missing assembled chunk " + c.h);
+            out.set(new Uint8Array(ab), off);
+            off += ab.byteLength;
+          }
+          if (off !== totalBytes) throw new Error("Assembled size mismatch");
+
+          // Prune stale chunks from older versions asynchronously
+          cache.keys().then((keys) => {
+            for (const req of keys) {
+              const m = req.url.match(/\/chunks\/([a-f0-9]+)\.bin$/);
+              if (m && !uniq.has(m[1])) cache.delete(req).catch(() => {});
+            }
+          }).catch(() => {});
+
+          return out.buffer;
+        } catch (_) {
+          return fetchRivFullFallback();
+        }
+      };
+
       (async () => {
-        const rivBuf = await fetchRivWithProgress();
+        const rivBuf = await fetchRivDelta();
         const riveOpts = {
           canvas,
           stateMachine: "FocusMachine",
