@@ -1,0 +1,3122 @@
+t(flag_1 >= 0.5f));
+        return _out;
+    }
+    return _out;
+}
+
+float evalPartnerBeam(float3 wp_1, float3 n, float attFar, float wrapAmt)
+{
+    if (u_1_m0.p2Eye.w < 0.5f)
+    {
+        return 0.0f;
+    }
+    float3 _2573 = wp_1 - u_1_m0.p2Eye.xyz;
+    float _2575 = max(length(_2573), 0.00999999977648258209228515625f);
+    if (_2575 > attFar)
+    {
+        return 0.0f;
+    }
+    float _2587 = (u_1_m0.fxMeta.y > 0.100000001490116119384765625f) ? min(attFar, u_1_m0.fxMeta.y + 1.0f) : attFar;
+    if (_2575 > _2587)
+    {
+        return 0.0f;
+    }
+    float3 _2596 = _2573 / float3(_2575, _2575, _2575);
+    float _2602 = dot(normalize(u_1_m0.p2Fwd.xyz), _2596);
+    float _2603 = smoothstep(0.933580458164215087890625f, 0.991444885730743408203125f, _2602);
+    return ((((3.03999996185302734375f * (_2603 + ((0.300000011920928955078125f * (1.0f - _2603)) * smoothstep(0.743144810199737548828125f, 0.933580458164215087890625f, _2602)))) * (1.0f - smoothstep(3.5f, attFar, _2575))) * (1.0f - smoothstep(max(0.100000001490116119384765625f, _2587 - 0.85000002384185791015625f), _2587, _2575))) * u_1_m0.p2Fwd.w) * (0.2199999988079071044921875f + (0.7799999713897705078125f * clamp(((-dot(n, _2596)) + wrapAmt) / (1.0f + wrapAmt), 0.0f, 1.0f)));
+}
+
+float3 evalBreakerGlow(float3 wp_1, float3 n, bool twoSided)
+{
+    int k = 0;
+    int k_1 = 0;
+    float3 glow = float3(0.0f, 0.0f, 0.0f);
+    int k_2 = 0;
+    uint2 loop_bound = uint2(4294967295u, 4294967295u);
+    uint2 loop_bound_1 = uint2(4294967295u, 4294967295u);
+    uint2 loop_bound_2 = uint2(4294967295u, 4294967295u);
+    for (;; k++)
+    {
+        if (all(bool2(uint2(0u, 0u).x == loop_bound.x, uint2(0u, 0u).y == loop_bound.y)))
+        {
+            break;
+        }
+        loop_bound -= uint2(uint(loop_bound.y == 0u), 1u);
+        if (!(k < 6))
+        {
+            break;
+        }
+        uint _2351 = min(uint(k), 5u);
+        if (u_1_m0.br[_2351].w > 0.00999999977648258209228515625f)
+        {
+            float3 _2359 = u_1_m0.br[_2351].xyz - wp_1;
+            if (abs(_2359.y) < 2.599999904632568359375f)
+            {
+                float _2365 = length(_2359);
+                if (_2365 < 5.19999980926513671875f)
+                {
+                    float _2373 = max(_2365, 0.00999999977648258209228515625f);
+                    float _2376 = dot(n, _2359 / float3(_2373, _2373, _2373));
+                    glow += (float3(1.12000000476837158203125f, 0.86000001430511474609375f, 0.5f) * ((((0.7200000286102294921875f * u_1_m0.br[_2351].w) * (0.87999999523162841796875f + ((0.119999997317790985107421875f * sin((u_1_m0.p0.w * 19.0f) + (float(k) * 2.2999999523162841796875f))) * cos((u_1_m0.p0.w * 6.69999980926513671875f) + float(k))))) * pow(max(1.0f - smoothstep(0.3499999940395355224609375f, 5.19999980926513671875f, _2365), 0.001000000047497451305389404296875f), 1.64999997615814208984375f)) * (0.4199999868869781494140625f + (0.579999983310699462890625f * (twoSided ? abs(_2376) : max(_2376, 0.0f))))));
+                }
+            }
+        }
+    }
+    for (;; k_2++)
+    {
+        if (all(bool2(uint2(0u, 0u).x == loop_bound_1.x, uint2(0u, 0u).y == loop_bound_1.y)))
+        {
+            break;
+        }
+        loop_bound_1 -= uint2(uint(loop_bound_1.y == 0u), 1u);
+        if (!(k_2 < 6))
+        {
+            break;
+        }
+        uint _2432 = min(uint(k_2), 5u);
+        if (u_1_m0.glows[_2432].w > 0.00999999977648258209228515625f)
+        {
+            float3 _2441 = u_1_m0.glows[_2432].xyz - wp_1;
+            if (abs(_2441.y) < 3.0f)
+            {
+                float _2447 = length(_2441);
+                if (_2447 < 6.400000095367431640625f)
+                {
+                    float _2455 = max(_2447, 0.00999999977648258209228515625f);
+                    float _2458 = dot(n, _2441 / float3(_2455, _2455, _2455));
+                    glow += (float3(0.2599999904632568359375f, 1.37999999523162841796875f, 0.560000002384185791015625f) * (((0.949999988079071044921875f * u_1_m0.glows[_2432].w) * pow(max(1.0f - smoothstep(0.25f, 6.400000095367431640625f, _2447), 0.001000000047497451305389404296875f), 1.5499999523162841796875f)) * (0.3499999940395355224609375f + (0.64999997615814208984375f * (twoSided ? abs(_2458) : max(_2458, 0.0f))))));
+                }
+            }
+        }
+    }
+    for (;; k_1++)
+    {
+        if (all(bool2(uint2(0u, 0u).x == loop_bound_2.x, uint2(0u, 0u).y == loop_bound_2.y)))
+        {
+            break;
+        }
+        loop_bound_2 -= uint2(uint(loop_bound_2.y == 0u), 1u);
+        if (!(k_1 < 4))
+        {
+            break;
+        }
+        uint _2496 = min(uint(k_1), 3u);
+        if (u_1_m0.secLights[_2496].w > 0.00999999977648258209228515625f)
+        {
+            float3 _2504 = u_1_m0.secLights[_2496].xyz - wp_1;
+            if (abs(_2504.y) < 3.099999904632568359375f)
+            {
+                float _2510 = length(_2504);
+                if (_2510 < 7.19999980926513671875f)
+                {
+                    float _2518 = max(_2510, 0.00999999977648258209228515625f);
+                    float _2521 = dot(n, _2504 / float3(_2518, _2518, _2518));
+                    float _2529 = u_1_m0.p0.w + (u_1_m0.secLights[_2496].w * 3.7000000476837158203125f);
+                    glow += (float3(1.14999997615814208984375f, 0.25f, 0.14000000059604644775390625f) * (((0.85000002384185791015625f * (0.550000011920928955078125f + ((0.449999988079071044921875f * sin(_2529 * 7.19999980926513671875f)) * step(-0.3499999940395355224609375f, sin((_2529 * 19.0f) + cos(_2529 * 4.30000019073486328125f)))))) * pow(max(1.0f - smoothstep(0.4000000059604644775390625f, 7.19999980926513671875f, _2510), 0.001000000047497451305389404296875f), 1.60000002384185791015625f)) * (0.319999992847442626953125f + (0.680000007152557373046875f * (twoSided ? abs(_2521) : max(_2521, 0.0f))))));
+                }
+            }
+        }
+    }
+    return glow;
+}
+
+float3 evalFloor1Emergency(float3 wp_1, float3 n, bool twoSided)
+{
+    bool _2716 = false;
+    bool _2718 = false;
+    if (!(u_1_m0.fxMeta.x <= 0.004999999888241291046142578125f))
+    {
+        _2716 = wp_1.y > 3.349999904632568359375f;
+    }
+    else
+    {
+        _2716 = true;
+    }
+    if (!_2716)
+    {
+        _2718 = wp_1.y < (-0.5f);
+    }
+    else
+    {
+        _2718 = true;
+    }
+    if (_2718)
+    {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    return float3(0.7799999713897705078125f, 0.86000001430511474609375f, 0.7400000095367431640625f) * ((((0.4600000083446502685546875f + (0.7200000286102294921875f * (1.0f - smoothstep(0.60000002384185791015625f, 3.7999999523162841796875f, length((frac(wp_1.xz / float2(6.0f, 6.0f)) - float2(0.5f, 0.5f)) * 6.0f))))) * u_1_m0.fxMeta.x) * (0.89999997615814208984375f + (0.100000001490116119384765625f * sin(((u_1_m0.p0.w * 29.0f) + (floor(wp_1.x / 6.0f) * 3.099999904632568359375f)) + (floor(wp_1.z / 6.0f) * 5.69999980926513671875f))))) * (twoSided ? 0.85000002384185791015625f : clamp((0.560000002384185791015625f + (0.439999997615814208984375f * max(n.y, -0.1500000059604644775390625f))) + (0.2199999988079071044921875f * (1.0f - abs(n.y))), 0.3400000035762786865234375f, 1.0f)));
+}
+
+float3 evalHospLights(float3 wp_1, float3 n, bool twoSided)
+{
+    float3 glow = float3(0.0f, 0.0f, 0.0f);
+    int k = 0;
+    uint2 loop_bound = uint2(4294967295u, 4294967295u);
+    for (;; k++)
+    {
+        if (all(bool2(uint2(0u, 0u).x == loop_bound.x, uint2(0u, 0u).y == loop_bound.y)))
+        {
+            break;
+        }
+        loop_bound -= uint2(uint(loop_bound.y == 0u), 1u);
+        if (!(k < 8))
+        {
+            break;
+        }
+        uint _2660 = min(uint(k), 7u);
+        if (u_1_m0.hospLights[_2660].w > 0.00999999977648258209228515625f)
+        {
+            float3 _2669 = u_1_m0.hospLights[_2660].xyz - wp_1;
+            if (abs(_2669.y) < 3.7999999523162841796875f)
+            {
+                float _2675 = length(_2669);
+                if (_2675 < 13.5f)
+                {
+                    float _2683 = max(_2675, 0.00999999977648258209228515625f);
+                    float _2686 = dot(n, _2669 / float3(_2683, _2683, _2683));
+                    glow += (float3(0.89999997615814208984375f, 0.9700000286102294921875f, 1.059999942779541015625f) * (((1.85000002384185791015625f * u_1_m0.hospLights[_2660].w) * pow(max(1.0f - smoothstep(0.60000002384185791015625f, 13.5f, _2675), 0.001000000047497451305389404296875f), 1.25f)) * (0.4199999868869781494140625f + (0.579999983310699462890625f * (twoSided ? abs(_2686) : max(_2686, 0.0f))))));
+                }
+            }
+        }
+    }
+    return glow;
+}
+
+void frag_main()
+{
+    bool _2881 = false;
+    float3 fgFill = float3(0.0f, 0.0f, 0.0f);
+    bool _2871 = false;
+    bool _2865 = false;
+    bool _2859 = false;
+    bool _2853 = false;
+    int k = 0;
+    bool _2842 = false;
+    bool _2836 = false;
+    float lam = 0.0f;
+    float3 nBump = float3(0.0f, 0.0f, 0.0f);
+    bool _2883 = false;
+    float specTerm = 0.0f;
+    bool _2873 = false;
+    bool _2867 = false;
+    bool _2861 = false;
+    bool _2855 = false;
+    bool _2849 = false;
+    bool _2844 = false;
+    bool _2838 = false;
+    float ambM = 1.0f;
+    bool _2829 = false;
+    bool _2885 = false;
+    bool _2879 = false;
+    bool _2875 = false;
+    bool _2869 = false;
+    bool _2863 = false;
+    bool _2857 = false;
+    bool _2851 = false;
+    bool _2846 = false;
+    bool _2840 = false;
+    float3 emTube = float3(0.0f, 0.0f, 0.0f);
+    float beam = 0.0f;
+    uint2 loop_bound = uint2(4294967295u, 4294967295u);
+    VOut _2782 = { gl_FragCoord, wp, normal, mat, flag, uv };
+    int _2891 = int(clamp(clamp(_2782.mat, 0.0f, 18.0f), -2147483648.0f, 2147483520.0f));
+    float3 _2896 = _2782.wp - u_1_m0.eye.xyz;
+    float _2898 = max(length(_2896), 0.00999999977648258209228515625f);
+    float3 _2900 = _2896 / float3(_2898, _2898, _2898);
+    SurfTex _2907 = evalSurface(_2891, _2782.flag, _2782.wp, _2782.normal, _2782.uv, 1.0f - smoothstep(2.5f, 9.5f, _2898));
+    nBump = normalize(_2782.normal);
+    if (!(_2891 == 16))
+    {
+        _2829 = _2891 == 15;
+    }
+    else
+    {
+        _2829 = true;
+    }
+    if (_2829)
+    {
+        bool _2923 = abs(nBump.y) > 0.920000016689300537109375f;
+        bool3 _2926 = bool3(_2923, _2923, _2923);
+        float3 _2929 = normalize(cross(float3(_2926.x ? float3(1.0f, 0.0f, 0.0f).x : float3(0.0f, 1.0f, 0.0f).x, _2926.y ? float3(1.0f, 0.0f, 0.0f).y : float3(0.0f, 1.0f, 0.0f).y, _2926.z ? float3(1.0f, 0.0f, 0.0f).z : float3(0.0f, 1.0f, 0.0f).z), nBump));
+        nBump = normalize((nBump + (_2929 * _2907.bump.x)) + (cross(nBump, _2929) * _2907.bump.y));
+    }
+    else
+    {
+        if (abs(_2782.normal.y) > 0.5f)
+        {
+            nBump = normalize(_2782.normal + float3(_2907.bump.x, 0.0f, _2907.bump.y));
+        }
+        else
+        {
+            if (abs(_2782.normal.x) > 0.5f)
+            {
+                nBump = normalize(_2782.normal + float3(0.0f, _2907.bump.y, _2907.bump.x));
+            }
+            else
+            {
+                nBump = normalize(_2782.normal + float3(_2907.bump.x, _2907.bump.y, 0.0f));
+            }
+        }
+    }
+    if (u_1_m0.p1.x > 0.5f)
+    {
+        float _2988 = dot(u_1_m0.fwd.xyz, _2900);
+        float _2989 = smoothstep(0.933580458164215087890625f, 0.991444885730743408203125f, _2988);
+        lam = -dot(nBump, _2900);
+        if (lam < 0.0f)
+        {
+            lam = 0.0f;
+        }
+        beam = (((3.2000000476837158203125f * (_2989 + ((0.300000011920928955078125f * (1.0f - _2989)) * smoothstep(0.743144810199737548828125f, 0.933580458164215087890625f, _2988)))) * (1.0f - smoothstep(3.5f, 25.0f, _2898))) * u_1_m0.p1.y) * (0.25f + (0.75f * lam));
+    }
+    beam += evalPartnerBeam(_2782.wp, nBump, 25.0f, 0.0f);
+    if (_2891 < 8)
+    {
+        ambM = MATABS[min(uint(_2891), 7u)];
+    }
+    if (_2891 == 2)
+    {
+        _2836 = u_1_m0.fxMeta.x > 0.004999999888241291046142578125f;
+    }
+    else
+    {
+        _2836 = false;
+    }
+    if (_2836)
+    {
+        _2838 = _2782.wp.y < 3.349999904632568359375f;
+    }
+    else
+    {
+        _2838 = false;
+    }
+    if (_2838)
+    {
+        _2840 = _2782.normal.y < (-0.5f);
+    }
+    else
+    {
+        _2840 = false;
+    }
+    if (_2840)
+    {
+        float2 _3072 = abs(frac(_2782.wp.xz / float2(6.0f, 6.0f)) - float2(0.5f, 0.5f)) * 6.0f;
+        if (_3072.x < 0.4199999868869781494140625f)
+        {
+            _2842 = _3072.y < 0.119999997317790985107421875f;
+        }
+        else
+        {
+            _2842 = false;
+        }
+        if (_2842)
+        {
+            emTube = float3(0.800000011920928955078125f, 0.920000016689300537109375f, 0.7799999713897705078125f) * ((1.14999997615814208984375f * u_1_m0.fxMeta.x) * (0.87999999523162841796875f + (0.119999997317790985107421875f * sin((u_1_m0.p0.w * 37.0f) + (floor(_2782.wp.x / 6.0f) * 2.2999999523162841796875f)))));
+        }
+    }
+    else
+    {
+        if (_2891 == 2)
+        {
+            _2844 = _2782.flag >= 1.5f;
+        }
+        else
+        {
+            _2844 = false;
+        }
+        if (_2844)
+        {
+            _2846 = _2782.normal.y < (-0.5f);
+        }
+        else
+        {
+            _2846 = false;
+        }
+        if (_2846)
+        {
+            for (;; k++)
+            {
+                if (all(bool2(uint2(0u, 0u).x == loop_bound.x, uint2(0u, 0u).y == loop_bound.y)))
+                {
+                    break;
+                }
+                loop_bound -= uint2(uint(loop_bound.y == 0u), 1u);
+                if (!(k < 8))
+                {
+                    break;
+                }
+                uint _3138 = min(uint(k), 7u);
+                if (u_1_m0.hospLights[_3138].w > 0.00999999977648258209228515625f)
+                {
+                    _2849 = abs(_2782.wp.x - u_1_m0.hospLights[_3138].x) < 0.62000000476837158203125f;
+                }
+                else
+                {
+                    _2849 = false;
+                }
+                if (_2849)
+                {
+                    _2851 = abs(_2782.wp.z - u_1_m0.hospLights[_3138].z) < 0.180000007152557373046875f;
+                }
+                else
+                {
+                    _2851 = false;
+                }
+                if (_2851)
+                {
+                    _2853 = abs(_2782.wp.y - u_1_m0.hospLights[_3138].y) < 0.449999988079071044921875f;
+                }
+                else
+                {
+                    _2853 = false;
+                }
+                if (_2853)
+                {
+                    emTube = float3(0.939999997615814208984375f, 0.9900000095367431640625f, 1.03999996185302734375f) * (1.85000002384185791015625f * u_1_m0.hospLights[_3138].w);
+                }
+            }
+        }
+    }
+    if (_2891 == 1)
+    {
+        _2855 = _2782.flag >= 0.5f;
+    }
+    else
+    {
+        _2855 = false;
+    }
+    if (!_2855)
+    {
+        if (_2891 == 0)
+        {
+            _2859 = _2782.flag >= 2.5f;
+        }
+        else
+        {
+            _2859 = false;
+        }
+        _2857 = _2859;
+    }
+    else
+    {
+        _2857 = true;
+    }
+    if (!_2857)
+    {
+        if (_2891 == 2)
+        {
+            _2863 = _2782.flag >= 1.5f;
+        }
+        else
+        {
+            _2863 = false;
+        }
+        _2861 = _2863;
+    }
+    else
+    {
+        _2861 = true;
+    }
+    if (!_2861)
+    {
+        if (_2891 == 5)
+        {
+            _2867 = _2782.flag >= 1.5f;
+        }
+        else
+        {
+            _2867 = false;
+        }
+        _2865 = _2867;
+    }
+    else
+    {
+        _2865 = true;
+    }
+    if (!_2865)
+    {
+        if (_2891 == 4)
+        {
+            _2871 = _2782.flag >= 1.5f;
+        }
+        else
+        {
+            _2871 = false;
+        }
+        _2869 = _2871;
+    }
+    else
+    {
+        _2869 = true;
+    }
+    float _3249 = exp((-(_2869 ? 0.06800000369548797607421875f : 0.12999999523162841796875f)) * _2898);
+    bool3 _3251 = bool3(_2869, _2869, _2869);
+    if (!(_2891 == 16))
+    {
+        _2873 = _2891 == 15;
+    }
+    else
+    {
+        _2873 = true;
+    }
+    if (_2873)
+    {
+        _2875 = _2898 < 0.89999997615814208984375f;
+    }
+    else
+    {
+        _2875 = false;
+    }
+    if (!(_2891 == 16))
+    {
+        _2879 = _2891 == 15;
+    }
+    else
+    {
+        _2879 = true;
+    }
+    if (!_2879)
+    {
+        if (_2891 == 0)
+        {
+            _2883 = _2782.flag >= 1.5f;
+        }
+        else
+        {
+            _2883 = false;
+        }
+        _2881 = _2883;
+    }
+    else
+    {
+        _2881 = true;
+    }
+    if (_2881)
+    {
+        float _3293 = clamp(-dot(nBump, _2900), 0.0f, 1.0f);
+        specTerm = (((pow(max(_3293, 0.001000000047497451305389404296875f), _2907.specPow) * ((u_1_m0.p1.x > 0.5f) ? (u_1_m0.p1.y * 0.75f) : 0.2199999988079071044921875f)) + (pow(max(dot(nBump, normalize(normalize(float3((u_1_m0.up.x * 0.75f) - (u_1_m0.right.x * 0.25f), (u_1_m0.up.y * 0.75f) + 0.449999988079071044921875f, (u_1_m0.up.z * 0.75f) - (u_1_m0.right.z * 0.25f))) - _2900)), 0.001000000047497451305389404296875f), _2907.specPow * 0.64999997615814208984375f) * 0.449999988079071044921875f)) * _2907.specAmp) * (1.0f - smoothstep(1.0f, 8.0f, _2898));
+        if (_2875)
+        {
+            float _3347 = clamp(((-dot(nBump, _2900)) + 0.3499999940395355224609375f) / 1.35000002384185791015625f, 0.07999999821186065673828125f, 1.0f);
+            float _3351 = pow(max(1.0f - _3293, 0.001000000047497451305389404296875f), 2.7999999523162841796875f) * 0.2199999988079071044921875f;
+            if (_2891 == 16)
+            {
+                _2885 = round(_2782.flag) < 0.5f;
+            }
+            else
+            {
+                _2885 = false;
+            }
+            bool3 _3373 = bool3(_2885, _2885, _2885);
+            fgFill = float3(_3373.x ? float3(1.059999942779541015625f, 0.939999997615814208984375f, 0.87999999523162841796875f).x : float3(1.0f, 1.0f, 1.0f).x, _3373.y ? float3(1.059999942779541015625f, 0.939999997615814208984375f, 0.87999999523162841796875f).y : float3(1.0f, 1.0f, 1.0f).y, _3373.z ? float3(1.059999942779541015625f, 0.939999997615814208984375f, 0.87999999523162841796875f).z : float3(1.0f, 1.0f, 1.0f).z) * ((u_1_m0.p1.x > 0.5f) ? (((0.3400000035762786865234375f + (0.36000001430511474609375f * _3347)) + _3351) * u_1_m0.p1.y) : ((0.1599999964237213134765625f * _3347) + _3351));
+        }
+    }
+    float _3392 = ((((0.054999999701976776123046875f * ambM) + ((u_1_m0.p1.x < 0.5f) ? (0.054999999701976776123046875f * (1.0f - smoothstep(1.2000000476837158203125f, 4.5f, _2898))) : 0.0f)) * (1.0f + (0.180000007152557373046875f * nBump.y))) + (beam * (_2869 ? 0.439999997615814208984375f : 1.0f))) + ((_2891 == 15) ? (0.14000000059604644775390625f * (1.0f - smoothstep(1.5f, 6.5f, _2898))) : 0.0f);
+    float _3403 = specTerm * _3249;
+    _2799 = float4(((((ALBEDO[min(uint(_2891), 18u)] * ((((float3(_3392, _3392, _3392) + fgFill) + ((evalBreakerGlow(_2782.wp, nBump, false) + evalFloor1Emergency(_2782.wp, nBump, false)) + evalHospLights(_2782.wp, nBump, false))) + float3(_3251.x ? float3(0.0719999969005584716796875f, 0.086000002920627593994140625f, 0.097999997437000274658203125f).x : float3(0.0f, 0.0f, 0.0f).x, _3251.y ? float3(0.0719999969005584716796875f, 0.086000002920627593994140625f, 0.097999997437000274658203125f).y : float3(0.0f, 0.0f, 0.0f).y, _3251.z ? float3(0.0719999969005584716796875f, 0.086000002920627593994140625f, 0.097999997437000274658203125f).z : float3(0.0f, 0.0f, 0.0f).z)) * _3249)) * _2907.tint) + float3(_3403, _3403, _3403)) + ((_2907.emissive + emTube) * _3249)) * ((u_1_m0.eye.w > 0.00999999977648258209228515625f) ? clamp(u_1_m0.eye.w, 0.5f, 1.89999997615814208984375f) : 1.0f), 1.0f);
+}
+
+SPIRV_Cross_Output main(SPIRV_Cross_Input stage_input)
+{
+    gl_FragCoord = stage_input.gl_FragCoord;
+    gl_FragCoord.w = 1.0 / gl_FragCoord.w;
+    wp = stage_input.wp;
+    normal = stage_input.normal;
+    mat = stage_input.mat;
+    flag = stage_input.flag;
+    uv = stage_input.uv;
+    frag_main();
+    SPIRV_Cross_Output stage_output;
+    stage_output._2799 = _2799;
+    return stage_output;
+}
+ fsE main∆  struct U
+{
+    float4 eye;
+    float4 fwd;
+    float4 right;
+    float4 up;
+    float4 p0;
+    float4 p1;
+    float4 br[6];
+    float4 glows[6];
+    float4 secLights[4];
+    float4 p2Eye;
+    float4 p2Fwd;
+    float4 fxMeta;
+    float4 hospLights[8];
+};
+
+struct VIn
+{
+    float4 pos;
+    float4 normal;
+    float4 mf;
+};
+
+struct VOut
+{
+    float4 pos;
+    float3 wp;
+    float3 normal;
+    float mat;
+    float flag;
+    float2 uv;
+};
+
+struct SurfTex
+{
+    float3 tint;
+    float2 bump;
+    float specPow;
+    float specAmp;
+    float3 emissive;
+};
+
+struct WraithU
+{
+    float4 posScale;
+    float4 rotMisc;
+    row_major float4x4 bones[69];
+};
+
+struct WMIn
+{
+    float4 pos_u;
+    float4 nrm_v;
+    float4 joints;
+    float4 weights;
+};
+
+struct WMOut
+{
+    float4 pos;
+    float3 wp;
+    float3 normal;
+    float2 uv;
+    float3 lp;
+};
+
+struct ShroudIn
+{
+    float4 pos_uv;
+    float4 misc;
+};
+
+struct ShroudOut
+{
+    float4 pos;
+    float2 suv;
+    float2 dist_scare;
+};
+
+struct FXIn
+{
+    float4 pos_u;
+    float4 misc;
+};
+
+struct FXOut
+{
+    float4 pos;
+    float2 uv;
+    float4 info;
+};
+
+static const float3 ALBEDO[19] = { float3(0.300000011920928955078125f, 0.2599999904632568359375f, 0.20999999344348907470703125f), float3(0.62000000476837158203125f, 0.5f, 0.2599999904632568359375f), float3(0.4199999868869781494140625f, 0.4199999868869781494140625f, 0.4000000059604644775390625f), float3(0.36000001430511474609375f, 0.3400000035762786865234375f, 0.319999992847442626953125f), float3(0.300000011920928955078125f, 0.3400000035762786865234375f, 0.3300000131130218505859375f), float3(0.36000001430511474609375f, 0.25f, 0.1599999964237213134765625f), float3(0.300000011920928955078125f, 0.300000011920928955078125f, 0.2800000011920928955078125f), float3(0.2199999988079071044921875f, 0.23000000417232513427734375f, 0.23999999463558197021484375f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.14000000059604644775390625f, 0.12999999523162841796875f, 0.17000000178813934326171875f), float3(0.0199999995529651641845703125f, 0.0199999995529651641845703125f, 0.0199999995529651641845703125f), float3(0.85000002384185791015625f, 0.85000002384185791015625f, 0.85000002384185791015625f), float3(0.85000002384185791015625f, 0.85000002384185791015625f, 0.85000002384185791015625f), float3(0.2800000011920928955078125f, 0.980000019073486328125f, 0.439999997615814208984375f), float3(1.0f, 1.0f, 1.0f) };
+static const float MATABS[8] = { 1.0f, 1.25f, 0.699999988079071044921875f, 0.949999988079071044921875f, 1.0f, 1.0f, 1.0f, 1.0f };
+
+cbuffer u : register(b0)
+{
+    U u_1_m0 : packoffset(c0);
+};
+
+
+static float4 gl_FragCoord;
+static float3 wp;
+static float3 normal;
+static float mat;
+static float flag;
+static float2 uv;
+static float4 _740;
+
+struct SPIRV_Cross_Input
+{
+    float3 wp : TEXCOORD0;
+    float3 normal : TEXCOORD1;
+    float mat : TEXCOORD2;
+    float flag : TEXCOORD3;
+    float2 uv : TEXCOORD4;
+    float4 gl_FragCoord : SV_Position;
+};
+
+struct SPIRV_Cross_Output
+{
+    float4 _740 : SV_Target0;
+};
+
+void frag_main()
+{
+    float3 c = float3(0.0f, 0.0f, 0.0f);
+    bool _778 = false;
+    VOut _723 = { gl_FragCoord, wp, normal, mat, flag, uv };
+    int _786 = int(clamp(clamp(_723.mat, 0.0f, 18.0f), -2147483648.0f, 2147483520.0f));
+    float _793 = max(length(_723.wp - u_1_m0.eye.xyz), 0.00999999977648258209228515625f);
+    if (_786 >= 8)
+    {
+        _778 = _786 < 12;
+    }
+    else
+    {
+        _778 = false;
+    }
+    if (_778)
+    {
+        float _805 = 1.0f - (0.85000002384185791015625f * smoothstep(6.0f, 18.0f, _793));
+        if (_723.flag > 0.5f)
+        {
+            c = float3(40.0f, 230.0f, 60.0f) * (_805 / 255.0f);
+        }
+        else
+        {
+            c = float3(230.0f, 22.0f, 14.0f) * ((((sin((u_1_m0.p0.w * 5.0f) + (float(_786 - 8) * 1.7000000476837158203125f)) > 0.100000001490116119384765625f) ? 1.0f : 0.119999997317790985107421875f) * _805) / 255.0f);
+        }
+    }
+    else
+    {
+        if (_786 == 12)
+        {
+            float _832 = 1.0f - (0.699999988079071044921875f * smoothstep(8.0f, 22.0f, _793));
+            if (_723.flag > 2.5f)
+            {
+                c = float3(30.0f, 235.0f, 70.0f) * (_832 / 255.0f);
+            }
+            else
+            {
+                if (_723.flag > 1.5f)
+                {
+                    c = float3(180.0f, 28.0f, 20.0f) * ((_832 * 0.64999997615814208984375f) / 255.0f);
+                }
+                else
+                {
+                    if (u_1_m0.p1.z > 0.5f)
+                    {
+                        c = float3(30.0f, 235.0f, 70.0f) * (_832 / 255.0f);
+                    }
+                }
+            }
+        }
+        else
+        {
+            if (_786 == 17)
+            {
+                c = float3(0.23999999463558197021484375f, 0.959999978542327880859375f, 0.439999997615814208984375f) * ((1.0f - (0.550000011920928955078125f * smoothstep(6.0f, 22.0f, _793))) * max(_723.flag, 0.0f));
+            }
+            else
+            {
+                c = float3(220.0f, 210.0f, 190.0f) * (((1.0f - (0.699999988079071044921875f * smoothstep(3.0f, 16.0f, _793))) * u_1_m0.p1.w) / 255.0f);
+            }
+        }
+    }
+    _740 = float4(c, 1.0f);
+}
+
+SPIRV_Cross_Output main(SPIRV_Cross_Input stage_input)
+{
+    gl_FragCoord = stage_input.gl_FragCoord;
+    gl_FragCoord.w = 1.0 / gl_FragCoord.w;
+    wp = stage_input.wp;
+    normal = stage_input.normal;
+    mat = stage_input.mat;
+    flag = stage_input.flag;
+    uv = stage_input.uv;
+    frag_main();
+    SPIRV_Cross_Output stage_output;
+    stage_output._740 = _740;
+    return stage_output;
+}
+  vsM mainy  struct U
+{
+    float4 eye;
+    float4 fwd;
+    float4 right;
+    float4 up;
+    float4 p0;
+    float4 p1;
+    float4 br[6];
+    float4 glows[6];
+    float4 secLights[4];
+    float4 p2Eye;
+    float4 p2Fwd;
+    float4 fxMeta;
+    float4 hospLights[8];
+};
+
+struct VIn
+{
+    float4 pos;
+    float4 normal;
+    float4 mf;
+};
+
+struct VOut
+{
+    float4 pos;
+    float3 wp;
+    float3 normal;
+    float mat;
+    float flag;
+    float2 uv;
+};
+
+struct SurfTex
+{
+    float3 tint;
+    float2 bump;
+    float specPow;
+    float specAmp;
+    float3 emissive;
+};
+
+struct WraithU
+{
+    float4 posScale;
+    float4 rotMisc;
+    row_major float4x4 bones[69];
+};
+
+struct WMIn
+{
+    float4 pos_u;
+    float4 nrm_v;
+    float4 joints;
+    float4 weights;
+};
+
+struct WMOut
+{
+    float4 pos;
+    float3 wp;
+    float3 normal;
+    float2 uv;
+    float3 lp;
+};
+
+struct ShroudIn
+{
+    float4 pos_uv;
+    float4 misc;
+};
+
+struct ShroudOut
+{
+    float4 pos;
+    float2 suv;
+    float2 dist_scare;
+};
+
+struct FXIn
+{
+    float4 pos_u;
+    float4 misc;
+};
+
+struct FXOut
+{
+    float4 pos;
+    float2 uv;
+    float4 info;
+};
+
+static const float3 ALBEDO[19] = { float3(0.300000011920928955078125f, 0.2599999904632568359375f, 0.20999999344348907470703125f), float3(0.62000000476837158203125f, 0.5f, 0.2599999904632568359375f), float3(0.4199999868869781494140625f, 0.4199999868869781494140625f, 0.4000000059604644775390625f), float3(0.36000001430511474609375f, 0.3400000035762786865234375f, 0.319999992847442626953125f), float3(0.300000011920928955078125f, 0.3400000035762786865234375f, 0.3300000131130218505859375f), float3(0.36000001430511474609375f, 0.25f, 0.1599999964237213134765625f), float3(0.300000011920928955078125f, 0.300000011920928955078125f, 0.2800000011920928955078125f), float3(0.2199999988079071044921875f, 0.23000000417232513427734375f, 0.23999999463558197021484375f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.14000000059604644775390625f, 0.12999999523162841796875f, 0.17000000178813934326171875f), float3(0.0199999995529651641845703125f, 0.0199999995529651641845703125f, 0.0199999995529651641845703125f), float3(0.85000002384185791015625f, 0.85000002384185791015625f, 0.85000002384185791015625f), float3(0.85000002384185791015625f, 0.85000002384185791015625f, 0.85000002384185791015625f), float3(0.2800000011920928955078125f, 0.980000019073486328125f, 0.439999997615814208984375f), float3(1.0f, 1.0f, 1.0f) };
+static const float MATABS[8] = { 1.0f, 1.25f, 0.699999988079071044921875f, 0.949999988079071044921875f, 1.0f, 1.0f, 1.0f, 1.0f };
+static const WMOut _757 = { float4(0.0f, 0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float2(0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f) };
+
+cbuffer u : register(b0)
+{
+    U u_1_m0 : packoffset(c0);
+};
+
+cbuffer wu : register(b1)
+{
+    WraithU wu_1_m0 : packoffset(c0);
+};
+
+
+static float4 gl_Position;
+static float4 pos_u;
+static float4 nrm_v;
+static float4 joints;
+static float4 weights;
+static float3 wp;
+static float3 normal;
+static float2 uv;
+static float3 lp;
+
+struct SPIRV_Cross_Input
+{
+    float4 pos_u : TEXCOORD0;
+    float4 nrm_v : TEXCOORD1;
+    float4 joints : TEXCOORD2;
+    float4 weights : TEXCOORD3;
+};
+
+struct SPIRV_Cross_Output
+{
+    float3 wp : TEXCOORD0;
+    float3 normal : TEXCOORD1;
+    float2 uv : TEXCOORD2;
+    float3 lp : TEXCOORD3;
+    float4 gl_Position : SV_Position;
+};
+
+void vert_main()
+{
+    WMOut o = _757;
+    WMIn _726 = { pos_u, nrm_v, joints, weights };
+    uint4 _772 = uint4(clamp(clamp(_726.joints + float4(0.5f, 0.5f, 0.5f, 0.5f), float4(0.0f, 0.0f, 0.0f, 0.0f), float4(68.0f, 68.0f, 68.0f, 68.0f)), float4(0.0f, 0.0f, 0.0f, 0.0f), float4(4294967040.0f, 4294967040.0f, 4294967040.0f, 4294967040.0f)));
+    float4x4 _783 = wu_1_m0.bones[min(_772.x, 68u)] * _726.weights.x;
+    float4x4 _789 = wu_1_m0.bones[min(_772.y, 68u)] * _726.weights.y;
+    float4x4 _790 = float4x4(_783[0] + _789[0], _783[1] + _789[1], _783[2] + _789[2], _783[3] + _789[3]);
+    float4x4 _808 = wu_1_m0.bones[min(_772.z, 68u)] * _726.weights.z;
+    float4x4 _809 = float4x4(_790[0] + _808[0], _790[1] + _808[1], _790[2] + _808[2], _790[3] + _808[3]);
+    float4x4 _827 = wu_1_m0.bones[min(_772.w, 68u)] * _726.weights.w;
+    float4x4 _828 = float4x4(_809[0] + _827[0], _809[1] + _827[1], _809[2] + _827[2], _809[3] + _827[3]);
+    float3 _846 = mul(float4(_726.pos_u.xyz, 1.0f), _828).xyz * wu_1_m0.posScale.w;
+    float3 _851 = mul(float4(_726.nrm_v.xyz, 0.0f), _828).xyz;
+    float3 _873 = float3(wu_1_m0.posScale.x + ((_846.x * wu_1_m0.rotMisc.y) + (_846.z * wu_1_m0.rotMisc.x)), wu_1_m0.posScale.y + _846.y, wu_1_m0.posScale.z + (((-_846.x) * wu_1_m0.rotMisc.x) + (_846.z * wu_1_m0.rotMisc.y)));
+    float3 _877 = _873 - u_1_m0.eye.xyz;
+    float _881 = dot(_877, u_1_m0.fwd.xyz);
+    o.pos = float4(dot(_877, u_1_m0.right.xyz) * ((2.0f * u_1_m0.p0.x) / u_1_m0.p0.y), dot(_877, u_1_m0.up.xyz) * ((2.0f * u_1_m0.p0.x) / u_1_m0.p0.z), (1.001317501068115234375f * _881) + (-0.05006587505340576171875f), _881);
+    o.wp = _873;
+    o.normal = normalize(float3((_851.x * wu_1_m0.rotMisc.y) + (_851.z * wu_1_m0.rotMisc.x), _851.y, ((-_851.x) * wu_1_m0.rotMisc.x) + (_851.z * wu_1_m0.rotMisc.y)));
+    o.uv = float2(_726.pos_u.w, _726.nrm_v.w);
+    o.lp = _726.pos_u.xyz;
+    gl_Position = o.pos;
+    wp = o.wp;
+    normal = o.normal;
+    uv = o.uv;
+    lp = o.lp;
+}
+
+SPIRV_Cross_Output main(SPIRV_Cross_Input stage_input)
+{
+    pos_u = stage_input.pos_u;
+    nrm_v = stage_input.nrm_v;
+    joints = stage_input.joints;
+    weights = stage_input.weights;
+    vert_main();
+    SPIRV_Cross_Output stage_output;
+    stage_output.gl_Position = gl_Position;
+    stage_output.wp = wp;
+    stage_output.normal = normal;
+    stage_output.uv = uv;
+    stage_output.lp = lp;
+    return stage_output;
+}
+ fsM main <  struct U
+{
+    float4 eye;
+    float4 fwd;
+    float4 right;
+    float4 up;
+    float4 p0;
+    float4 p1;
+    float4 br[6];
+    float4 glows[6];
+    float4 secLights[4];
+    float4 p2Eye;
+    float4 p2Fwd;
+    float4 fxMeta;
+    float4 hospLights[8];
+};
+
+struct VIn
+{
+    float4 pos;
+    float4 normal;
+    float4 mf;
+};
+
+struct VOut
+{
+    float4 pos;
+    float3 wp;
+    float3 normal;
+    float mat;
+    float flag;
+    float2 uv;
+};
+
+struct SurfTex
+{
+    float3 tint;
+    float2 bump;
+    float specPow;
+    float specAmp;
+    float3 emissive;
+};
+
+struct WraithU
+{
+    float4 posScale;
+    float4 rotMisc;
+    row_major float4x4 bones[69];
+};
+
+struct WMIn
+{
+    float4 pos_u;
+    float4 nrm_v;
+    float4 joints;
+    float4 weights;
+};
+
+struct WMOut
+{
+    float4 pos;
+    float3 wp;
+    float3 normal;
+    float2 uv;
+    float3 lp;
+};
+
+struct ShroudIn
+{
+    float4 pos_uv;
+    float4 misc;
+};
+
+struct ShroudOut
+{
+    float4 pos;
+    float2 suv;
+    float2 dist_scare;
+};
+
+struct FXIn
+{
+    float4 pos_u;
+    float4 misc;
+};
+
+struct FXOut
+{
+    float4 pos;
+    float2 uv;
+    float4 info;
+};
+
+static const float3 ALBEDO[19] = { float3(0.300000011920928955078125f, 0.2599999904632568359375f, 0.20999999344348907470703125f), float3(0.62000000476837158203125f, 0.5f, 0.2599999904632568359375f), float3(0.4199999868869781494140625f, 0.4199999868869781494140625f, 0.4000000059604644775390625f), float3(0.36000001430511474609375f, 0.3400000035762786865234375f, 0.319999992847442626953125f), float3(0.300000011920928955078125f, 0.3400000035762786865234375f, 0.3300000131130218505859375f), float3(0.36000001430511474609375f, 0.25f, 0.1599999964237213134765625f), float3(0.300000011920928955078125f, 0.300000011920928955078125f, 0.2800000011920928955078125f), float3(0.2199999988079071044921875f, 0.23000000417232513427734375f, 0.23999999463558197021484375f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.14000000059604644775390625f, 0.12999999523162841796875f, 0.17000000178813934326171875f), float3(0.0199999995529651641845703125f, 0.0199999995529651641845703125f, 0.0199999995529651641845703125f), float3(0.85000002384185791015625f, 0.85000002384185791015625f, 0.85000002384185791015625f), float3(0.85000002384185791015625f, 0.85000002384185791015625f, 0.85000002384185791015625f), float3(0.2800000011920928955078125f, 0.980000019073486328125f, 0.439999997615814208984375f), float3(1.0f, 1.0f, 1.0f) };
+static const float MATABS[8] = { 1.0f, 1.25f, 0.699999988079071044921875f, 0.949999988079071044921875f, 1.0f, 1.0f, 1.0f, 1.0f };
+
+cbuffer u : register(b0)
+{
+    U u_1_m0 : packoffset(c0);
+};
+
+cbuffer wu : register(b1)
+{
+    WraithU wu_1_m0 : packoffset(c0);
+};
+
+Texture2D<float4> wTex : register(t4);
+SamplerState wSamp : register(s1);
+
+static float4 gl_FragCoord;
+static float3 wp;
+static float3 normal;
+static float2 uv;
+static float3 lp;
+static float4 _744;
+
+struct SPIRV_Cross_Input
+{
+    float3 wp : TEXCOORD0;
+    float3 normal : TEXCOORD1;
+    float2 uv : TEXCOORD2;
+    float3 lp : TEXCOORD3;
+    float4 gl_FragCoord : SV_Position;
+};
+
+struct SPIRV_Cross_Output
+{
+    float4 _744 : SV_Target0;
+};
+
+float evalPartnerBeam(float3 wp_1, float3 n, float attFar, float wrapAmt)
+{
+    if (u_1_m0.p2Eye.w < 0.5f)
+    {
+        return 0.0f;
+    }
+    float3 _508 = wp_1 - u_1_m0.p2Eye.xyz;
+    float _510 = max(length(_508), 0.00999999977648258209228515625f);
+    if (_510 > attFar)
+    {
+        return 0.0f;
+    }
+    float _522 = (u_1_m0.fxMeta.y > 0.100000001490116119384765625f) ? min(attFar, u_1_m0.fxMeta.y + 1.0f) : attFar;
+    if (_510 > _522)
+    {
+        return 0.0f;
+    }
+    float3 _531 = _508 / float3(_510, _510, _510);
+    float _537 = dot(normalize(u_1_m0.p2Fwd.xyz), _531);
+    float _538 = smoothstep(0.933580458164215087890625f, 0.991444885730743408203125f, _537);
+    return ((((3.03999996185302734375f * (_538 + ((0.300000011920928955078125f * (1.0f - _538)) * smoothstep(0.743144810199737548828125f, 0.933580458164215087890625f, _537)))) * (1.0f - smoothstep(3.5f, attFar, _510))) * (1.0f - smoothstep(max(0.100000001490116119384765625f, _522 - 0.85000002384185791015625f), _522, _510))) * u_1_m0.p2Fwd.w) * (0.2199999988079071044921875f + (0.7799999713897705078125f * clamp(((-dot(n, _531)) + wrapAmt) / (1.0f + wrapAmt), 0.0f, 1.0f)));
+}
+
+float3 evalBreakerGlow(float3 wp_1, float3 n, bool twoSided)
+{
+    int k = 0;
+    int k_1 = 0;
+    float3 glow = float3(0.0f, 0.0f, 0.0f);
+    int k_2 = 0;
+    uint2 loop_bound = uint2(4294967295u, 4294967295u);
+    uint2 loop_bound_1 = uint2(4294967295u, 4294967295u);
+    uint2 loop_bound_2 = uint2(4294967295u, 4294967295u);
+    for (;; k++)
+    {
+        if (all(bool2(uint2(0u, 0u).x == loop_bound.x, uint2(0u, 0u).y == loop_bound.y)))
+        {
+            break;
+        }
+        loop_bound -= uint2(uint(loop_bound.y == 0u), 1u);
+        if (!(k < 6))
+        {
+            break;
+        }
+        uint _280 = min(uint(k), 5u);
+        if (u_1_m0.br[_280].w > 0.00999999977648258209228515625f)
+        {
+            float3 _288 = u_1_m0.br[_280].xyz - wp_1;
+            if (abs(_288.y) < 2.599999904632568359375f)
+            {
+                float _294 = length(_288);
+                if (_294 < 5.19999980926513671875f)
+                {
+                    float _302 = max(_294, 0.00999999977648258209228515625f);
+                    float _305 = dot(n, _288 / float3(_302, _302, _302));
+                    glow += (float3(1.12000000476837158203125f, 0.86000001430511474609375f, 0.5f) * ((((0.7200000286102294921875f * u_1_m0.br[_280].w) * (0.87999999523162841796875f + ((0.119999997317790985107421875f * sin((u_1_m0.p0.w * 19.0f) + (float(k) * 2.2999999523162841796875f))) * cos((u_1_m0.p0.w * 6.69999980926513671875f) + float(k))))) * pow(max(1.0f - smoothstep(0.3499999940395355224609375f, 5.19999980926513671875f, _294), 0.001000000047497451305389404296875f), 1.64999997615814208984375f)) * (0.4199999868869781494140625f + (0.579999983310699462890625f * (twoSided ? abs(_305) : max(_305, 0.0f))))));
+                }
+            }
+        }
+    }
+    for (;; k_2++)
+    {
+        if (all(bool2(uint2(0u, 0u).x == loop_bound_1.x, uint2(0u, 0u).y == loop_bound_1.y)))
+        {
+            break;
+        }
+        loop_bound_1 -= uint2(uint(loop_bound_1.y == 0u), 1u);
+        if (!(k_2 < 6))
+        {
+            break;
+        }
+        uint _363 = min(uint(k_2), 5u);
+        if (u_1_m0.glows[_363].w > 0.00999999977648258209228515625f)
+        {
+            float3 _372 = u_1_m0.glows[_363].xyz - wp_1;
+            if (abs(_372.y) < 3.0f)
+            {
+                float _378 = length(_372);
+                if (_378 < 6.400000095367431640625f)
+                {
+                    float _386 = max(_378, 0.00999999977648258209228515625f);
+                    float _389 = dot(n, _372 / float3(_386, _386, _386));
+                    glow += (float3(0.2599999904632568359375f, 1.37999999523162841796875f, 0.560000002384185791015625f) * (((0.949999988079071044921875f * u_1_m0.glows[_363].w) * pow(max(1.0f - smoothstep(0.25f, 6.400000095367431640625f, _378), 0.001000000047497451305389404296875f), 1.5499999523162841796875f)) * (0.3499999940395355224609375f + (0.64999997615814208984375f * (twoSided ? abs(_389) : max(_389, 0.0f))))));
+                }
+            }
+        }
+    }
+    for (;; k_1++)
+    {
+        if (all(bool2(uint2(0u, 0u).x == loop_bound_2.x, uint2(0u, 0u).y == loop_bound_2.y)))
+        {
+            break;
+        }
+        loop_bound_2 -= uint2(uint(loop_bound_2.y == 0u), 1u);
+        if (!(k_1 < 4))
+        {
+            break;
+        }
+        uint _427 = min(uint(k_1), 3u);
+        if (u_1_m0.secLights[_427].w > 0.00999999977648258209228515625f)
+        {
+            float3 _435 = u_1_m0.secLights[_427].xyz - wp_1;
+            if (abs(_435.y) < 3.099999904632568359375f)
+            {
+                float _441 = length(_435);
+                if (_441 < 7.19999980926513671875f)
+                {
+                    float _449 = max(_441, 0.00999999977648258209228515625f);
+                    float _452 = dot(n, _435 / float3(_449, _449, _449));
+                    float _460 = u_1_m0.p0.w + (u_1_m0.secLights[_427].w * 3.7000000476837158203125f);
+                    glow += (float3(1.14999997615814208984375f, 0.25f, 0.14000000059604644775390625f) * (((0.85000002384185791015625f * (0.550000011920928955078125f + ((0.449999988079071044921875f * sin(_460 * 7.19999980926513671875f)) * step(-0.3499999940395355224609375f, sin((_460 * 19.0f) + cos(_460 * 4.30000019073486328125f)))))) * pow(max(1.0f - smoothstep(0.4000000059604644775390625f, 7.19999980926513671875f, _441), 0.001000000047497451305389404296875f), 1.60000002384185791015625f)) * (0.319999992847442626953125f + (0.680000007152557373046875f * (twoSided ? abs(_452) : max(_452, 0.0f))))));
+                }
+            }
+        }
+    }
+    return glow;
+}
+
+float3 evalFloor1Emergency(float3 wp_1, float3 n, bool twoSided)
+{
+    bool _663 = false;
+    bool _666 = false;
+    if (!(u_1_m0.fxMeta.x <= 0.004999999888241291046142578125f))
+    {
+        _663 = wp_1.y > 3.349999904632568359375f;
+    }
+    else
+    {
+        _663 = true;
+    }
+    if (!_663)
+    {
+        _666 = wp_1.y < (-0.5f);
+    }
+    else
+    {
+        _666 = true;
+    }
+    if (_666)
+    {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    return float3(0.7799999713897705078125f, 0.86000001430511474609375f, 0.7400000095367431640625f) * ((((0.4600000083446502685546875f + (0.7200000286102294921875f * (1.0f - smoothstep(0.60000002384185791015625f, 3.7999999523162841796875f, length((frac(wp_1.xz / float2(6.0f, 6.0f)) - float2(0.5f, 0.5f)) * 6.0f))))) * u_1_m0.fxMeta.x) * (0.89999997615814208984375f + (0.100000001490116119384765625f * sin(((u_1_m0.p0.w * 29.0f) + (floor(wp_1.x / 6.0f) * 3.099999904632568359375f)) + (floor(wp_1.z / 6.0f) * 5.69999980926513671875f))))) * (twoSided ? 0.85000002384185791015625f : clamp((0.560000002384185791015625f + (0.439999997615814208984375f * max(n.y, -0.1500000059604644775390625f))) + (0.2199999988079071044921875f * (1.0f - abs(n.y))), 0.3400000035762786865234375f, 1.0f)));
+}
+
+float3 evalHospLights(float3 wp_1, float3 n, bool twoSided)
+{
+    float3 glow = float3(0.0f, 0.0f, 0.0f);
+    int k = 0;
+    uint2 loop_bound = uint2(4294967295u, 4294967295u);
+    for (;; k++)
+    {
+        if (all(bool2(uint2(0u, 0u).x == loop_bound.x, uint2(0u, 0u).y == loop_bound.y)))
+        {
+            break;
+        }
+        loop_bound -= uint2(uint(loop_bound.y == 0u), 1u);
+        if (!(k < 8))
+        {
+            break;
+        }
+        uint _602 = min(uint(k), 7u);
+        if (u_1_m0.hospLights[_602].w > 0.00999999977648258209228515625f)
+        {
+            float3 _611 = u_1_m0.hospLights[_602].xyz - wp_1;
+            if (abs(_611.y) < 3.7999999523162841796875f)
+            {
+                float _617 = length(_611);
+                if (_617 < 13.5f)
+                {
+                    float _625 = max(_617, 0.00999999977648258209228515625f);
+                    float _628 = dot(n, _611 / float3(_625, _625, _625));
+                    glow += (float3(0.89999997615814208984375f, 0.9700000286102294921875f, 1.059999942779541015625f) * (((1.85000002384185791015625f * u_1_m0.hospLights[_602].w) * pow(max(1.0f - smoothstep(0.60000002384185791015625f, 13.5f, _617), 0.001000000047497451305389404296875f), 1.25f)) * (0.4199999868869781494140625f + (0.579999983310699462890625f * (twoSided ? abs(_628) : max(_628, 0.0f))))));
+                }
+            }
+        }
+    }
+    return glow;
+}
+
+void frag_main()
+{
+    float beam = 0.0f;
+    float spec = 0.0f;
+    float3 wraithCol = float3(0.0f, 0.0f, 0.0f);
+    WMOut _730 = { gl_FragCoord, wp, normal, uv, lp };
+    float3 _788 = wTex.SampleLevel(wSamp, _730.uv, 0.0f).xyz;
+    float3 _790 = normalize(_730.normal);
+    float3 _795 = _730.wp - u_1_m0.eye.xyz;
+    float _797 = max(length(_795), 0.00999999977648258209228515625f);
+    float3 _799 = _795 / float3(_797, _797, _797);
+    if (u_1_m0.p1.x > 0.5f)
+    {
+        float _811 = dot(u_1_m0.fwd.xyz, _799);
+        float _812 = smoothstep(0.933580458164215087890625f, 0.991444885730743408203125f, _811);
+        float _817 = _812 + ((0.300000011920928955078125f * (1.0f - _812)) * smoothstep(0.743144810199737548828125f, 0.933580458164215087890625f, _811));
+        float _819 = 1.0f - smoothstep(3.5f, 25.0f, _797);
+        beam = (((3.2000000476837158203125f * _817) * _819) * u_1_m0.p1.y) * (0.20000000298023223876953125f + (0.800000011920928955078125f * clamp(((-dot(_790, _799)) + 0.180000007152557373046875f) / 1.17999994754791259765625f, 0.0f, 1.0f)));
+        spec = (((pow(max(clamp(-dot(_790, _799), 0.0f, 1.0f), 0.001000000047497451305389404296875f), 14.0f) * 0.3400000035762786865234375f) * _817) * _819) * u_1_m0.p1.y;
+    }
+    beam += evalPartnerBeam(_730.wp, _790, 25.0f, 0.180000007152557373046875f);
+    float _869 = exp((-0.12999999523162841796875f) * _797);
+    wraithCol = _788 * float3(0.87999999523162841796875f, 0.85000002384185791015625f, 0.839999973773956298828125f);
+    if (wu_1_m0.rotMisc.z < (-0.5f))
+    {
+        wraithCol = float3(0.02199999988079071044921875f, 0.02199999988079071044921875f, 0.0280000008642673492431640625f);
+        spec *= 0.449999988079071044921875f;
+    }
+    else
+    {
+        float _880 = clamp(wu_1_m0.rotMisc.z, 0.0f, 1.0f);
+        float _883 = (dot(_788, float3(0.2989999949932098388671875f, 0.58700001239776611328125f, 0.114000000059604644775390625f)) * 1.17999994754791259765625f) + 0.10999999940395355224609375f;
+        wraithCol = lerp(wraithCol, lerp(_788, float3(_883, _883, _883), float3(0.560000002384185791015625f, 0.560000002384185791015625f, 0.560000002384185791015625f)) * float3(0.959999978542327880859375f, 1.0f, 1.0299999713897705078125f), float3(_880, _880, _880));
+    }
+    float _893 = ((0.0494999997317790985107421875f + ((u_1_m0.p1.x < 0.5f) ? (0.054999999701976776123046875f * (1.0f - smoothstep(1.2000000476837158203125f, 4.5f, _797))) : 0.0f)) * (1.0f + (0.180000007152557373046875f * _790.y))) + beam;
+    float _897 = clamp(wu_1_m0.rotMisc.w, 0.0f, 1.0f) * 0.949999988079071044921875f;
+    float _909 = spec * _869;
+    _744 = float4(((wraithCol * (((float3(_893, _893, _893) + ((evalBreakerGlow(_730.wp, _790, true) + evalFloor1Emergency(_730.wp, _790, true)) + evalHospLights(_730.wp, _790, true))) * _869) + float3(_897, _897, _897))) + float3(_909, _909, _909)) * ((u_1_m0.eye.w > 0.00999999977648258209228515625f) ? clamp(u_1_m0.eye.w, 0.5f, 1.89999997615814208984375f) : 1.0f), 1.0f);
+}
+
+SPIRV_Cross_Output main(SPIRV_Cross_Input stage_input)
+{
+    gl_FragCoord = stage_input.gl_FragCoord;
+    gl_FragCoord.w = 1.0 / gl_FragCoord.w;
+    wp = stage_input.wp;
+    normal = stage_input.normal;
+    uv = stage_input.uv;
+    lp = stage_input.lp;
+    frag_main();
+    SPIRV_Cross_Output stage_output;
+    stage_output._744 = _744;
+    return stage_output;
+}
+ fsP mainB  struct U
+{
+    float4 eye;
+    float4 fwd;
+    float4 right;
+    float4 up;
+    float4 p0;
+    float4 p1;
+    float4 br[6];
+    float4 glows[6];
+    float4 secLights[4];
+    float4 p2Eye;
+    float4 p2Fwd;
+    float4 fxMeta;
+    float4 hospLights[8];
+};
+
+struct VIn
+{
+    float4 pos;
+    float4 normal;
+    float4 mf;
+};
+
+struct VOut
+{
+    float4 pos;
+    float3 wp;
+    float3 normal;
+    float mat;
+    float flag;
+    float2 uv;
+};
+
+struct SurfTex
+{
+    float3 tint;
+    float2 bump;
+    float specPow;
+    float specAmp;
+    float3 emissive;
+};
+
+struct WraithU
+{
+    float4 posScale;
+    float4 rotMisc;
+    row_major float4x4 bones[69];
+};
+
+struct WMIn
+{
+    float4 pos_u;
+    float4 nrm_v;
+    float4 joints;
+    float4 weights;
+};
+
+struct WMOut
+{
+    float4 pos;
+    float3 wp;
+    float3 normal;
+    float2 uv;
+    float3 lp;
+};
+
+struct ShroudIn
+{
+    float4 pos_uv;
+    float4 misc;
+};
+
+struct ShroudOut
+{
+    float4 pos;
+    float2 suv;
+    float2 dist_scare;
+};
+
+struct FXIn
+{
+    float4 pos_u;
+    float4 misc;
+};
+
+struct FXOut
+{
+    float4 pos;
+    float2 uv;
+    float4 info;
+};
+
+static const float3 ALBEDO[19] = { float3(0.300000011920928955078125f, 0.2599999904632568359375f, 0.20999999344348907470703125f), float3(0.62000000476837158203125f, 0.5f, 0.2599999904632568359375f), float3(0.4199999868869781494140625f, 0.4199999868869781494140625f, 0.4000000059604644775390625f), float3(0.36000001430511474609375f, 0.3400000035762786865234375f, 0.319999992847442626953125f), float3(0.300000011920928955078125f, 0.3400000035762786865234375f, 0.3300000131130218505859375f), float3(0.36000001430511474609375f, 0.25f, 0.1599999964237213134765625f), float3(0.300000011920928955078125f, 0.300000011920928955078125f, 0.2800000011920928955078125f), float3(0.2199999988079071044921875f, 0.23000000417232513427734375f, 0.23999999463558197021484375f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.14000000059604644775390625f, 0.12999999523162841796875f, 0.17000000178813934326171875f), float3(0.0199999995529651641845703125f, 0.0199999995529651641845703125f, 0.0199999995529651641845703125f), float3(0.85000002384185791015625f, 0.85000002384185791015625f, 0.85000002384185791015625f), float3(0.85000002384185791015625f, 0.85000002384185791015625f, 0.85000002384185791015625f), float3(0.2800000011920928955078125f, 0.980000019073486328125f, 0.439999997615814208984375f), float3(1.0f, 1.0f, 1.0f) };
+static const float MATABS[8] = { 1.0f, 1.25f, 0.699999988079071044921875f, 0.949999988079071044921875f, 1.0f, 1.0f, 1.0f, 1.0f };
+
+cbuffer u : register(b0)
+{
+    U u_1_m0 : packoffset(c0);
+};
+
+cbuffer wu : register(b1)
+{
+    WraithU wu_1_m0 : packoffset(c0);
+};
+
+Texture2D<float4> wTex : register(t4);
+SamplerState wSamp : register(s1);
+
+static float4 gl_FragCoord;
+static float3 wp;
+static float3 normal;
+static float2 uv;
+static float3 lp;
+static float4 _744;
+
+struct SPIRV_Cross_Input
+{
+    float3 wp : TEXCOORD0;
+    float3 normal : TEXCOORD1;
+    float2 uv : TEXCOORD2;
+    float3 lp : TEXCOORD3;
+    float4 gl_FragCoord : SV_Position;
+};
+
+struct SPIRV_Cross_Output
+{
+    float4 _744 : SV_Target0;
+};
+
+float evalPartnerBeam(float3 wp_1, float3 n, float attFar, float wrapAmt)
+{
+    if (u_1_m0.p2Eye.w < 0.5f)
+    {
+        return 0.0f;
+    }
+    float3 _508 = wp_1 - u_1_m0.p2Eye.xyz;
+    float _510 = max(length(_508), 0.00999999977648258209228515625f);
+    if (_510 > attFar)
+    {
+        return 0.0f;
+    }
+    float _522 = (u_1_m0.fxMeta.y > 0.100000001490116119384765625f) ? min(attFar, u_1_m0.fxMeta.y + 1.0f) : attFar;
+    if (_510 > _522)
+    {
+        return 0.0f;
+    }
+    float3 _531 = _508 / float3(_510, _510, _510);
+    float _537 = dot(normalize(u_1_m0.p2Fwd.xyz), _531);
+    float _538 = smoothstep(0.933580458164215087890625f, 0.991444885730743408203125f, _537);
+    return ((((3.03999996185302734375f * (_538 + ((0.300000011920928955078125f * (1.0f - _538)) * smoothstep(0.743144810199737548828125f, 0.933580458164215087890625f, _537)))) * (1.0f - smoothstep(3.5f, attFar, _510))) * (1.0f - smoothstep(max(0.100000001490116119384765625f, _522 - 0.85000002384185791015625f), _522, _510))) * u_1_m0.p2Fwd.w) * (0.2199999988079071044921875f + (0.7799999713897705078125f * clamp(((-dot(n, _531)) + wrapAmt) / (1.0f + wrapAmt), 0.0f, 1.0f)));
+}
+
+float3 evalBreakerGlow(float3 wp_1, float3 n, bool twoSided)
+{
+    int k = 0;
+    int k_1 = 0;
+    float3 glow = float3(0.0f, 0.0f, 0.0f);
+    int k_2 = 0;
+    uint2 loop_bound = uint2(4294967295u, 4294967295u);
+    uint2 loop_bound_1 = uint2(4294967295u, 4294967295u);
+    uint2 loop_bound_2 = uint2(4294967295u, 4294967295u);
+    for (;; k++)
+    {
+        if (all(bool2(uint2(0u, 0u).x == loop_bound.x, uint2(0u, 0u).y == loop_bound.y)))
+        {
+            break;
+        }
+        loop_bound -= uint2(uint(loop_bound.y == 0u), 1u);
+        if (!(k < 6))
+        {
+            break;
+        }
+        uint _280 = min(uint(k), 5u);
+        if (u_1_m0.br[_280].w > 0.00999999977648258209228515625f)
+        {
+            float3 _288 = u_1_m0.br[_280].xyz - wp_1;
+            if (abs(_288.y) < 2.599999904632568359375f)
+            {
+                float _294 = length(_288);
+                if (_294 < 5.19999980926513671875f)
+                {
+                    float _302 = max(_294, 0.00999999977648258209228515625f);
+                    float _305 = dot(n, _288 / float3(_302, _302, _302));
+                    glow += (float3(1.12000000476837158203125f, 0.86000001430511474609375f, 0.5f) * ((((0.7200000286102294921875f * u_1_m0.br[_280].w) * (0.87999999523162841796875f + ((0.119999997317790985107421875f * sin((u_1_m0.p0.w * 19.0f) + (float(k) * 2.2999999523162841796875f))) * cos((u_1_m0.p0.w * 6.69999980926513671875f) + float(k))))) * pow(max(1.0f - smoothstep(0.3499999940395355224609375f, 5.19999980926513671875f, _294), 0.001000000047497451305389404296875f), 1.64999997615814208984375f)) * (0.4199999868869781494140625f + (0.579999983310699462890625f * (twoSided ? abs(_305) : max(_305, 0.0f))))));
+                }
+            }
+        }
+    }
+    for (;; k_2++)
+    {
+        if (all(bool2(uint2(0u, 0u).x == loop_bound_1.x, uint2(0u, 0u).y == loop_bound_1.y)))
+        {
+            break;
+        }
+        loop_bound_1 -= uint2(uint(loop_bound_1.y == 0u), 1u);
+        if (!(k_2 < 6))
+        {
+            break;
+        }
+        uint _363 = min(uint(k_2), 5u);
+        if (u_1_m0.glows[_363].w > 0.00999999977648258209228515625f)
+        {
+            float3 _372 = u_1_m0.glows[_363].xyz - wp_1;
+            if (abs(_372.y) < 3.0f)
+            {
+                float _378 = length(_372);
+                if (_378 < 6.400000095367431640625f)
+                {
+                    float _386 = max(_378, 0.00999999977648258209228515625f);
+                    float _389 = dot(n, _372 / float3(_386, _386, _386));
+                    glow += (float3(0.2599999904632568359375f, 1.37999999523162841796875f, 0.560000002384185791015625f) * (((0.949999988079071044921875f * u_1_m0.glows[_363].w) * pow(max(1.0f - smoothstep(0.25f, 6.400000095367431640625f, _378), 0.001000000047497451305389404296875f), 1.5499999523162841796875f)) * (0.3499999940395355224609375f + (0.64999997615814208984375f * (twoSided ? abs(_389) : max(_389, 0.0f))))));
+                }
+            }
+        }
+    }
+    for (;; k_1++)
+    {
+        if (all(bool2(uint2(0u, 0u).x == loop_bound_2.x, uint2(0u, 0u).y == loop_bound_2.y)))
+        {
+            break;
+        }
+        loop_bound_2 -= uint2(uint(loop_bound_2.y == 0u), 1u);
+        if (!(k_1 < 4))
+        {
+            break;
+        }
+        uint _427 = min(uint(k_1), 3u);
+        if (u_1_m0.secLights[_427].w > 0.00999999977648258209228515625f)
+        {
+            float3 _435 = u_1_m0.secLights[_427].xyz - wp_1;
+            if (abs(_435.y) < 3.099999904632568359375f)
+            {
+                float _441 = length(_435);
+                if (_441 < 7.19999980926513671875f)
+                {
+                    float _449 = max(_441, 0.00999999977648258209228515625f);
+                    float _452 = dot(n, _435 / float3(_449, _449, _449));
+                    float _460 = u_1_m0.p0.w + (u_1_m0.secLights[_427].w * 3.7000000476837158203125f);
+                    glow += (float3(1.14999997615814208984375f, 0.25f, 0.14000000059604644775390625f) * (((0.85000002384185791015625f * (0.550000011920928955078125f + ((0.449999988079071044921875f * sin(_460 * 7.19999980926513671875f)) * step(-0.3499999940395355224609375f, sin((_460 * 19.0f) + cos(_460 * 4.30000019073486328125f)))))) * pow(max(1.0f - smoothstep(0.4000000059604644775390625f, 7.19999980926513671875f, _441), 0.001000000047497451305389404296875f), 1.60000002384185791015625f)) * (0.319999992847442626953125f + (0.680000007152557373046875f * (twoSided ? abs(_452) : max(_452, 0.0f))))));
+                }
+            }
+        }
+    }
+    return glow;
+}
+
+float3 evalFloor1Emergency(float3 wp_1, float3 n, bool twoSided)
+{
+    bool _663 = false;
+    bool _666 = false;
+    if (!(u_1_m0.fxMeta.x <= 0.004999999888241291046142578125f))
+    {
+        _663 = wp_1.y > 3.349999904632568359375f;
+    }
+    else
+    {
+        _663 = true;
+    }
+    if (!_663)
+    {
+        _666 = wp_1.y < (-0.5f);
+    }
+    else
+    {
+        _666 = true;
+    }
+    if (_666)
+    {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    return float3(0.7799999713897705078125f, 0.86000001430511474609375f, 0.7400000095367431640625f) * ((((0.4600000083446502685546875f + (0.7200000286102294921875f * (1.0f - smoothstep(0.60000002384185791015625f, 3.7999999523162841796875f, length((frac(wp_1.xz / float2(6.0f, 6.0f)) - float2(0.5f, 0.5f)) * 6.0f))))) * u_1_m0.fxMeta.x) * (0.89999997615814208984375f + (0.100000001490116119384765625f * sin(((u_1_m0.p0.w * 29.0f) + (floor(wp_1.x / 6.0f) * 3.099999904632568359375f)) + (floor(wp_1.z / 6.0f) * 5.69999980926513671875f))))) * (twoSided ? 0.85000002384185791015625f : clamp((0.560000002384185791015625f + (0.439999997615814208984375f * max(n.y, -0.1500000059604644775390625f))) + (0.2199999988079071044921875f * (1.0f - abs(n.y))), 0.3400000035762786865234375f, 1.0f)));
+}
+
+float3 evalHospLights(float3 wp_1, float3 n, bool twoSided)
+{
+    float3 glow = float3(0.0f, 0.0f, 0.0f);
+    int k = 0;
+    uint2 loop_bound = uint2(4294967295u, 4294967295u);
+    for (;; k++)
+    {
+        if (all(bool2(uint2(0u, 0u).x == loop_bound.x, uint2(0u, 0u).y == loop_bound.y)))
+        {
+            break;
+        }
+        loop_bound -= uint2(uint(loop_bound.y == 0u), 1u);
+        if (!(k < 8))
+        {
+            break;
+        }
+        uint _602 = min(uint(k), 7u);
+        if (u_1_m0.hospLights[_602].w > 0.00999999977648258209228515625f)
+        {
+            float3 _611 = u_1_m0.hospLights[_602].xyz - wp_1;
+            if (abs(_611.y) < 3.7999999523162841796875f)
+            {
+                float _617 = length(_611);
+                if (_617 < 13.5f)
+                {
+                    float _625 = max(_617, 0.00999999977648258209228515625f);
+                    float _628 = dot(n, _611 / float3(_625, _625, _625));
+                    glow += (float3(0.89999997615814208984375f, 0.9700000286102294921875f, 1.059999942779541015625f) * (((1.85000002384185791015625f * u_1_m0.hospLights[_602].w) * pow(max(1.0f - smoothstep(0.60000002384185791015625f, 13.5f, _617), 0.001000000047497451305389404296875f), 1.25f)) * (0.4199999868869781494140625f + (0.579999983310699462890625f * (twoSided ? abs(_628) : max(_628, 0.0f))))));
+                }
+            }
+        }
+    }
+    return glow;
+}
+
+float hash2(float2 p)
+{
+    return frac(sin(dot(p, float2(127.09999847412109375f, 311.70001220703125f))) * 43758.546875f);
+}
+
+float vnoise(float2 p)
+{
+    float2 _125 = floor(p);
+    float2 _126 = frac(p);
+    float2 _130 = (_126 * _126) * (float2(3.0f, 3.0f) - (_126 * 2.0f));
+    return lerp(lerp(hash2(_125), hash2(_125 + float2(1.0f, 0.0f)), _130.x), lerp(hash2(_125 + float2(0.0f, 1.0f)), hash2(_125 + float2(1.0f, 1.0f)), _130.x), _130.y);
+}
+
+float fbm3(float2 p)
+{
+    float amp = 0.5f;
+    int k = 0;
+    float v = 0.0f;
+    float2 q = float2(0.0f, 0.0f);
+    uint2 loop_bound = uint2(4294967295u, 4294967295u);
+    q = p;
+    for (;; k++)
+    {
+        if (all(bool2(uint2(0u, 0u).x == loop_bound.x, uint2(0u, 0u).y == loop_bound.y)))
+        {
+            break;
+        }
+        loop_bound -= uint2(uint(loop_bound.y == 0u), 1u);
+        if (!(k < 3))
+        {
+            break;
+        }
+        v += (amp * vnoise(q));
+        q = (q * 2.0699999332427978515625f) + float2(13.69999980926513671875f, 7.30000019073486328125f);
+        amp *= 0.5f;
+    }
+    return v;
+}
+
+void frag_main()
+{
+    float spec = 0.0f;
+    float3 eyeEmissive = float3(0.0f, 0.0f, 0.0f);
+    float beam = 0.0f;
+    float3 pTex = float3(0.0f, 0.0f, 0.0f);
+    WMOut _730 = { gl_FragCoord, wp, normal, uv, lp };
+    float4 _786 = wTex.SampleLevel(wSamp, _730.uv, 0.0f);
+    if (_786.w < 0.25f)
+    {
+        discard;
+    }
+    float3 _791 = _786.xyz;
+    float3 _793 = normalize(_730.normal);
+    float3 _798 = _730.wp - u_1_m0.eye.xyz;
+    float _800 = max(length(_798), 0.00999999977648258209228515625f);
+    float3 _802 = _798 / float3(_800, _800, _800);
+    float _805 = clamp(-dot(_793, _802), 0.0f, 1.0f);
+    if (u_1_m0.p1.x > 0.5f)
+    {
+        float _814 = dot(u_1_m0.fwd.xyz, _802);
+        float _815 = smoothstep(0.933580458164215087890625f, 0.991444885730743408203125f, _814);
+        float _820 = _815 + ((0.300000011920928955078125f * (1.0f - _815)) * smoothstep(0.743144810199737548828125f, 0.933580458164215087890625f, _814));
+        float _822 = 1.0f - smoothstep(3.5f, 25.0f, _800);
+        beam = (((3.2000000476837158203125f * _820) * _822) * u_1_m0.p1.y) * (0.25f + (0.75f * max(-dot(_793, _802), 0.0f)));
+        spec = (((pow(max(_805, 0.001000000047497451305389404296875f), 16.0f) * 0.14000000059604644775390625f) * _820) * _822) * u_1_m0.p1.y;
+    }
+    beam += evalPartnerBeam(_730.wp, _793, 25.0f, 0.119999997317790985107421875f);
+    float _867 = exp((-0.12999999523162841796875f) * _800);
+    float _874 = clamp(((-dot(_793, _802)) + 0.3499999940395355224609375f) / 1.35000002384185791015625f, 0.07999999821186065673828125f, 1.0f);
+    float _878 = pow(max(1.0f - _805, 0.001000000047497451305389404296875f), 2.7999999523162841796875f) * 0.1599999964237213134765625f;
+    pTex = _791;
+    if (wu_1_m0.rotMisc.w > 0.5f)
+    {
+        float _905 = _730.lp.y * 2.2000000476837158203125f;
+        float _910 = smoothstep(0.579999983310699462890625f, 0.800000011920928955078125f, fbm3((_730.lp.xz * 7.5f) + float2(_905, _905))) * 0.550000011920928955078125f;
+        pTex = lerp(_791, float3(0.2800000011920928955078125f, 0.0199999995529651641845703125f, 0.0199999995529651641845703125f), float3(_910, _910, _910));
+        spec *= (1.0f + (clamp((_791.x - max(_791.y, _791.z)) * 2.5f, 0.0f, 1.0f) * 2.400000095367431640625f));
+        eyeEmissive = float3(1.35000002384185791015625f, 0.1599999964237213134765625f, 0.100000001490116119384765625f) * ((wu_1_m0.rotMisc.w < 1.5f) ? (step(0.319999992847442626953125f, _786.w) * step(_786.w, 0.7200000286102294921875f)) : 0.0f);
+    }
+    float _934 = (((0.0522500015795230865478515625f + ((u_1_m0.p1.x < 0.5f) ? (0.0949999988079071044921875f * (1.0f - smoothstep(1.2000000476837158203125f, 4.80000019073486328125f, _800))) : 0.0f)) * (1.0f + (0.180000007152557373046875f * _793.y))) + beam) + (((u_1_m0.p1.x > 0.5f) ? (((0.2599999904632568359375f + (0.319999992847442626953125f * _874)) + _878) * u_1_m0.p1.y) : ((0.14000000059604644775390625f * _874) + _878)) * (1.0f - smoothstep(0.64999997615814208984375f, 1.4500000476837158203125f, _800)));
+    float _947 = spec * _867;
+    _744 = float4((((pTex * ((float3(_934, _934, _934) + ((evalBreakerGlow(_730.wp, _793, false) + evalFloor1Emergency(_730.wp, _793, false)) + evalHospLights(_730.wp, _793, false))) * _867)) + float3(_947, _947, _947)) + (eyeEmissive * _867)) * ((u_1_m0.eye.w > 0.00999999977648258209228515625f) ? clamp(u_1_m0.eye.w, 0.5f, 1.89999997615814208984375f) : 1.0f), 1.0f);
+}
+
+SPIRV_Cross_Output main(SPIRV_Cross_Input stage_input)
+{
+    gl_FragCoord = stage_input.gl_FragCoord;
+    gl_FragCoord.w = 1.0 / gl_FragCoord.w;
+    wp = stage_input.wp;
+    normal = stage_input.normal;
+    uv = stage_input.uv;
+    lp = stage_input.lp;
+    frag_main();
+    SPIRV_Cross_Output stage_output;
+    stage_output._744 = _744;
+    return stage_output;
+}
+  vsS main]  struct U
+{
+    float4 eye;
+    float4 fwd;
+    float4 right;
+    float4 up;
+    float4 p0;
+    float4 p1;
+    float4 br[6];
+    float4 glows[6];
+    float4 secLights[4];
+    float4 p2Eye;
+    float4 p2Fwd;
+    float4 fxMeta;
+    float4 hospLights[8];
+};
+
+struct VIn
+{
+    float4 pos;
+    float4 normal;
+    float4 mf;
+};
+
+struct VOut
+{
+    float4 pos;
+    float3 wp;
+    float3 normal;
+    float mat;
+    float flag;
+    float2 uv;
+};
+
+struct SurfTex
+{
+    float3 tint;
+    float2 bump;
+    float specPow;
+    float specAmp;
+    float3 emissive;
+};
+
+struct WraithU
+{
+    float4 posScale;
+    float4 rotMisc;
+    row_major float4x4 bones[69];
+};
+
+struct WMIn
+{
+    float4 pos_u;
+    float4 nrm_v;
+    float4 joints;
+    float4 weights;
+};
+
+struct WMOut
+{
+    float4 pos;
+    float3 wp;
+    float3 normal;
+    float2 uv;
+    float3 lp;
+};
+
+struct ShroudIn
+{
+    float4 pos_uv;
+    float4 misc;
+};
+
+struct ShroudOut
+{
+    float4 pos;
+    float2 suv;
+    float2 dist_scare;
+};
+
+struct FXIn
+{
+    float4 pos_u;
+    float4 misc;
+};
+
+struct FXOut
+{
+    float4 pos;
+    float2 uv;
+    float4 info;
+};
+
+static const float3 ALBEDO[19] = { float3(0.300000011920928955078125f, 0.2599999904632568359375f, 0.20999999344348907470703125f), float3(0.62000000476837158203125f, 0.5f, 0.2599999904632568359375f), float3(0.4199999868869781494140625f, 0.4199999868869781494140625f, 0.4000000059604644775390625f), float3(0.36000001430511474609375f, 0.3400000035762786865234375f, 0.319999992847442626953125f), float3(0.300000011920928955078125f, 0.3400000035762786865234375f, 0.3300000131130218505859375f), float3(0.36000001430511474609375f, 0.25f, 0.1599999964237213134765625f), float3(0.300000011920928955078125f, 0.300000011920928955078125f, 0.2800000011920928955078125f), float3(0.2199999988079071044921875f, 0.23000000417232513427734375f, 0.23999999463558197021484375f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.14000000059604644775390625f, 0.12999999523162841796875f, 0.17000000178813934326171875f), float3(0.0199999995529651641845703125f, 0.0199999995529651641845703125f, 0.0199999995529651641845703125f), float3(0.85000002384185791015625f, 0.85000002384185791015625f, 0.85000002384185791015625f), float3(0.85000002384185791015625f, 0.85000002384185791015625f, 0.85000002384185791015625f), float3(0.2800000011920928955078125f, 0.980000019073486328125f, 0.439999997615814208984375f), float3(1.0f, 1.0f, 1.0f) };
+static const float MATABS[8] = { 1.0f, 1.25f, 0.699999988079071044921875f, 0.949999988079071044921875f, 1.0f, 1.0f, 1.0f, 1.0f };
+static const ShroudOut _741 = { float4(0.0f, 0.0f, 0.0f, 0.0f), float2(0.0f, 0.0f), float2(0.0f, 0.0f) };
+
+cbuffer u : register(b0)
+{
+    U u_1_m0 : packoffset(c0);
+};
+
+
+static float4 gl_Position;
+static float4 pos_uv;
+static float4 misc;
+static float2 suv;
+static float2 dist_scare;
+
+struct SPIRV_Cross_Input
+{
+    float4 pos_uv : TEXCOORD0;
+    float4 misc : TEXCOORD1;
+};
+
+struct SPIRV_Cross_Output
+{
+    float2 suv : TEXCOORD0;
+    float2 dist_scare : TEXCOORD1;
+    float4 gl_Position : SV_Position;
+};
+
+void vert_main()
+{
+    ShroudOut o = _741;
+    ShroudIn _723 = { pos_uv, misc };
+    float3 _748 = _723.pos_uv.xyz - u_1_m0.eye.xyz;
+    float _752 = dot(_748, u_1_m0.fwd.xyz);
+    o.pos = float4(dot(_748, u_1_m0.right.xyz) * ((2.0f * u_1_m0.p0.x) / u_1_m0.p0.y), dot(_748, u_1_m0.up.xyz) * ((2.0f * u_1_m0.p0.x) / u_1_m0.p0.z), (1.001317501068115234375f * _752) + (-0.05006587505340576171875f), _752);
+    o.suv = float2(_723.pos_uv.w, _723.misc.x);
+    o.dist_scare = float2(_723.misc.y, _723.misc.z);
+    gl_Position = o.pos;
+    suv = o.suv;
+    dist_scare = o.dist_scare;
+}
+
+SPIRV_Cross_Output main(SPIRV_Cross_Input stage_input)
+{
+    pos_uv = stage_input.pos_uv;
+    misc = stage_input.misc;
+    vert_main();
+    SPIRV_Cross_Output stage_output;
+    stage_output.gl_Position = gl_Position;
+    stage_output.suv = suv;
+    stage_output.dist_scare = dist_scare;
+    return stage_output;
+}
+ fsS main*  struct U
+{
+    float4 eye;
+    float4 fwd;
+    float4 right;
+    float4 up;
+    float4 p0;
+    float4 p1;
+    float4 br[6];
+    float4 glows[6];
+    float4 secLights[4];
+    float4 p2Eye;
+    float4 p2Fwd;
+    float4 fxMeta;
+    float4 hospLights[8];
+};
+
+struct VIn
+{
+    float4 pos;
+    float4 normal;
+    float4 mf;
+};
+
+struct VOut
+{
+    float4 pos;
+    float3 wp;
+    float3 normal;
+    float mat;
+    float flag;
+    float2 uv;
+};
+
+struct SurfTex
+{
+    float3 tint;
+    float2 bump;
+    float specPow;
+    float specAmp;
+    float3 emissive;
+};
+
+struct WraithU
+{
+    float4 posScale;
+    float4 rotMisc;
+    row_major float4x4 bones[69];
+};
+
+struct WMIn
+{
+    float4 pos_u;
+    float4 nrm_v;
+    float4 joints;
+    float4 weights;
+};
+
+struct WMOut
+{
+    float4 pos;
+    float3 wp;
+    float3 normal;
+    float2 uv;
+    float3 lp;
+};
+
+struct ShroudIn
+{
+    float4 pos_uv;
+    float4 misc;
+};
+
+struct ShroudOut
+{
+    float4 pos;
+    float2 suv;
+    float2 dist_scare;
+};
+
+struct FXIn
+{
+    float4 pos_u;
+    float4 misc;
+};
+
+struct FXOut
+{
+    float4 pos;
+    float2 uv;
+    float4 info;
+};
+
+static const float3 ALBEDO[19] = { float3(0.300000011920928955078125f, 0.2599999904632568359375f, 0.20999999344348907470703125f), float3(0.62000000476837158203125f, 0.5f, 0.2599999904632568359375f), float3(0.4199999868869781494140625f, 0.4199999868869781494140625f, 0.4000000059604644775390625f), float3(0.36000001430511474609375f, 0.3400000035762786865234375f, 0.319999992847442626953125f), float3(0.300000011920928955078125f, 0.3400000035762786865234375f, 0.3300000131130218505859375f), float3(0.36000001430511474609375f, 0.25f, 0.1599999964237213134765625f), float3(0.300000011920928955078125f, 0.300000011920928955078125f, 0.2800000011920928955078125f), float3(0.2199999988079071044921875f, 0.23000000417232513427734375f, 0.23999999463558197021484375f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.14000000059604644775390625f, 0.12999999523162841796875f, 0.17000000178813934326171875f), float3(0.0199999995529651641845703125f, 0.0199999995529651641845703125f, 0.0199999995529651641845703125f), float3(0.85000002384185791015625f, 0.85000002384185791015625f, 0.85000002384185791015625f), float3(0.85000002384185791015625f, 0.85000002384185791015625f, 0.85000002384185791015625f), float3(0.2800000011920928955078125f, 0.980000019073486328125f, 0.439999997615814208984375f), float3(1.0f, 1.0f, 1.0f) };
+static const float MATABS[8] = { 1.0f, 1.25f, 0.699999988079071044921875f, 0.949999988079071044921875f, 1.0f, 1.0f, 1.0f, 1.0f };
+
+cbuffer u : register(b0)
+{
+    U u_1_m0 : packoffset(c0);
+};
+
+
+static float4 gl_FragCoord;
+static float2 suv;
+static float2 dist_scare;
+static float4 _732;
+
+struct SPIRV_Cross_Input
+{
+    float2 suv : TEXCOORD0;
+    float2 dist_scare : TEXCOORD1;
+    float4 gl_FragCoord : SV_Position;
+};
+
+struct SPIRV_Cross_Output
+{
+    float4 _732 : SV_Target0;
+};
+
+void frag_main()
+{
+    ShroudOut _723 = { gl_FragCoord, suv, dist_scare };
+    float _788 = _723.suv.x * 1.14999997615814208984375f;
+    float _792 = (_723.suv.y + 0.1500000059604644775390625f) * 1.10000002384185791015625f;
+    _732 = float4(0.00999999977648258209228515625f, 0.008000000379979610443115234375f, 0.01400000043213367462158203125f, clamp(((((1.0f - smoothstep(0.2800000011920928955078125f, 0.980000019073486328125f, sqrt((_788 * _788) + (_792 * _792)))) * (1.0f - smoothstep(0.2800000011920928955078125f, 0.7200000286102294921875f, _723.suv.y))) * (0.62000000476837158203125f + (0.37999999523162841796875f * (0.5f + ((0.5f * sin(((_723.suv.x * 5.19999980926513671875f) + (u_1_m0.p0.w * 2.099999904632568359375f)) + sin((_723.suv.y * 4.0f) - (u_1_m0.p0.w * 1.60000002384185791015625f)))) * cos(((_723.suv.y * 6.5f) - (u_1_m0.p0.w * 3.099999904632568359375f)) + cos((_723.suv.x * 4.80000019073486328125f) + (u_1_m0.p0.w * 1.2999999523162841796875f)))))))) * lerp(0.920000016689300537109375f, 0.4799999892711639404296875f, smoothstep(9.0f, 2.7999999523162841796875f, _723.dist_scare.x))) * (1.0f - clamp(_723.dist_scare.y, 0.0f, 1.0f)), 0.0f, 0.939999997615814208984375f));
+}
+
+SPIRV_Cross_Output main(SPIRV_Cross_Input stage_input)
+{
+    gl_FragCoord = stage_input.gl_FragCoord;
+    gl_FragCoord.w = 1.0 / gl_FragCoord.w;
+    suv = stage_input.suv;
+    dist_scare = stage_input.dist_scare;
+    frag_main();
+    SPIRV_Cross_Output stage_output;
+    stage_output._732 = _732;
+    return stage_output;
+}
+  vsFX main@  struct U
+{
+    float4 eye;
+    float4 fwd;
+    float4 right;
+    float4 up;
+    float4 p0;
+    float4 p1;
+    float4 br[6];
+    float4 glows[6];
+    float4 secLights[4];
+    float4 p2Eye;
+    float4 p2Fwd;
+    float4 fxMeta;
+    float4 hospLights[8];
+};
+
+struct VIn
+{
+    float4 pos;
+    float4 normal;
+    float4 mf;
+};
+
+struct VOut
+{
+    float4 pos;
+    float3 wp;
+    float3 normal;
+    float mat;
+    float flag;
+    float2 uv;
+};
+
+struct SurfTex
+{
+    float3 tint;
+    float2 bump;
+    float specPow;
+    float specAmp;
+    float3 emissive;
+};
+
+struct WraithU
+{
+    float4 posScale;
+    float4 rotMisc;
+    row_major float4x4 bones[69];
+};
+
+struct WMIn
+{
+    float4 pos_u;
+    float4 nrm_v;
+    float4 joints;
+    float4 weights;
+};
+
+struct WMOut
+{
+    float4 pos;
+    float3 wp;
+    float3 normal;
+    float2 uv;
+    float3 lp;
+};
+
+struct ShroudIn
+{
+    float4 pos_uv;
+    float4 misc;
+};
+
+struct ShroudOut
+{
+    float4 pos;
+    float2 suv;
+    float2 dist_scare;
+};
+
+struct FXIn
+{
+    float4 pos_u;
+    float4 misc;
+};
+
+struct FXOut
+{
+    float4 pos;
+    float2 uv;
+    float4 info;
+};
+
+static const float3 ALBEDO[19] = { float3(0.300000011920928955078125f, 0.2599999904632568359375f, 0.20999999344348907470703125f), float3(0.62000000476837158203125f, 0.5f, 0.2599999904632568359375f), float3(0.4199999868869781494140625f, 0.4199999868869781494140625f, 0.4000000059604644775390625f), float3(0.36000001430511474609375f, 0.3400000035762786865234375f, 0.319999992847442626953125f), float3(0.300000011920928955078125f, 0.3400000035762786865234375f, 0.3300000131130218505859375f), float3(0.36000001430511474609375f, 0.25f, 0.1599999964237213134765625f), float3(0.300000011920928955078125f, 0.300000011920928955078125f, 0.2800000011920928955078125f), float3(0.2199999988079071044921875f, 0.23000000417232513427734375f, 0.23999999463558197021484375f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.14000000059604644775390625f, 0.12999999523162841796875f, 0.17000000178813934326171875f), float3(0.0199999995529651641845703125f, 0.0199999995529651641845703125f, 0.0199999995529651641845703125f), float3(0.85000002384185791015625f, 0.85000002384185791015625f, 0.85000002384185791015625f), float3(0.85000002384185791015625f, 0.85000002384185791015625f, 0.85000002384185791015625f), float3(0.2800000011920928955078125f, 0.980000019073486328125f, 0.439999997615814208984375f), float3(1.0f, 1.0f, 1.0f) };
+static const float MATABS[8] = { 1.0f, 1.25f, 0.699999988079071044921875f, 0.949999988079071044921875f, 1.0f, 1.0f, 1.0f, 1.0f };
+static const FXOut _741 = { float4(0.0f, 0.0f, 0.0f, 0.0f), float2(0.0f, 0.0f), float4(0.0f, 0.0f, 0.0f, 0.0f) };
+
+cbuffer u : register(b0)
+{
+    U u_1_m0 : packoffset(c0);
+};
+
+
+static float4 gl_Position;
+static float4 pos_u;
+static float4 misc;
+static float2 uv;
+static float4 info;
+
+struct SPIRV_Cross_Input
+{
+    float4 pos_u : TEXCOORD0;
+    float4 misc : TEXCOORD1;
+};
+
+struct SPIRV_Cross_Output
+{
+    float2 uv : TEXCOORD0;
+    float4 info : TEXCOORD1;
+    float4 gl_Position : SV_Position;
+};
+
+void vert_main()
+{
+    FXOut o = _741;
+    FXIn _723 = { pos_u, misc };
+    float3 _748 = _723.pos_u.xyz - u_1_m0.eye.xyz;
+    float _752 = dot(_748, u_1_m0.fwd.xyz);
+    o.pos = float4(dot(_748, u_1_m0.right.xyz) * ((2.0f * u_1_m0.p0.x) / u_1_m0.p0.y), dot(_748, u_1_m0.up.xyz) * ((2.0f * u_1_m0.p0.x) / u_1_m0.p0.z), (1.001317501068115234375f * _752) + (-0.05006587505340576171875f), _752);
+    o.uv = float2(_723.pos_u.w, _723.misc.x);
+    o.info = float4(_723.misc.y, _723.misc.z, length(_748), _723.misc.w);
+    gl_Position = o.pos;
+    uv = o.uv;
+    info = o.info;
+}
+
+SPIRV_Cross_Output main(SPIRV_Cross_Input stage_input)
+{
+    pos_u = stage_input.pos_u;
+    misc = stage_input.misc;
+    vert_main();
+    SPIRV_Cross_Output stage_output;
+    stage_output.gl_Position = gl_Position;
+    stage_output.uv = uv;
+    stage_output.info = info;
+    return stage_output;
+}
+ fsFX mainê  struct U
+{
+    float4 eye;
+    float4 fwd;
+    float4 right;
+    float4 up;
+    float4 p0;
+    float4 p1;
+    float4 br[6];
+    float4 glows[6];
+    float4 secLights[4];
+    float4 p2Eye;
+    float4 p2Fwd;
+    float4 fxMeta;
+    float4 hospLights[8];
+};
+
+struct VIn
+{
+    float4 pos;
+    float4 normal;
+    float4 mf;
+};
+
+struct VOut
+{
+    float4 pos;
+    float3 wp;
+    float3 normal;
+    float mat;
+    float flag;
+    float2 uv;
+};
+
+struct SurfTex
+{
+    float3 tint;
+    float2 bump;
+    float specPow;
+    float specAmp;
+    float3 emissive;
+};
+
+struct WraithU
+{
+    float4 posScale;
+    float4 rotMisc;
+    row_major float4x4 bones[69];
+};
+
+struct WMIn
+{
+    float4 pos_u;
+    float4 nrm_v;
+    float4 joints;
+    float4 weights;
+};
+
+struct WMOut
+{
+    float4 pos;
+    float3 wp;
+    float3 normal;
+    float2 uv;
+    float3 lp;
+};
+
+struct ShroudIn
+{
+    float4 pos_uv;
+    float4 misc;
+};
+
+struct ShroudOut
+{
+    float4 pos;
+    float2 suv;
+    float2 dist_scare;
+};
+
+struct FXIn
+{
+    float4 pos_u;
+    float4 misc;
+};
+
+struct FXOut
+{
+    float4 pos;
+    float2 uv;
+    float4 info;
+};
+
+static const float3 ALBEDO[19] = { float3(0.300000011920928955078125f, 0.2599999904632568359375f, 0.20999999344348907470703125f), float3(0.62000000476837158203125f, 0.5f, 0.2599999904632568359375f), float3(0.4199999868869781494140625f, 0.4199999868869781494140625f, 0.4000000059604644775390625f), float3(0.36000001430511474609375f, 0.3400000035762786865234375f, 0.319999992847442626953125f), float3(0.300000011920928955078125f, 0.3400000035762786865234375f, 0.3300000131130218505859375f), float3(0.36000001430511474609375f, 0.25f, 0.1599999964237213134765625f), float3(0.300000011920928955078125f, 0.300000011920928955078125f, 0.2800000011920928955078125f), float3(0.2199999988079071044921875f, 0.23000000417232513427734375f, 0.23999999463558197021484375f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.00999999977648258209228515625f, 0.00999999977648258209228515625f, 0.00999999977648258209228515625f), float3(0.14000000059604644775390625f, 0.12999999523162841796875f, 0.17000000178813934326171875f), float3(0.0199999995529651641845703125f, 0.0199999995529651641845703125f, 0.0199999995529651641845703125f), float3(0.85000002384185791015625f, 0.85000002384185791015625f, 0.85000002384185791015625f), float3(0.85000002384185791015625f, 0.85000002384185791015625f, 0.85000002384185791015625f), float3(0.2800000011920928955078125f, 0.980000019073486328125f, 0.439999997615814208984375f), float3(1.0f, 1.0f, 1.0f) };
+static const float MATABS[8] = { 1.0f, 1.25f, 0.699999988079071044921875f, 0.949999988079071044921875f, 1.0f, 1.0f, 1.0f, 1.0f };
+
+cbuffer u : register(b0)
+{
+    U u_1_m0 : packoffset(c0);
+};
+
+
+static float4 gl_FragCoord;
+static float2 uv;
+static float4 info;
+static float4 _732;
+
+struct SPIRV_Cross_Input
+{
+    float2 uv : TEXCOORD0;
+    float4 info : TEXCOORD1;
+    float4 gl_FragCoord : SV_Position;
+};
+
+struct SPIRV_Cross_Output
+{
+    float4 _732 : SV_Target0;
+};
+
+void frag_main()
+{
+    FXOut _723 = { gl_FragCoord, uv, info };
+    int _766 = int(clamp(round(_723.info.x), -2147483648.0f, 2147483520.0f));
+    float _779 = (u_1_m0.eye.w > 0.00999999977648258209228515625f) ? clamp(u_1_m0.eye.w, 0.5f, 1.89999997615814208984375f) : 1.0f;
+    float _781 = exp((-0.093599997460842132568359375f) * _723.info.z);
+    if (_766 == 0)
+    {
+        _732 = float4(float3(0.949999988079071044921875f, 0.930000007152557373046875f, 0.819999992847442626953125f) * _779, ((((pow(max(0.0f, 1.0f - abs(_723.uv.x)), 2.099999904632568359375f) * smoothstep(0.00999999977648258209228515625f, 0.10999999940395355224609375f, _723.uv.y)) * (1.0f - smoothstep(0.23999999463558197021484375f, 1.0f, _723.uv.y))) * _723.info.y) * (0.920000016689300537109375f + (0.07999999821186065673828125f * sin(((_723.uv.y * 8.0f) - (u_1_m0.p0.w * 1.10000002384185791015625f)) + _723.info.w)))) * _781);
+        return;
+    }
+    if (_766 == 2)
+    {
+        float _821 = dot(_723.uv, _723.uv);
+        if (_821 > 1.0f)
+        {
+            discard;
+        }
+        _732 = float4(lerp(float3(0.680000007152557373046875f, 0.839999973773956298828125f, 0.959999978542327880859375f), float3(0.920000016689300537109375f, 0.9700000286102294921875f, 1.0f), float3(_723.info.www)) * _779, (exp((-_821) * lerp(2.2000000476837158203125f, 3.599999904632568359375f, _723.info.w)) * _723.info.y) * _781);
+        return;
+    }
+    float _837 = dot(_723.uv, _723.uv);
+    if (_837 > 1.0f)
+    {
+        discard;
+    }
+    bool _855 = _766 == 3;
+    bool3 _858 = bool3(_855, _855, _855);
+    _732 = float4(float3(_858.x ? float3(0.319999992847442626953125f, 0.980000019073486328125f, 0.5f).x : float3(0.959999978542327880859375f, 0.930000007152557373046875f, 0.800000011920928955078125f).x, _858.y ? float3(0.319999992847442626953125f, 0.980000019073486328125f, 0.5f).y : float3(0.959999978542327880859375f, 0.930000007152557373046875f, 0.800000011920928955078125f).y, _858.z ? float3(0.319999992847442626953125f, 0.980000019073486328125f, 0.5f).z : float3(0.959999978542327880859375f, 0.930000007152557373046875f, 0.800000011920928955078125f).z) * _779, ((exp((-_837) * 3.0f) * _723.info.y) * (0.7200000286102294921875f + (0.2800000011920928955078125f * sin((u_1_m0.p0.w * 3.099999904632568359375f) + (_723.info.w * 17.299999237060546875f))))) * _781);
+}
+
+SPIRV_Cross_Output main(SPIRV_Cross_Input stage_input)
+{
+    gl_FragCoord = stage_input.gl_FragCoord;
+    gl_FragCoord.w = 1.0 / gl_FragCoord.w;
+    uv = stage_input.uv;
+    info = stage_input.info;
+    frag_main();
+    SPIRV_Cross_Output stage_output;
+    stage_output._732 = _732;
+    return stage_output;
+}
+ 	   	                                                                                    `                       #˙®Yû$ì˚ÇÒ€ªú ÍHSLT      U    eye                 ˇˇˇˇ fwd                ˇˇˇˇ right                 ˇˇˇˇ up0                ˇˇˇˇ p0@                ˇˇˇˇ p1P                ˇˇˇˇ br`             ˇˇˇˇ glows¿             ˇˇˇˇ	 secLights             ˇˇˇˇ p2Eye`               ˇˇˇˇ p2Fwdp               ˇˇˇˇ fxMetaÄ               ˇˇˇˇ
+ hospLightsê            ˇˇˇˇ u_block                           u       
+ pTexAlbedo ˇˇˇˇ
+ pTexNormal ˇˇˇˇ	 pTexRough ˇˇˇˇ medTexAlbedo ˇˇˇˇ pSamp   ˇˇˇˇ
+  vs vs fsO fsO fsE fsE  vsM vsM fsM fsM fsP fsP  vsS vsS fsS fsS  vsFX vsFX fsFX fsFXPã #      Ω                GLSL.std.450                   ı
+  vs  ‰
+  Á
+  È
+  Î
+  Ì
+  Ô
+  
+  Ú
+  Û
+       N  fsO >  @  C  E  H  J  M       ¿  fsE ≥  µ  ∑  π  ª  Ω  ø        ?  vsM 2  4  6  8  :  ;  <  =  >   
+      fsM       	       
+    ∞  fsP •  ß  ©  ´  ≠  Ø   	     s  vsS l  n  p  q  r       π  fsS ≤  ¥  ∂  ∏   
+       vsFX               	    Q  fsFX    J  L  N  P    N       ¿              ∞       π       Q     G           G           G  
+         H         #       H        #      H        #       H        #   0   H        #   @   H        #   P   H        #   `   H        #   ¿   H        #      H     	   #   `  H     
+   #   p  H        #   Ä  H        #   ê  G           G           H         #       H        #      H        #       H         #       H        #      H        #       H        #   ,   H        #   0   H        #   8   H         #       H        #      H        #      H        #      H        #       G        @   H         #       H        #      H        #       H           H              H         #       H        #      H        #       H        #   0   H         #       H        #      H        #       H        #   0   H        #   @   H         #       H        #      H          #       H         #      H         #      H  !       #       H  !      #      H  "       #       H  "      #      H  "      #       G  P   "       G  P   !       G  Q      H  Q       #       G  S   "       G  S   !      G  U   "       G  U   !      G  V   "       G  V   !      G  W   "       G  W   !      G  Y   "       G  Y   !      G  Z   "      G  Z   !       G  [      H  [       #       G  ]   "      G  ]   !      G  ^   "      G  ^   !      G  ‰
+         G  Á
+        G  È
+        G  Î
+         G  Ì
+         G  Ô
+        G  
+        G  Ú
+        G  Û
+        G  >        G  @         G  C        G  E        G  H        G  J        G  M         G  ≥        G  µ         G  ∑        G  π        G  ª        G  Ω        G  ø         G  2         G  4        G  6        G  8        G  :         G  ;         G  <        G  =        G  >        G          G           G          G  	        G          G           G  •        G  ß         G  ©        G  ´        G  ≠        G  Ø         G  l         G  n        G  p         G  q         G  r        G  ≤        G  ¥         G  ∂        G  ∏         G           G          G           G           G          G  J        G  L         G  N        G  P                                               +                      +     	              	   +             
+                                                  
+    	                                             +                                                                                                                                 +        E                                                                                             !           "            +     #   öôô>+     $   ∏Ö>+     %   =
+W>,     &   #   $   %   +     '   R∏?+     (      ?,     )   '   (   $   +     *   =
+◊>+     +   ÕÃÃ>,     ,   *   *   +   +     -   ÏQ∏>+     .   {Æ>+     /   
+◊£>,     0   -   .   /   +     1   √ı®>,     2   #   .   1   +     3     Ä>+     4   
+◊#>,     5   -   3   4   +     6   )\è>,     7   #   #   6   +     8   ÆGa>+     9   Ök>+     :   è¬u>,     ;   8   9   :   +     <   
+◊#<,     =   <   <   <   +     >   )\>+     ?   ∏>+     @   {.>,     A   >   ?   @   +     B   
+◊£<,     C   B   B   B   +     D   öôY?,     E   D   D   D   +     F   H·z?+     G   ÆG·>,     H   6   F   G   +     I     Ä?,     J   I   I   I   ,     K   &   )   ,   0   2   5   7   ;   =   =   =   =   =   A   C   E   E   H   J   +     L     †?+     M   333?+     N   33s?,     O   I   L   M   N   I   I   I   I     Q         R      Q   ;  R   P         T          ;  T   S       ;  T   U       ;  T   V          X          ;  X   W       ;  T   Y         [         \      [   ;  \   Z      ;  T   ]       ;  X   ^       !  b         +     c   9÷OA+     d   åÓ*G!  n         +     o   33˛B+     p   öŸõC,     q   o   p   +     z      @+     {     @@,     |   {   {   +     }       ,     ~   I   }   ,        }   I   ,     Ä   I   I   +     ò       +     ô      +     ö   ·z@+     õ   33[A+     ú   öôÈ@,     ù   õ   ú   +     û         †            £         .     §      ¶           ¨            ≠      ¨     Æ         +     Ø       ,  ¨   ∞   Ø   Ø   +     ±      +     ≤   ˇˇˇˇ,  ¨   ≥   ≤   ≤   !  ‘            +     Ÿ      Ä+     ⁄   ˇˇˇˇ! 	 Î                           Ï         ,     Û   I   I   I   ,     Ù   }   }   +     ı     ÄA,     ˆ   }   }   }   +     ˜   fff@+     ¯   öôô?+     ˘   B`e<+     ˙   ÆGa=+     ˚   ff&?+     ¸   fff?+     ˝   ffF@+     ˛   ÏQ8?+     ˇ   \èB?+        q=J?,       ˛   ˇ      +       
+◊£=+       ◊£p?+       ∏Ö?+       √ıà?+       Æá?+         åB+       è¬ı>+     	  ·z?+     
+  öô?,         	  
+  +       ÏQ∏=+       {n?+       R∏û>,       :   6     +         ¿?*       +          @+       ÕÃÃ?+       ÖÎ>+         †@+       33≥>+       ÕÃ?+       ff@+       Ök?+       )\=+       è¬ı<,       *       +       ∏?+       
+◊#?,         	    +          ∞A+     !  ÕÃÃ=+     "    (B+     #  è¬u=+     $  \èB@+     %  ◊£0@+     &  X9¥<+     '  fföA+     (  33£@+     )  ÆG·=,     *  (   (   +     +  33ì?+     ,  ÕÃÃ<+     -  öôô=,     .  ¯   D   +     /  ÕÃL=+     0  
+◊#=+     1  ffÊ>+     2  ÆG?+     3  33≥?+     4  öôŸ?+     5    ‡A+     6  )\/@+     7  Æá>+     8    ™B+     9  ÆGÅ?+     :  ÆGa?,     ;    9  :  ,     <  	    *   ,     =  *   -   6   +     >    ¿@+     ?    ¿A+     @  öô>+     A  ÏQx?+     B  )\è=,     C  ˚   ˚   +     D  oÉ<+     E  33É@+     F  è¬u?+     G  )\?+     H  ÖÎQ?+     I  )\O?,     J  2  I  H  +     K    0B+     L    `@+     M    ê@+     N  öô@+     O  ff∂@,     P  N  O  +     Q  {.?,     R  .     ,  +     S    êB+     T    0A+     U  öôQA+     V  –…@+     W  ffÊ?,     X    F   I   +     Y    ‹B+     Z    ∞@,     [  Z  Z  ,     \  I   I   +     ]  ff¶@+     ^  öôπ?+     _  öôô@+     `  33@,     a  (  (  +     b  ffÜ@+     c  ÏQ8>+     d  è¬ı=+     e  ˆ(\?,     f    >   ?   ,     g    ˙   /  +     h  \è¬>+     i    ¿B+     j    @?,     k  j  j  +     l     +     m  ºtì<+     n  ÕÃl@+     o    ñB+     p    êA,     q  "  p  +     r  öôA,     s  b  r  +     t  ÕÃÏ?,     u    (   G   +     v  ÕÃL?+     w    B+     x  ÕÃº@+     y    8B+     z  √ı(?+     {  
+◊É?+     |  =
+?,     }  (     |  ,     ~  }   }   +       ñC=+     Ä    @B+     Å  §p›?+     Ç    ∏A,     É  T  Ç  +     Ñ  33s@,     Ö      +     Ü  ÕÃL>,     á  Q  	  +   ,     à  z  z    +     â  è¬u<+     ä  =
+w?+     ã  ˆ(|?+     å     B+     ç  33„@,     é  ç  ç  +     è  q=
+?+     ê    B+     ë  =
+W?,     í    '   G  +     ì  33A,     î  ì  ì  +     ï     +     ñ    `A+     ó  R∏@+     ò  §p=?,     ô  ò  v  I  +     ö  ÖÎ?,     õ    è  ö  +     ú  )\è?+     ù  ◊£∞?+     û  ÕÃ¨?+     ü  ÕÃ@,     †  Q  )    ,     °  ë  z  !  ,     ¢  +   1  (   +     £     B+     §  ÏQ@+     •  ·z@,     ¶  /   +     +     ß    –A+     ®  ÕÃ@+     ©     +     ™     +     ´    @+     ¨  ff∆@,     ≠  ë  e  :  +     Æ  H·:?,     Ø  Q  Æ  ˇ   +     ∞     A+     ±    4B,     ≤  Q  è  *   +     ≥  §pΩ?+     ¥  ◊£?+     µ  öô	@+     ∂  ÆG@+     ∑     +     ∏     ,     π  v  ë  :  +     ∫  „ÀB,     ª  F   ˛   !  ,     º  c  4   >   ,     Ω  p  ?  +     æ    Ä@+     ø     A,     ¿  ø  ñ  ,     ¡  H  >   d  +     ¬    `B+     √    @A,     ƒ  4   '   2  ,     ≈    F  I   +     ∆    ÄB,     «  !  G   è  +     »    A,     …  »  5  ,        :  $     ,     À  G  
+  ˚   ,     Ã  √  p  ,     Õ  F  ˇ   :   ,     Œ  G  G   c  +     œ    XB,     –  I   ¸     ,     —  ˇ   H  e  ,     “  c  '   Q  +     ”     ,     ‘  2  4   d  ,     ’  Q  ˛   ˇ   +     ÷    A+     ◊    hB+     ÿ  	   ,     Ÿ  ¸     F  ,     ⁄  >   e  F   ,     €  d  ˚   D   +     ‹  
+   ,     ›  :   F  G   ,     ﬁ  d  >   >   ,     ﬂ  8   N   *   +     ‡     ,     ·  c    F   ,     ‚  >   H    +     „     ,     ‰  ˇ   ¸   F   +     Â    B,     Ê    >   c  +     Á     ,     Ë    N   A  ,     È  N   4   c  ,     Í  D   d  >   +     Î     +     Ï  ˆ(‹>,     Ì  ˇ     Ï  ,     Ó  ê  Ä  +     Ô  ∏Ö=+         ‡@,     Ò    T  +     Ú  ÖÎ—>,     Û  2  	    ,     Ù  ë  è  G   +     ı    B+     ˆ    4C,     ˜  ?  p  +     ¯    \B+     ˘  \èB>,     ˙  >   4   ˘  ,     ˚    Q  ˛   +     ¸    C,     ˝  c  ˘  8   ,     ˛  ò  @  ?   ,     ˇ  N     2  +        ·zî>,          /   .   ,       Q    h  ,       !  !  !  ,         ˛   !  +          +         †A           .     	  .                  .                  .       .       .       .       .       .       .       .       .     !  .     #  .     %  .     '  .     )  .     +  .     -  .     0  .     4  +     8     +     :        Õ           Œ          ”     +     ,     œ+     -  ˇˇˇN+     ¥     !  		              +     	  ff&@+     	  oÉ:+     	  33”?+     	    òA+     	  ff÷@,     	  ú  e  (   +     	  ÕÃÃ@+     	  ff∆?,     	  $   ù  G  +     	  ffÊ@+     	  öôâ@+     	  33≥æ,     	  +  3   >      2	        +     Ü	        √	        !  
+                 +     
+  !ˇn?+     
+  Uœ}?+     
+  Ω>>?+     	
+  	   +     
+     +     *
+  
+   +     M
+    XA,     N
+  ¸   A       g
+     
+   +     j
+     +     ô
+  
+◊£;)     ö
+  +     õ
+  ffV@+     ú
+     ø,     ù
+  >  >  +     û
+    ËA+     ü
+  öôæ,     †
+  2  e  ò  .     ¢
+  .     §
+     Â
+        ;  Â
+  ‰
+     ;  Â
+  Á
+     ;  Â
+  È
+        Ï
+        ;  Ï
+  Î
+        Ó
+        ;  Ó
+  Ì
+     ;  Ó
+  Ô
+        Ò
+        ;  Ò
+  
+     ;  Ò
+  Ú
+        Ù
+        ;  Ù
+  Û
+     !  ˆ
+     +     ¯
+  ,+Ä?+     ˘
+  ‡MΩ   ˚
+        .     ¸
+             ;  Â
+  >        A        ;  A  @     ;  A  C        F        ;  F  E     ;  F  H        K        ;  K  J     ;  Ï
+  M     +     U    A,     V  }   I   }   ,     W  I   }   }   +     X    »A+     Y  ÕÃL@+     Z    B,     [  v    2  +     \  §p}?,     ]    \    +     ^  ñCã=+     _  ºtì=+     `  ≈ ∞=+     a  9¥»=,     b  _  `  a  +     c    –@+     d  333@,     e      :  +     f  33Û?.     h  .     j  .     m  .     q  .     s  .     u  .     w  .     y  .     {  .     ~  .     Ä  .     Ç  .     Ñ  .     Ü  .     à  .     ä  .     å  .     é  .     ê  .     í  .     î  .     ñ  .     ò  .     ú  .     û  .     †  .     ¢    …           )           ï        +     ó     ;  Â
+  ≥     ;  A  µ     ;  A  ∑     ;  F  π     ;  F  ª     ;  K  Ω     ;  Ï
+  ø     +     ¬    fC+     √    pB,     ƒ  å  ¬  √  +     ≈    C,     ∆  ¬     ñ  +     «    kC,     »  ÷  «    ,     …  ˆ  5    +           +     À    \C+     Ã    RC+     Õ    >C,     Œ  À  Ã  Õ  .     —  ;  Â
+  2     ;  Â
+  4     ;  Â
+  6     ;  Â
+  8     ;  Ï
+  :     ;  Ó
+  ;     ;  Ó
+  <     ;  Ù
+  =     ;  Ó
+  >        A        ,     C  (   (   (   (   ,     D  }   }   }   }   +     E    àB,     F  E  E  E  E     H        .     I    T        +     U  ˇˇO,     V  U  U  U  U     Z           \        +     ]  D   ;  Â
+       ;  A       ;  A       ;  K  	     ;  A       ;  Ï
+       +       =
+ó?+       É¿J=+       ∏æ,       :  D   ë  +       B`Â<,       &  &    +       áô>+       ¢E?+       ’xÈ=,             ,       F  I   {  .     !  ;  Â
+  •     ;  A  ß     ;  A  ©     ;  K  ´     ;  A  ≠     ;  Ï
+  Ø     +     µ  \è¬=+     ∂  V=,     ∑  6   B   B   ,     ∏  û  4   !  .     º  ;  Â
+  l     ;  Â
+  n     ;  Ï
+  p     ;  Ù
+  q     ;  Ù
+  r        v         .      w  ;  Â
+  ≤     ;  K  ¥     ;  K  ∂     ;  Ï
+  ∏     +     ª  ff¶?+     º  ÕÃå?+     Ω  o<;  Â
+       ;  Â
+       ;  Ï
+       ;  Ù
+       ;  Ï
+               "   .  "     ;  Â
+  J     ;  K  L     ;  Â
+  N     ;  Ï
+  P     +     S  [±øΩ,     T  N     H  ,     U  Q  ë  F  ,     V    A  I   +     W  ffäA,     X  F    v  ,     Y  /   F   (   6     a       b   7     `   ¯  _   ˘  e   ¯  e   Ö     f   `   c        g         f   Ö     h   g   d        i         h   É     j   h   i   ˛  j   8  6     m       n   7     l   ¯  k   ˘  r   ¯  r   î     s   l   q        t         s   Ö     u   t   d        v      
+   u   ˛  v   8  6     y       n   7     x   ¯  w   ˘  Å   ¯  Å        Ç         x        É      
+   x   Ö     Ñ   É   É   é     Ö   É   z   É     Ü   |   Ö   Ö     á   Ñ   Ü   9     à   m   Ç   Å     â   Ç   ~   9     ä   m   â   Å     ã   Ç      9     å   m   ã   Å     ç   Ç   Ä   9     é   m   ç   Q     è   á            ê      .   à   ä   è   Q     ë   á            í      .   å   é   ë   Q     ì   á           î      .   ê   í   ì   ˛  î   8  6     ó       n   7     ñ   ¯  ï   ;  †   °      (   ;  ¶   •      ò   ;  †   ü      }   ;  £   ¢      §   ;  ≠   ¥      ≥   ˘  ß   ¯  ß   >  ¢   ñ   ˘  ®   ¯  ®   ˆ  ©   ´       ˘  µ   ¯  µ   =  ¨   ∂   ¥   ™  Æ   ∑   ∞   ∂   õ     ∏   ∑   ˜  π       ˙  ∏   ©   π   ¯  π   Q     ∫   ∂      ™     ª   ∫   Ø   ©     º   ª   ±   Ø   P  ¨   Ω   º   ±   Ç  ¨   æ   ∂   Ω   >  ¥   æ   ˘  ™   ¯  ™   =     ø   •   ±     ¿   ø   ô   ˜  ¡       ˙  ¿   ¡   ¬   ¯  ¬   ˘  ©   ¯  ¡   ˘  √   ¯  √   =     ≈   ü   =     ∆   °   =     «   ¢   9     »   y   «   Ö     …   ∆   »   Å         ≈   …   >  ü       =     À   ¢   é     Ã   À   ö   Å     Õ   Ã   ù   >  ¢   Õ   =     Œ   °   Ö     œ   Œ   (   >  °   œ   ˘  ƒ   ¯  ƒ   ˘  ´   ¯  ´   =     –   •   Ä     —   –   û   >  •   —   ˘  ®   ¯  ©   =     “   ü   ˛  “   8  6     ”       ‘   7     ’   7     ÷   ¯  ◊   ™     ÿ   ÷   ò   ™     €   ’   Ÿ   ™     ‹   ÷   ⁄   ß     ›   €   ‹   ¶     ﬁ   ÿ   ›   ©     ﬂ   ﬁ   û   ÷   á     ‡   ’   ﬂ   Ñ     ·   ‡   ﬂ   Ç     ‚   ’   ·   ˛  ‚   8  6     Í       Î   7     ‰   7     Â   7     Ê   7     Á   7     Ë   7     È   ¯  „   ;    3     4  ;    /     0  ;    *     +  ;    $     %  ;           ;           ;           ;  £   
+       ;    2     Ì  ;  †   .     }   ;    (     )  ;    "     #  ;           ;           ;           ;         	  ;    1     π  ;    ,     -  ;    &     '  ;          !  ;           ;           ;           ;    ø     ;    K     ;    »     ;    #     ;    ã     ;    ª     ;         ;    Z     ;    Ñ     ;    Ø     ;    ¿     ;    „     ;    ¯     ;    %     ;    7     ;    y     ;    ô     ;    ‘     ;    Ô     A  Ï   Ì   P   Ø   =     Ó   S   =     Ô   U   =        V   =     Ò   W   =     Ú   Y   ˘  5  ¯  5  A    6    Ø   >  6  Û   A  £   7    ±   >  7  Ù   A  †   9    8  >  9  ı   A  †   ;    :  >  ;  }   A    <    	   >  <  ˆ   O     =  Ê   Ê          >  
+  =  Q     >  Á           ?        >  ∏     @  ?  (   ˜  A      ˙  @  B  A  ¯  B  Q     C  Ê       Q     D  Ê      Q     E  Á            F        E  ∫     G  F  (   ©     H  G  D  C  Q     I  Ê      Q     J  Ê           K     (   J  }   à     L  K  ˜        M        L  Ö     N  M  ˜   É     O  I  N  P     P  H  O  >  
+  P  ˘  A  ¯  A  ™     Q  ‰   û   ˜  R      ˙  Q  S  R  ¯  S  æ     T  Â   (   ˜  U      ˙  T  V  U  ¯  V  A  †   W  
+  Ø   =     X  W  A  †   Y  
+  ±   =     Z  Y  à     [  X  ¯        \     
+   [  à     ]  X  ¯        ^     
+   ]  É     _  I   ^       `     %   \  _       a     1   }   ˘   `  É     b  I   a  =     c  
+  é     d  c  ı   9     e  y   d  É     f  e  (   Ö     g  f  ˙   Ö     h  g  È   Ö     i  X  ˚   Ö     j  Z  ¸   Å     k  j  ˝   P     l  i  k  9     m  ó   l  Ö     n    m  Å     o    n  Å     p  o  h  é     q    p  Ö     r  b  >   É     s  I   r  é     t  q  s       u     1       Z  É     v  I   u  É     w  Z    Ö     x  w         y        x  z        z  y       {        z       |     1   >   @   Z  É     }  I   |  Ö     ~    m  Å         ~  é     Ä      P     Ç  v  v  v       Å     .   t  Ä  Ç  >    Å  =     É    Ö     Ñ  {  D   Ö     Ö  }  D   Å     Ü  Ñ  Ö       á     +   Ü  }   I   P     â  á  á  á       à     .   É    â  >    à  æ     ä  Â     ˜  ã      ˙  ä  å  ç  ¯  å  ∏     é  Â     >    é  ˘  ã  ¯  ç  >      ˘  ã  ¯  ã  =     è    ˜  ê      ˙  è  ë  í  ¯  ë  Ö     ì  X    Ö     î  Z  N   P     ï  ì  î  9     ñ  ó   ï       ó     1     ˛   ñ  Ö     ò  X    Ö     ô  Z    P     ö  ò  ô  9     õ  ó   ö       ú     1     D   õ       ù     1     #   Z  Ö     û  ú  ù  Ö     ü  ó  ˛   Ö     †  û    Å     °  ü  †       ¢     +   °  }     =     £    P     •  ¢  ¢  ¢       §     .   £    •  >    §  ˘  ê  ¯  í  æ     ¶  Â     ˜  ß      ˙  ¶  ®  ß  ¯  ®  =     ©  
+  é     ™  ©     9     ´  y   ™  Ö     ¨  !  ´  Å     ≠    ¨  é     Æ    ≠  >    Æ  A  †   Ø    8  >  Ø  "  A  †   ∞    :  >  ∞    ˘  ß  ¯  ß  ˘  ê  ¯  ê       ±     1   #  #   Z       ≤     1   $  %  Z  Ö     ≥  ±  ≤  =     ¥         µ     .   ˇ   I   ≥  é     ∂  ¥  µ  >    ∂  =     ∑    à     ∏  ∑  )   A    π    Ø   >  π  ∏  Ö     ∫  b  >   Ö     ª  {    P     º  ∫  ª  A  £   Ω    ±   >  Ω  º  =     æ    >  ø  æ  =     ¿  ø  ˛  ¿  ¯  U  A  †   ¡  
+  Ø   =     ¬  ¡  A  †   √  
+  ±   =     ƒ  √  à     ≈  ¬  
+       ∆        ≈  à     «  ¬  
+       »     
+   «  É     …  I   »             %   »  …       À     1   }   &     É     Ã  I   À  Ö     Õ  ∆  '  Å     Œ  Õ  (  9     œ  a   Œ  Ö     –  )  œ  Å     —    –  à     “  ¬  :   à     ”  ƒ  #   P     ‘  “  ”       ’     
+   ‘  É     ÷  ’  *  Q     ◊  ÷           ÿ        ◊  Ö     Ÿ  ÿ  +  Q     ⁄  ÷          €        ⁄  Ö     ‹  €  D   Å     ›  Ÿ  ‹  É     ﬁ  ›  #        ﬂ        ﬁ       ‡     1   ,  -  ﬂ  É     ·  I   ‡  Ö     ‚  ÷  .       „     B   ‚       ‰     1   /  )  „  É     Â  I   ‰  Q     Ê  ÷           Á        Ê       Ë     1   0  !  Á  É     È  I   Ë  Ö     Í  ·  D   Ö     Î  Â  ¸   Ö     Ï  È  1       Ì     (   Î  Ï       Ó     (   Í  Ì  Ö     Ô  ¬    Ö       ƒ  ˛   Å     Ò      P     Ú  Ô  Ò  9     Û  ó   Ú       Ù     1     2  Û  Ö     ı  ¬  3  P     ˆ  ı  4  9     ˜  ó   ˆ  É     ¯  ˜  (   Ö     ˘  ¯  1  Å     ˙  ƒ  ˘       ˚     1   ˚     ˙  =     ¸  
+  é     ˝  ¸  5  9     ˛  y   ˝  É     ˇ  ˛  (   Ö        ˇ  !  Ö          È             1     -   ƒ            1   $  6  ƒ  Ö                     .   '   I               1   :   7  ƒ  É       I     É       ƒ  3   Ö     	    8       
+        	  z          
+                 é       ;  —  Ö       Ó  4   É       I     é           Ö       Ã  :   É       I     é           Ö       Ù  ˚   Ö       ˚  1  Å           P                       .   Û   <    Ö       ¬  >  Ö       ƒ  ?  P           9       y     Ö       @    Å       ¸     é       =    Ö            Å     !  I     é     "     !  é     #  "    >    #  =     $    Ö     %  6     Å     &  ˛   %  é     '    &  P     )             (     .   $  '  )  >    (  =     *    Ö     +    3   É     ,  I   +  é     -  *  ,  >    -       .     1     }   »       /     1   A  I   »  É     0  .  /  Ö     1  0  6   Q     2  ÷           3        2  Ö     4  3  ·  Ö     5  4  >   Ö     6  5  È   Q     7  ÷          8        7  Ö     9  8  ·  Ö     :  9  !  Ö     ;  :  È   =     <    A    =    Ø   >  =  <  Å     >  1  6  =     ?  
+  é     @  ?     9     A  y   @  É     B  A  (   Ö     C  B  B  Ö     D  C  È   Å     E  >  D  Ö     F    1  Å     G  F  ;  P     H  E  G  A  £   I    ±   >  I  H  =     J    >  K  J  =     L  K  ˛  L  ¯  R  ™     M  ‰   ò   ˜  N      ˙  M  O  N  ¯  O  æ     P  Â     ˜  Q      ˙  P  R  Q  ¯  R  =     S  
+  à     T  S  C       U        T       V     
+   T  Q     W  V      Q     X  V      É     Y  I   X       Z     %   W  Y  Q     [  V     Q     \  V     É     ]  I   \       ^     %   [  ]       _     %   Z  ^       `     1   }   D  _  É     a  I   `  é     b  U  E  9     c  m   b  Ö     d  B  c  Å     e  F  d  =     f  
+  é     g  f     9     h  y   g  É     i  h  (   Ö     j  i  B  Ö     k  j  È   =     l  
+  é     m  l  3  9     n  ó   m       o     1   G  H  n  Ö     p  o  >   é     q  J  e  Ö     r  a  >   É     s  I   r  é     t  q  s  Å     u  I   k  É     v  u  p  é     w  t  v  >    w  A  †   x    8  >  x  K  A  †   y    :  >  y  -   æ     z  Â   L  ˜  {      ˙  z  |  }  ¯  |  ∏     ~  Â   M  >    ~  ˘  {  ¯  }  >      ˘  {  ¯  {  =         ˜  Ä      ˙    Å  Ç  ¯  Å  =     É  
+  é     Ñ  É    Å     Ö  Ñ  P  9     Ü  ó   Ö       á     1   1  Q  Ü  =     à    Ö     â  á  ¸   P     ã  â  â  â       ä     .   à  R  ã  >    ä       å     .   K  S  á  A  †   ç    8  >  ç  å       é     .   -   Q  á  A  †   è    :  >  è  é  ˘  Ä  ¯  Ç  æ     ê  Â   M  ˜  ë      ˙  ê  í  ë  ¯  í  =     ì  
+  é     î  ì  T       ï        î  =     ñ  
+  é     ó  ñ  T       ò     
+   ó  É     ô  ò  *  é     ö  ï  ú   9     õ  m   ö       ú     0   
+  õ  é     ù  ï  U  9     û  m   ù  Ö     ü  û  V  Q     †  ô           °        ü  Ö     ¢  †  °  Q     £  ô          §        ü  Ö     •  £  §  É     ¶  ¢  •  Q     ß  ô           ®        ü  Ö     ©  ß  ®  Q     ™  ô          ´        ü  Ö     ¨  ™  ´  Å     ≠  ©  ¨       Æ        ¶  Ö     Ø  Æ  W       ∞        ≠  Å     ±  Ø  ∞       ≤     0   ±  .   Ö     ≥  ≤  ú  =     ¥    Ö     µ  ≥  ˚   P     ∑  µ  µ  µ       ∂     .   ¥  X  ∑  >    ∂  Ö     ∏  ≥  1       π        ü  Ö     ∫  ∏  π  Ö     ª  ≥  1       º        ü  Ö     Ω  ª  º  P     æ  ∫  Ω  A  £   ø    ±   >  ø  æ       ¿     .   K  Y  ≥  A  †   ¡    8  >  ¡  ¿       ¬     .   -   F   ≥  A  †   √    :  >  √  ¬  ˘  ë  ¯  ë  ˘  Ä  ¯  Ä  =     ƒ    à     ≈  ƒ  &   A    ∆    Ø   >  ∆  ≈  =     «    >  »  «  =     …  »  ˛  …  ¯  Q  æ        Â     ˜  À      ˙     Ã  À  ¯  Ã  A  Œ  œ  Ì   	   :  =     –  œ  =     —  
+  à     “  —  [  V  ”  ‘  Ó   Ò   X     ’  ‘  “     }   O     ÷  ’  ’            V  ”  ◊     Ò   X     ÿ  ◊  “     }   Q     Ÿ  ÿ      V  ”  ⁄  Ô   Ò   X     €  ⁄  “     }   O     ‹  €  €         é     ›  ‹  z   É     ﬁ  ›  \       ﬂ     1   !  .   Ÿ  É     ‡  I   ﬂ       ·     1   :   G  Ÿ  É     ‚  I   ·  A  †   „  
+  Ø   =     ‰  „  Ö     Â  ‰  ]  Ö     Ê  –  ^  Å     Á  Â  Ê  =     Ë  
+  é     È  Ë  4  9     Í  y   È  Ö     Î  Í    Å     Ï  Á  Î       Ì        Ï  A  †   Ó  
+  ±   =     Ô  Ó  Ö       Ô  _  Ö     Ò  –  +  É     Ú    Ò  =     Û  
+  é     Ù  Û  `  Å     ı  Ù  a  9     ˆ  y   ı  Ö     ˜  ˆ    Å     ¯  Ú  ˜       ˘        ¯  Ö     ˙  Ì  ˘  Ö     ˚  ˙  (   =     ¸  
+  é     ˝  ¸  b  Ö     ˛  –  c       ˇ  –  Ö        ˇ  d  P       ˛     Å       ˝    9       y     É         (   Å       ˚              .   e  G  ‚  é       ÷    é       ÷  *   P     
+             	     .     f  
+            (     }   é       g    Å       	    P       ‡  ‡  ‡            .         à         &   A        Ø   >      é       ﬁ  h  Ö       Ì  >   Ö           Å           Ö       ˘  >   Ö           É           P           P       ‡  ‡            .         é         È   A  £       ±   >                .      i  ‡  A  †       8  >                 .   :     ‡  A  †   !    :  >  !     =     "    >  #  "  =     $  #  ˛  $  ¯  À  =     %  
+  à     &  %  k       '        &       (     
+   &  Q     )  '      Q     *  '     Å     +  )  *       .     +   +  ,  -  n     /  .  9     0  ”   /  l  ™     1  0  ò   Q     2  (      Q     3  (      É     4  I   3       5     %   2  4  Q     6  (     Q     7  (     É     8  I   7       9     %   6  8       :     %   5  9       ;     1   }   m  :  É     <  I   ;  é     =  '  n  9     >  m   =  Ö     ?    >  Å     @  N   ?  A  †   A  
+  ±   =     B  A  A  †   C  
+  Ø   =     D  C  P     E  B  D  =     F  
+  P  Æ   H  1  1  ©     G  H  F  E  Q     I  G      Ö     J  I  o       K        J  Ö     L  K  (   Å     M  L  (   Ö     N  G  q  9     O  y   N  É     P  O  (   Ö     Q  P  :   É     R  M  (   Ö     S  R  !  Å     T  Q  S  =     U  
+  é     V  U    Å     W  V  s  9     X  ó   W       Y     1   (   ˛   X  =     Z  
+  é     [  Z  t  9     \  ó   [  Ö     ]  <  >   É     ^  I   ]  Ö     _  @  ^  P     `  _  _  _  >    `  =     a    Ö     b  T  È   Å     c  I   b  Ö     d  6   \  Å     e  e  d  Ö     f  c  e  é     g  a  f  >    g  =     h    =     i    Ö     j  i  u  Ö     k  Y  v  P     m  k  k  k       l     .   h  j  m  >    l  Q     n  (           o     1   B   }   n  Q     p  (           q     1   F   I   p  É     r  o  q  Ö     s  r  d  Q     t  (          u     1   B   }   t  Q     v  (          w     1   F   I   v  É     x  u  w  Ö     y  x  d  =     z    A    {    Ø   >  {  z  P     |  s  y  É     }  M  (   =     ~  
+  é       ~  w  9     Ä  y     É     Å  Ä  (   P     Ç  }  Å  é     É  Ç  >   Ö     Ñ  Y  ˚   É     Ö  I   Ñ  é     Ü  É  Ö  é     á  Ü  È   Å     à  |  á  A  £   â    ±   >  â  à  =     ä    >  ã  ä  =     å  ã  ˛  å  ¯  N  ™     ç  ‰   l  ˜  é      ˙  ç  è  é  ¯  è  æ     ê  Â     ˜  ë      ˙  ê  í  ë  ¯  í  =     ì  
+       î        ì  =     ï  
+       ñ     
+   ï  Q     ó  ñ      Q     ò  ñ      É     ô  I   ò       ö     %   ó  ô  Q     õ  ñ     Q     ú  ñ     É     ù  I   ú       û     %   õ  ù       ü     %   ö  û       †     1   D    ü  É     °  I   †  é     ¢  î  x  9     £  m   ¢  Ö     §  /  £  Å     •  v  §  =     ¶  
+  é     ß  ¶  y  9     ®  y   ß       ©     1   z  :  ®  Ö     ™  ©    Ö     ´  ™  È   Ö     ¨  •  F  Ö     ≠  •  I   Ö     Æ  •  {  P     Ø  ¨  ≠  Æ  É     ∞  I   ´  é     ±  Ø  ∞  >    ±  =     ≤    Ö     ≥  °  D   P     µ  ≥  ≥  ≥       ¥     .   ≤  }  µ  >    ¥  =     ∂    à     ∑  ∂  ,   A    ∏    Ø   >  ∏  ∑  A  £   π    ±   >  π  ~  =     ∫    >  ª  ∫  =     º  ª  ˛  º  ¯  ë  =     Ω  
+       æ        Ω  =     ø  
+       ¿     
+   ø  Q     ¡  ¿      Q     ¬  ¿      É     √  I   ¬       ƒ     %   ¡  √  Q     ≈  ¿     Q     ∆  ¿     É     «  I   ∆       »     %   ≈  «       …     %   ƒ  »             1   m    …  É     À  I      é     Ã  æ  ú   9     Õ  m   Ã  Ö     Œ  !  Õ  Å     œ    Œ  =     –  
+  é     —  –  Ä  9     “  y   —       ”     1   '   D   “  Ö     ‘  ”  8   Ö     ’  ‘  È   é     ÷  æ  Å  Å     ◊  ÷  É  9     ÿ  m   ◊       Ÿ     0   D   ÿ  =     ⁄  
+  é     €  ⁄  Ñ  9     ‹  ó   €  É     ›  ‹  (   Ö     ﬁ  ›  8   9     ﬂ  m   æ  Å     ‡  æ  Ö  9     ·  m   ‡  P     ‚  ﬂ  ·  É     „  ‚  *  é     ‰  „  #   É     Â  ¿  *  Å     Ê  Â  ‰       Á     B   Ê  Å     Ë  Á  ﬁ       È     1   .   Ü  Ë       Í     1   /  c  Ë  Ö     Î  È  Í  Ö     Ï  Î  Ÿ       Ì     1   8   }   Ë  Ö     Ó  Ì  Ÿ  P     Ô  œ  œ  œ  É       I   ’  é     Ò  Ô    >    Ò  =     Ú    Ö     Û  Ó  (   Ö     Ù  Ï  Q  Å     ı  Û  Ù  P     ˜  ı  ı  ı       ˆ     .   Ú  á  ˜  >    ˆ  =     ¯    Ö     ˘  À  D   P     ˚  ˘  ˘  ˘       ˙     .   ¯  à  ˚  >    ˙  Q     ¸  ¿           ˝     1     â  ¸  Q     ˛  ¿           ˇ     1   ä  ã  ˛  É        ˝  ˇ  Ö          3   Q       ¿               1     â    Q       ¿               1   ä  ã    É           Ö         3   =         A    	    Ø   >  	    P     
+      =       
+  é         å  9       y     =       
+  é         å  Å         é  9       y     P           É         *  é         !  é         È   Å       
+    A  £       ±   >      =         >      =         ˛    ¯  é  ™       ‰   ô   ˜        ˙        ¯    A  †     
+  Ø   =         A  †      
+  ±   =     !     à     "  !  I        #     
+   "  É     $  #  (        %        $  Ö     &  %  z        '     1   }   ,  &  É     (  I   '  Ö     )    M  Ö     *  !  M  P     +  )  *  9     ,  ó   +  Ö     -    >  Ö     .  !    P     /  -  .  9     0  ó   /       1     1   è  H  0  =     2  
+  é     3  2  ê  9     4  y   3  É     5  4  (   Ö     6  5  4   Ö     7  6  È        8     1     -   !       9     1   $  6  !  Ö     :  8  9  Ö     ;  .   ,  Å     <  ë  ;  Å     =  <  7  P     >  =  =  =  Ö     ?  (  4   É     @  I   ?  é     A  >  @  >    A  =     B    Ö     C  1    P     E  C  C  C       D     .   Û   í  E  Ö     F  B  D  >    F  =     G         H     .   ˚   I   :  é     I  G  H  >    I  =     J    A    K    Ø   >  K  J  =     L  
+  é     M  L  5  9     N  y   M  É     O  N  (   =     P  
+  é     Q  P  5  Å     R  Q  î  9     S  y   R  É     T  S  (   P     U  O  T  é     V  U  8   é     W  V  È   A  £   X    ±   >  X  W  =     Y    >  Z  Y  =     [  Z  ˛  [  ¯    ™     \  ‰   ï  ˜  ]      ˙  \  ^  ]  ¯  ^  æ     _  Â     ˜  `      ˙  _  a  b  ¯  a  ∏     c  Â     >     c  ˘  `  ¯  b  >       ˘  `  ¯  `  =     d     ˜  e      ˙  d  f  g  ¯  f  A  †   h  
+  Ø   =     i  h  A  †   j  
+  ±   =     k  j  Ö     l  i  ñ  Ö     m  k  ñ  P     n  l  m  9     o  y   n  É     p  o  (   Ö     q  p  #  Ö     r  q  È        s     1     >   k       t     1   ó  N  k  Ö     u  s  t       v     1   /     k  É     w  I   v  P     y  w  w  w       x     .   ô  õ  y  Å     z  I   r  é     {  x  z  >  "  {  =     |  "       }     .   2  I   u  é     ~  |  }  à       ~  5   A    Ä    Ø   >  Ä    A  †   Å    8  >  Å  w  A  †   Ç    :  >  Ç  6   =     É    >  Ñ  É  =     Ö  Ñ  ˛  Ö  ¯  g  æ     Ü  Â     ˜  á      ˙  Ü  à  â  ¯  à  ∏     ä  Â   L  >  $  ä  ˘  á  ¯  â  >  $    ˘  á  ¯  á  =     ã  $  ˜  å      ˙  ã  ç  é  ¯  ç  A  †   è  
+  Ø   =     ê  è  A  †   ë  
+  ±   =     í  ë  à     ì  í  1       î     
+   ì  É     ï  î  (        ñ        ï       ó     1   }     ñ  É     ò  I   ó       ô     1   ú  +  í       ö     1   ù  û  í  Ö     õ  ô  ö  Ö     ú  ê  ü  Ö     ù  í  ü  Å     û  ú  ù       ü     
+   û       †     0   (   ü  P     ¢  †  †  †       °     .   †  °  ¢  Ö     £  ò  c  É     §  I   £  é     •  ¢  §  Ö     ¶  õ  D   P     ®  ¶  ¶  ¶       ß     .   •  °  ®  >  &  ß  =     ©  &  à     ™  ©  5   A    ´    Ø   >  ´  ™  A  †   ¨    8  >  ¨  £  A  †   ≠    :  >  ≠  .   =     Æ    >  Ø  Æ  =     ∞  Ø  ˛  ∞  ¯  é  æ     ±  Â   L  ˜  ≤      ˙  ±  ≥  ≤  ¯  ≥  A  †   ¥  
+  ±   =     µ  ¥       ∂     1   c  :   µ       ∑     1   §  •  µ  Ö     ∏  ∂  ∑       π     .   ˇ   I   ∏  é     ∫  ¶  π  à     ª  ∫  5   A    º    Ø   >  º  ª  A  †   Ω    8  >  Ω  å  A  †   æ    :  >  æ  +   =     ø    >  ¿  ø  =     ¡  ¿  ˛  ¡  ¯  ≤  ˘  å  ¯  å  ˘  e  ¯  e  A  †   ¬  
+  Ø   =     √  ¬  A  †   ƒ  
+  ±   =     ≈  ƒ  Ö     ∆  √  ß  Ö     «  ≈  L  P     »  ∆  «  9     …  y   »  à        √  3        À     
+      É     Ã  À  (        Õ        Ã       Œ     1   }   B   Õ  É     œ  I   Œ       –     1   !  4   ≈       —     1   ®  §  ≈  Ö     “  –  —  Ö     ”  #   …  Å     ‘  ë  ”  P     ’  ‘  ‘  ‘  Ö     ÷  œ  c  É     ◊  I   ÷  é     ÿ  ’  ◊       Ÿ     .   ˇ   I   “  é     ⁄  ÿ  Ÿ  >  (  ⁄  =     €  (  A    ‹    Ø   >  ‹  €  É     ›  …  (   Ö     ﬁ  ›  c  Ö     ﬂ  ﬁ  È   P     ‡  ﬂ  }   A  £   ·    ±   >  ·  ‡  =     ‚    >  „  ‚  =     ‰  „  ˛  ‰  ¯  ]  ™     Â  ‰   ©  ˜  Ê      ˙  Â  Á  Ê  ¯  Á  =     Ë  
+  é     È  Ë  "  9     Í  y   È       Î     1   
+  D   Í  Ö     Ï  Î  :   Ö     Ì  Ï  È   =     Ó  
+  é     Ô  Ó    9       ó   Ô  Ö     Ò  8     Å     Ú  :  Ò  P     Û  Ú  Ú  Ú  É     Ù  I   Ì  é     ı  Û  Ù  A    ˆ    Ø   >  ˆ  ı  =     ˜    >  ¯  ˜  =     ˘  ¯  ˛  ˘  ¯  Ê  ™     ˙  ‰   ™  ˜  ˚      ˙  ˙  ¸  ˚  ¯  ¸  æ     ˝  Â     ˜  ˛      ˙  ˝  ˇ     ¯  ˇ  ∏       Â     >  *    ˘  ˛  ¯     >  *    ˘  ˛  ¯  ˛  =       *  ˜        ˙        ¯    Q       Ê       Ö         ´  Q       Ê      Ö     	    ¨  Å     
+    	               
+  Ö         (   Å         (   O       Ê   Ê          é         ß  9       y     É         (   Ö         #  Ö         È   Ö       d    Å       ¸     Å           é       ≠    à         2   A        Ø   >      Q       Ê       Ö         ´                 Ö         @  Q       Ê      Ö         ¨                  Ö     !     @  P     "    !  A  £   #    ±   >  #  "  =     $    >  %  $  =     &  %  ˛  &  ¯    æ     '  Â     ˜  (      ˙  '  )  (  ¯  )  =     *  
+  é     +  *  p  9     ,  y   +  É     -  ,  (   Ö     .  -    Ö     /  .  È   Å     0  N   /  é     1  Ø  0  à     2  1  2   A    3    Ø   >  3  2  A  †   4    8  >  4  y  A  †   5    :  >  5  *   =     6    >  7  6  =     8  7  ˛  8  ¯  (  ˘    ¯    A  †   9  
+  Ø   =     :  9  A  †   ;  
+  ±   =     <  ;  Ö     =  :  ∞  Ö     >  <  ±  P     ?  =  >  9     @  y   ?  É     A  @  (   Ö     B  A  >   Ö     C  B  È   =     D  
+  é     E  D  ü  9     F  ó   E       G     1     D   F  Ö     H  G  8   Å     I  F  C  P     J  I  I  I  P     L  H  H  H       K     .   Û   ≤  L  Ö     M  J  K  >  ,  M  ∫     N  Â   (   ˜  O      ˙  N  P  Q  ¯  P  Q     R  Á           S        R  ∏     T  S  (   >  /  T  ˘  O  ¯  Q  >  /    ˘  O  ¯  O  =     U  /  ˜  V      ˙  U  W  V  ¯  W       X     0   ≥  <       Y     0   <  ¥  Ö     Z  X  Y       [     0   6   <       \     0   <  è  Ö     ]  [  \       ^     (   Z  ]  à     _  <  ˙        `     
+   _  É     a  `  (        b        a       c     1   }   c  b  É     d  I   c  Ö     e  ^  d  =     f  ,  Ö     g  e  ˚   É     h  I   g  é     i  f  h  >  ,  i  Ö     j  e    Ö     k  j  È   >  .  k       l     1     Ü  <       m     1   µ  ∂  <  Ö     n  l  m  =     o  ,       p     .   ˚   I   n  é     q  o  p  >  ,  q  ˘  V  ¯  V  =     r  ,  A    s    Ø   >  s  r  Ö     t  C  (   =     u  .  P     v  t  u  A  £   w    ±   >  w  v  =     x    >  y  x  =     z  y  ˛  z  ¯  ˚  ™     {  ‰   ∑  ˜  |      ˙  {  }  |  ¯  }  A  †   ~  
+  Ø   =       ~  Ö     Ä    5  A  †   Å  
+  ±   =     Ç  Å  Ö     É  Ç  ∞  P     Ñ  Ä  É  9     Ö  y   Ñ  É     Ü  Ö  (   Ö     á  Ü  c  Ö     à  á  È   A  †   â  
+  ±   =     ä  â  Ö     ã  ä  p       å        ã       ç     0     å  Ö     é  ç  d  Ö     è  é  È   Å     ê    à  Å     ë  ê  è  P     í  ë  ë  ë  A    ì    Ø   >  ì  í  Ö     î  à  
+  Ö     ï  è  +   P     ñ  î  ï  A  £   ó    ±   >  ó  ñ  =     ò    >  ô  ò  =     ö  ô  ˛  ö  ¯  |  ™     õ  ‰   ∏  ˜  ú      ˙  õ  ù  ú  ¯  ù       û        Â        ü     +   û  ,  -  n     †  ü  ™     °  †  û   ˜  ¢      ˙  °  £  §  ¯  £  Q     •  Ë       Ö     ¶  •  ∫       ß        ¶  Q     ®  Ë           ©     1   >   :   ®  Q     ™  Ë           ´     1     H  ™  Ö     ¨  ©  ´       ≠     1     :  ß  Ö     Æ  ≠  ¨  Ö     Ø  Æ  ˛   P     ±  Ø  Ø  Ø       ∞     .   ª  º  ±  >  1  ∞  =     ≤  1  Ö     ≥  Ë   Ω  9     ¥  y   ≥  Ö     µ  >   ¥  Å     ∂  ¸   µ  é     ∑  ≤  ∂  >  1  ∑  Q     ∏  Ë       Ö     π  ∏  ∫       ∫        π  Ö     ª  ∫  ¨  Ö     º  ª  6   P     Ω  º  }   A  £   æ    ±   >  æ  Ω  A  †   ø    8  >  ø  Ä  A  †   ¿    :  >  ¿    ˘  ¢  ¯  §  ™     ¡  †  l  ˜  ¬      ˙  ¡  √  ƒ  ¯  √  Q     ≈  Ë       Ö     ∆  ≈  ñ  Q     «  Ë      Ö     »  «  p  Å     …  ∆  »             
+   …  É     À     (        Ã        À  Q     Õ  Ë       Ö     Œ  Õ  ñ  Q     œ  Ë      Ö     –  œ  p  É     —  Œ  –       “     
+   —  É     ”  “  (        ‘        ”  Ö     ’  Ã  ‘  Ö     ÷  ’  æ       ◊     1   c  *   ÷  Ö     ÿ  Ë   ¿  9     Ÿ  ó   ÿ  Ö     ⁄  :   ◊  Å     €  H  ⁄  é     ‹  ¡  €  Ö     ›  8   Ÿ  Å     ﬁ  e  ›  é     ﬂ  ‹  ﬁ  >  1  ﬂ  É     ‡  Ã  3   Ö     ·  ‡  #   É     ‚  ‘  3   Ö     „  ‚  #   P     ‰  ·  „  A  £   Â    ±   >  Â  ‰  A  †   Ê    8  >  Ê  ?  A  †   Á    :  >  Á  $   ˘  ¬  ¯  ƒ  ™     Ë  †  ô   ˜  È      ˙  Ë  Í  Î  ¯  Í  Q     Ï  Ë      Ö     Ì  Ï  ¬  Q     Ó  Ë       Ö     Ô  Ó  V  Å       Ì  Ô       Ò               Ú     1   1    Ò  Q     Û  Ë       Ö     Ù  Û  √  Q     ı  Ë      Ö     ˆ  ı  £  P     ˜  Ù  ˆ  9     ¯  y   ˜  Ö     ˘  Ú  v  Ö     ˙  ¯  Ü  Å     ˚  ˘  ˙  P     ˝  ˚  ˚  ˚       ¸     .   ƒ  ≈  ˝  >  1  ¸  Q     ˛  Ë      Ö     ˇ  ˛  ¬                ˇ  Ö          c  P       }     A  £       ±   >      A  †       8  >    ∆  A  †       :  >    j  Ö       1  Ú  Å           é       «    A    	    	   >  	    ˘  È  ¯  Î  ™     
+  †  ™  ˜        ˙  
+      ¯    Ö       Ë   …  9       ó               1   
+  ˇ     Q       Ë                1   ë  F     Q       Ë                1   >   B     Å           Ö         ˚   Ö         ¸   Å                     +     }   I   é       Ë   p  9       y     Ö       8     Å       :    é            é       Ë   £  9        y     Ö     !  3      Å     "  D   !  é     #  À  "  P     %             $     .     #  %  >  1  $  é     &  Ë   5  9     '  y   &  É     (  '  (   Ö     )  (  4   Ö     *    >   P     +  )  *  A  £   ,    ±   >  ,  +       -     .   5  ¬    A  †   .    8  >  .  -       /     .   /   ˛     A  †   0    :  >  0  /  ˘    ¯    ™     1  †  ï  ˜  2      ˙  1  3  4  ¯  3  Ö     5  Ë   Ã  9     6  ó   5       7     1   1  2  6  Q     8  Ë       Ö     9  8  ı   Q     :  Ë      Ö     ;  :  K  P     <  9  ;  9     =  y   <  É     >  =  (   Ö     ?  >  >   Ö     @  7    P     B  @  @  @       A     .   Õ  Œ  B  P     C  ?  ?  ?  Å     D  A  C  >  1  D  Ö     E  ?  M   P     F  E  }   A  £   G    ±   >  G  F  A  †   H    8  >  H  œ  A  †   I    :  >  I  ˇ   ˘  2  ¯  4  ™     J  †  ©  ˜  K      ˙  J  L  M  ¯  L  Q     N  Ë       Ö     O  N  ñ  Q     P  Ë      Ö     Q  P  Ä  P     R  O  Q  9     S  y   R  É     T  S  (   Ö     U  T  d  é     V  Ë   ñ  9     W  ó   V       X     1     D   W  Ö     Y  X  8   É     Z  I   Y  é     [  –  Z  P     \  U  U  U  Å     ]  [  \  >  1  ]  Ö     ^  U  
+  P     _  ^  }   A  £   `    ±   >  `  _  A  †   a    8  >  a  ∆  A  †   b    :  >  b  e  ˘  K  ¯  M  ™     c  †  ∑  ˜  d      ˙  c  e  f  ¯  e  Q     g  Ë           h     0   Q  g  Ö     i  h  D   P     k  i  i  i       j     .   —  “  k  >  1  j  A  †   l    8  >  l  ¬  A  †   m    :  >  m  2  ˘  d  ¯  f  ™     n  †  ”  ˜  o      ˙  n  p  q  ¯  p  Q     r  Ë           s     1   z  ˇ   r  P     u  s  s  s       t     .   ‘  ’  u  >  1  t       v     .   ÷  ◊  s  A  †   w    8  >  w  v       x     .   h  v  s  A  †   y    :  >  y  x  ˘  o  ¯  q  ™     z  †  ÿ  ˜  {      ˙  z  |  }  ¯  |  Q     ~  Ë                1   G  '   ~  Q     Ä  Ë           Å     1   H  ˇ   Ä  Ö     Ç    Å  A  Œ  É  Ì   	   :  =     Ñ  É  Ö     Ö  Ñ  M       Ü        Ö  Ö     á  3   Ü  Å     à  j  á  P     ä  Ç  Ç  Ç       â     .   Ÿ  ⁄  ä  >  1  â  Ö     ã  Ç    Ö     å  ã  à  Å     ç  å  >   é     é  €  ç  A    è    	   >  è  é  A  †   ê    8  >  ê  Ä  A  †   ë    :  >  ë  '   ˘  {  ¯  }  ™     í  †  ‹  ˜  ì      ˙  í  î  ï  ¯  î  Q     ñ  Ë           ó     0   ë  ñ  Q     ò  Ë           ô     0   ò  >   Å     ö  ó  ô  P     ú  ö  ö  ö       õ     .   ›  ﬁ  ú  >  1  õ  Ö     ù  ö  D   É     û  I   ù  é     ü  ﬂ  û  é     †  ü  D   A    °    	   >  °  †  A  †   ¢    8  >  ¢  "  A  †   £    :  >  £    ˘  ì  ¯  ï  ™     §  †  ‡  ˜  •      ˙  §  ¶  ß  ¯  ¶  A  Œ  ®  Ì   	   :  =     ©  ®  Ö     ™  ©  ]       ´        ™  Ö     ¨  Ü  ´  Å     ≠  v  ¨  >  1  ·  Ö     Æ  D   ≠  é     Ø  ‚  Æ  A    ∞    	   >  ∞  Ø  A  †   ±    8  >  ±  S  A  †   ≤    :  >  ≤  D   ˘  •  ¯  ß  ™     ≥  †  „  ˜  ¥      ˙  ≥  µ  ∂  ¯  µ  >  1  ‰  A  †   ∑    8  >  ∑  Â  A  †   ∏    :  >  ∏  N   A    π    	   >  π  Ê  ˘  ¥  ¯  ∂  ™     ∫  †  Á  ˜  ª      ˙  ∫  º  ª  ¯  º  Q     Ω  Ë           æ     1   G  '   Ω  Q     ø  Ë           ¿     1   H  ˇ   ø  Ö     ¡  æ  ¿  A  Œ  ¬  Ì   	   :  =     √  ¬  Ö     ƒ  √  M       ≈        ƒ  Ö     ∆  3   ≈  Å     «  j  ∆  P     …  ¡  ¡  ¡       »     .   Ë  È  …  >  1  »  Ö        ¡    Ö     À     «  Å     Ã  À  !  é     Õ  Í  Ã  A    Œ    	   >  Œ  Õ  A  †   œ    8  >  œ  Ä  A  †   –    :  >  –  '   ˘  ª  ¯  ª  ˘  ¥  ¯  ¥  ˘  •  ¯  •  ˘  ì  ¯  ì  ˘  {  ¯  {  ˘  o  ¯  o  ˘  d  ¯  d  ˘  K  ¯  K  ˘  2  ¯  2  ˘    ¯    ˘  È  ¯  È  ˘  ¬  ¯  ¬  ˘  ¢  ¯  ¢  =     —  1  A    “    Ø   >  “  —  =     ”    >  ‘  ”  =     ’  ‘  ˛  ’  ¯  ú  ™     ÷  ‰   Î  ˜  ◊      ˙  ÷  ÿ  ◊  ¯  ÿ       Ÿ        Â        ⁄     +   Ÿ  ,  -  n     €  ⁄  ™     ‹  €  ò   ˜  ›      ˙  ‹  ﬁ  ﬂ  ¯  ﬁ  Ö     ‡  Ë   Ó  9     ·  y   ‡  É     ‚  ·  (   Ö     „  ‚  Ô  Ö     ‰  Ë   Ò  9     Â  ó   ‰       Ê     1     H  Â  Ö     Á  Ê  4   Q     Ë  Ë      É     È  Ë  -   Ö     Í  È  ñ       Î        Í  z        Ï  Î       Ì        Ï  Q     Ó  Ë      É     Ô  Ó  Q  Ö       Ô  ı        Ò          z        Ú  Ò       Û        Ú  Q     Ù  Ë           ı     1   ˇ   F   Ù  Ö     ˆ  Ì  1  Ö     ˜  Û    Ö     ¯  ı  ˚        ˘     (   ˜  ¯       ˙     (   ˆ  ˘  Q     ˚  Ë      É     ¸  ˚  Ú  Ö     ˝  ¸  £       ˛        ˝  z        ˇ  ˛                ˇ  Q       Ë      É         ˛   Ö         ê                 z                           Å            Ö       ˙  '   P     
+             	     .   Û  Ù  
+  >  2  	  =       2  Å       I   „  É       I   Á  Ö           Ö           É       I     Ö           é           >  2    é       Ë   ı  9       y     É         (   Ö         d  é       Ë   ı  Å         a  9       y     É         (   Ö         d  Ö         c  É           P           A  £       ±   >      A  †        8  >     p  A  †   !    :  >  !  4   ˘  ›  ¯  ﬂ  ™     "  €  û   ˜  #      ˙  "  $  %  ¯  $  Q     &  Ë       Ö     '  &  ˆ       (        '  Q     )  Ë      Ö     *  )  Â       +        *  Ö     ,  (  +  Ö     -  ,    Ö     .  Ë   ˜  9     /  y   .  É     0  /  (   Ö     1  0  !  Å     2  -  1  Q     3  Ë           4     1   ˇ   ë  3  Q     5  Ë       Ö     6  5  Y       7        6  Ö     8  7  4  Ö     9  8  4   Q     :  Ë      É     ;  :     Ö     <  ;  ¯       =        <  z        >  =       ?        >  Å     @  I   2  Ö     A  9  
+  Å     B  @  A  é     C  ˙  B  Ö     D  ?    É     E  I   D  é     F  C  E  >  2  F  Ö     G  (  >   Ö     H  9  1  Å     I  G  H  Ö     J  +  >   Ö     K  ?  #   Å     L  J  K  P     M  I  L  A  £   N    ±   >  N  M  A  †   O    8  >  O  ∞  A  †   P    :  >  P  /  ˘  #  ¯  %  ™     Q  €  l  ˜  R      ˙  Q  S  T  ¯  S  Q     U  Ë       Ö     V  U  ø  Q     W  Ë      Ö     X  W  ◊  P     Y  V  X  9     Z  y   Y  É     [  Z  (   Ö     \  [  4   é     ]  Ë   ∞  9     ^  ó   ]       _     1     D   ^  Ö     `  _  c  É     a  I   `  é     b  ˚  a  P     c  \  \  \  Å     d  b  c  >  2  d  Ö     e  \  M   P     f  e  }   A  £   g    ±   >  g  f  A  †   h    8  >  h  ◊  A  †   i    :  >  i  H  ˘  R  ¯  T  ™     j  €  ô   ˜  k      ˙  j  l  m  ¯  l  Q     n  Ë           o     1   4   8   n  Q     p  Ë           q     1   Q  '   p  Ö     r  o  q  Q     s  Ë       Ö     t  s  ı   Q     u  Ë      Ö     v  u     Å     w  t  v       x     
+   w  É     y  x  (        z        y  Q     {  Ë       Ö     |  {  ı   Q     }  Ë      Ö     ~  }     É       |  ~       Ä     
+     É     Å  Ä  (        Ç        Å  Ö     É  z  Ç  Ö     Ñ  É  æ       Ö     1   @  1  Ñ  É     Ü  Ö  (   Ö     á  r  Ü  Q     à  Ë           â     0   M   à  Q     ä  Ë           ã     0   ä  e  Ö     å  â  ã  Q     ç  Ë      Ö     é  ç  ¸       è        é  Ö     ê  å  è  Ö     ë  ê  8   Ö     í  á  /   Å     ì  I   í  Ö     î  ë  +   Å     ï  ì  î  é     ñ  ˝  ï  >  2  ñ  Ö     ó  á  1  Ö     ò  ë  1  P     ô  ó  ò  A  £   ö    ±   >  ö  ô  A  †   õ    8  >  õ  ı  A  †   ú    :  >  ú    ˘  k  ¯  m  ™     ù  €  ™  ˜  û      ˙  ù  ü  †  ¯  ü  é     °  Ë   ?  9     ¢  y   °  Ö     £  4   ¢  Å     §  ¸   £  é     •  ˛  §  >  2  •  A  †   ¶    8  >  ¶  5  A  †   ß    :  >  ß  /   ˘  û  ¯  †  ™     ®  €  ï  ˜  ©      ˙  ®  ™  ´  ¯  ™  Q     ¨  Ë      Ö     ≠  ¨  K       Æ        ≠  Ö     Ø  Æ  @  Å     ∞  D   Ø  é     ±  Ÿ  ∞  >  2  ±  A  †   ≤    8  >  ≤  S  A  †   ≥    :  >  ≥  ¸   A  Œ  µ  Ì   ¥  Ø   =     ∂  µ  ∫     ∑  ∂  (   ˜  ∏      ˙  ∑  π  ∏  ¯  π  A  Œ  ∫  Ì   ¥  ±   =     ª  ∫  Ö     º  D   ª  é     Ω  ˇ  º  A    æ    	   >  æ  Ω  ˘  ∏  ¯  ∏  ˘  ©  ¯  ´  ™     ø  €  ©  ˜  ¿      ˙  ø  ¡  ¿  ¯  ¡  é     ¬  Ë   ?  9     √  y   ¬  É     ƒ  √  (   Ö     ≈  ƒ  !  é     ∆  Ë     9     «  ó   ∆       »     1   	  D   «  Ö     …  »  :   Å        I   ≈  é     À       P     Õ  …  …  …       Ã     .   Û     Õ  Ö     Œ  À  Ã  >  3  Œ  Q     œ  Ë           –     1      H  œ  Q     —  Ë           “     1   N     —  Ö     ”  –  “  Q     ‘  Ë            ’     1   d  4   ‘  Ö     ÷  ”  ’  Q     ◊  Ë            ÿ     1   :  ë  ◊  Ö     Ÿ  ÷  ÿ  Q     ⁄  Ë       Ö     €  ⁄    Q     ‹  Ë      Ö     ›  ‹    Å     ﬁ  €  ›       ﬂ     
+   ﬁ       ‡     0   (   ﬂ  P     ‚  ‡  ‡  ‡       ·     .       ‚  =     „  3  Ö     ‰  Ÿ  ¸   P     Ê  ‰  ‰  ‰       Â     .   „  ·  Ê  >  2  Â  Ö     Á  ≈  
+  P     Ë  Á  }   A  £   È    ±   >  È  Ë  A  †   Í    8  >  Í  5  A  †   Î    :  >  Î  /   ˘  ¿  ¯  ¿  ˘  ©  ¯  ©  ˘  û  ¯  û  ˘  k  ¯  k  ˘  R  ¯  R  ˘  #  ¯  #  ˘  ›  ¯  ›  =     Ï  2  A    Ì    Ø   >  Ì  Ï  =     Ó    >  Ô  Ó  =       Ô  ˛    ¯  ◊  ™     Ò  ‰     ˜  Ú      ˙  Ò  Û  Ú  ¯  Û  æ     Ù  Â   (   ©     ı  Ù  I   }   V  ”  ˆ  Ú   Ò   X     ˜  ˆ  Ë      }   O     ¯  ˜  ˜            é     ˘  ¯  	  A    ˙    Ø   >  ˙  ˘  A  †   ˚    8  >  ˚    A  †   ¸    :  >  ¸  /  A    ˝    Ø   =     ˛  ˝  Ö     ˇ  1  ı  é      	  ˛  ˇ  A    	    	   >  	   	  =     	    ˛  	  ¯  Ú  =     	    ˛  	  8  6     	      		  7     	  7     	  7     	  ¯  	  ;  ¶   	     ò   ;  ¶   	     ò   ;    	     ˆ   ;  ¶   	     ò   ;  ≠   !	     ≥   ;  ≠   s	     ≥   ;  ≠   ≤	     ≥   A  Ï   
+	  P   Ø   ˘  	  ¯  	  ˘  	  ¯  	  ˆ  	   	      ˘  "	  ¯  "	  =  ¨   #	  !	  ™  Æ   $	  ∞   #	  õ     %	  $	  ˜  &	      ˙  %	  	  &	  ¯  &	  Q     '	  #	     ™     (	  '	  Ø   ©     )	  (	  ±   Ø   P  ¨   *	  )	  ±   Ç  ¨   +	  #	  *	  >  !	  +	  ˘  	  ¯  	  =     ,	  	  ±     -	  ,	  ©  ˜  .	      ˙  -	  .	  /	  ¯  /	  ˘  	  ¯  .	  ˘  0	  ¯  0	  =     3	  	       4	     &   3	  ¥  A  Õ  5	  
+	     4	  =     6	  5	  Q     7	  6	     ∫     8	  7	  <   ˜  9	      ˙  8	  :	  9	  ¯  :	  O     ;	  6	  6	            É     <	  ;	  	  Q     =	  <	          >	        =	  ∏     ?	  >	  	  ˜  @	      ˙  ?	  A	  @	  ¯  A	       B	     B   <	  ∏     C	  B	  ]  ˜  D	      ˙  C	  E	  D	  ¯  E	       F	     1     ]  B	  É     G	  I   F	       H	     (   G	  	       I	        H	  	       J	     (   B	  <   P     K	  J	  J	  J	  à     L	  <	  K	  î     M	  	  L	       N	     (   M	  }        O	        M	  ©     P	  	  O	  N	  A  Œ  Q	  
+	  	   :  =     R	  Q	  Ö     S	  R	  	  =     T	  	  o     U	  T	  Ö     V	  U	  `  Å     W	  S	  V	       X	        W	  Ö     Y	  d  X	  A  Œ  Z	  
+	  	   :  =     [	  Z	  Ö     \	  [	  	  =     ]	  	  o     ^	  ]	  Å     _	  \	  ^	       `	        _	  Ö     a	  Y	  `	  Å     b	  :  a	  =     c	  	  Q     d	  6	     Ö     e	  ˛   d	  Ö     f	  e	  b	  Ö     g	  f	  I	  Ö     h	  	  P	  Å     i	  *   h	  Ö     j	  g	  i	  é     k	  	  j	  Å     l	  c	  k	  >  	  l	  ˘  D	  ¯  D	  ˘  @	  ¯  @	  ˘  9	  ¯  9	  ˘  1	  ¯  1	  ˘   	  ¯   	  =     m	  	  Ä     n	  m	  û   >  	  n	  ˘  	  ¯  	  ˘  o	  ¯  o	  ˆ  p	  r	      ˘  t	  ¯  t	  =  ¨   u	  s	  ™  Æ   v	  ∞   u	  õ     w	  v	  ˜  x	      ˙  w	  p	  x	  ¯  x	  Q     y	  u	     ™     z	  y	  Ø   ©     {	  z	  ±   Ø   P  ¨   |	  {	  ±   Ç  ¨   }	  u	  |	  >  s	  }	  ˘  q	  ¯  q	  =     ~	  	  ±     	  ~	  ©  ˜  Ä	      ˙  	  Ä	  Å	  ¯  Å	  ˘  p	  ¯  Ä	  ˘  Ç	  ¯  Ç	  =     Ñ	  	       Ö	     &   Ñ	  ¥  A  Õ  á	  
+	  Ü	  Ö	  =     à	  á	  Q     â	  à	     ∫     ä	  â	  <   ˜  ã	      ˙  ä	  å	  ã	  ¯  å	  O     ç	  à	  à	            É     é	  ç	  	  Q     è	  é	          ê	        è	  ∏     ë	  ê	  {   ˜  í	      ˙  ë	  ì	  í	  ¯  ì	       î	     B   é	  ∏     ï	  î	  	  ˜  ñ	      ˙  ï	  ó	  ñ	  ¯  ó	       ò	     1   3   	  î	  É     ô	  I   ò	       ö	     (   ô	  	       õ	        ö	  	       ú	     (   î	  <   P     ù	  ú	  ú	  ú	  à     û	  é	  ù	  î     ü	  	  û	       †	     (   ü	  }        °	        ü	  ©     ¢	  	  °	  †	  =     £	  	  Q     §	  à	     Ö     •	  N   §	  Ö     ¶	  •	  õ	  Ö     ß	  ˚   ¢	  Å     ®	    ß	  Ö     ©	  ¶	  ®	  é     ™	  	  ©	  Å     ´	  £	  ™	  >  	  ´	  ˘  ñ	  ¯  ñ	  ˘  í	  ¯  í	  ˘  ã	  ¯  ã	  ˘  É	  ¯  É	  ˘  r	  ¯  r	  =     ¨	  	  Ä     ≠	  ¨	  û   >  	  ≠	  ˘  o	  ¯  p	  ˘  Æ	  ¯  Æ	  ˆ  Ø	  ±	      ˘  ≥	  ¯  ≥	  =  ¨   ¥	  ≤	  ™  Æ   µ	  ∞   ¥	  õ     ∂	  µ	  ˜  ∑	      ˙  ∂	  Ø	  ∑	  ¯  ∑	  Q     ∏	  ¥	     ™     π	  ∏	  Ø   ©     ∫	  π	  ±   Ø   P  ¨   ª	  ∫	  ±   Ç  ¨   º	  ¥	  ª	  >  ≤	  º	  ˘  ∞	  ¯  ∞	  =     Ω	  	  ±     æ	  Ω	  ™  ˜  ø	      ˙  æ	  ø	  ¿	  ¯  ¿	  ˘  Ø	  ¯  ø	  ˘  ¡	  ¯  ¡	  =     ƒ	  	       ≈	     &   ƒ	  :  A  Õ  ∆	  
+	     ≈	  =     «	  ∆	  Q     »	  «	     ∫     …	  »	  <   ˜   	      ˙  …	  À	   	  ¯  À	  O     Ã	  «	  «	            É     Õ	  Ã	  	  Q     Œ	  Õ	          œ	        Œ	  ∏     –	  œ	  ˝   ˜  —	      ˙  –	  “	  —	  ¯  “	       ”	     B   Õ	  ∏     ‘	  ”	  	  ˜  ’	      ˙  ‘	  ÷	  ’	  ¯  ÷	       ◊	     1   +   	  ”	  É     ÿ	  I   ◊	       Ÿ	     (   ÿ	  	       ⁄	        Ÿ	         €	     (   ”	  <   P     ‹	  €	  €	  €	  à     ›	  Õ	  ‹	  î     ﬁ	  	  ›	       ﬂ	     (   ﬁ	  }        ‡	        ﬁ	  ©     ·	  	  ‡	  ﬂ	  A  Œ  ‚	  
+	  	   :  =     „	  ‚	  Q     ‰	  «	     Ö     Â	  ‰	  n  Å     Ê	  „	  Â	  Ö     Á	  Ê	  	       Ë	        Á	  Ö     È	  1  Ë	  Ö     Í	  Ê	  	  Ö     Î	  Ê	  	       Ï	        Î	  Å     Ì	  Í	  Ï	       Ó	        Ì	       Ô	     0   	  Ó	  Ö     	  È	  Ô	  Å     Ò	    	  =     Ú	  	  Ö     Û	  D   Ò	  Ö     Ù	  Û	  ⁄	  Ö     ı	  Q  ·	  Å     ˆ	  /   ı	  Ö     ˜	  Ù	  ˆ	  é     ¯	  	  ˜	  Å     ˘	  Ú	  ¯	  >  	  ˘	  ˘  ’	  ¯  ’	  ˘  —	  ¯  —	  ˘   	  ¯   	  ˘  ¬	  ¯  ¬	  ˘  ±	  ¯  ±	  =     ˙	  	  Ä     ˚	  ˙	  û   >  	  ˚	  ˘  Æ	  ¯  Ø	  =     ¸	  	  ˛  ¸	  8  6     
+      
+  7     ˛	  7     ˇ	  7      
+  7     
+  ¯  ˝	  A  Ï   
+  P   Ø   ˘  
+  ¯  
+  A  Œ  
+
+  
+  	
+  :  =     
+  
+
+  ∏     
+  
+  (   ˜  
+      ˙  
+  
+  
+  ¯  
+  ˛  }   ¯  
+  A  Õ  
+  
+  	
+  =     
+  
+  O     
+  
+  
+            É     
+  ˛	  
+       
+     B   
+       
+     (   
+  <   ∫     
+  
+   
+  ˜  
+      ˙  
+  
+  
+  ¯  
+  ˛  }   ¯  
+  A  Œ  
+  
+  
+  ±   =     
+  
+  Å     
+  
+  I        
+     %    
+  
+  A  Œ  
+  
+  
+  ±   =     
+  
+  ∫     
+  
+  !  ©      
+  
+  
+   
+  ∫     !
+  
+   
+  ˜  "
+      ˙  !
+  #
+  "
+  ¯  #
+  ˛  }   ¯  "
+  É     $
+   
+  D        %
+     (   !  $
+       &
+     1   %
+   
+  
+  É     '
+  I   &
+  P     (
+  
+  
+  
+  à     )
+  
+  (
+  A  Õ  +
+  
+  *
+  =     ,
+  +
+  O     -
+  ,
+  ,
+                 .
+     E   -
+  î     /
+  .
+  )
+       0
+     1   
+  
+  /
+  É     1
+  I   0
+  Ö     2
+  #   1
+       3
+     1   
+  
+  /
+  Ö     4
+  2
+  3
+  Å     5
+  0
+  4
+       6
+     1   L   
+  
+  É     7
+  I   6
+  î     8
+  ˇ	  )
+       9
+  8
+  Å     :
+  9
+  
+  Å     ;
+  I   
+  à     <
+  :
+  ;
+       =
+     +   <
+  }   I   Ö     >
+  $  5
+  Ö     ?
+  >
+  7
+  Ö     @
+  ?
+  '
+  A  Œ  A
+  
+  *
+  :  =     B
+  A
+  Ö     C
+  @
+  B
+  Ö     D
+  2  =
+  Å     E
+  8   D
+  Ö     F
+  C
+  E
+  ˛  F
+  8  6     K
+      		  7     H
+  7     I
+  7     J
+  ¯  G
+  ;    O
+     ˆ   ;  ¶   P
+     ò   ;  ≠   V
+     ≥   A  Ï   L
+  P   Ø   ˘  Q
+  ¯  Q
+  ˘  R
+  ¯  R
+  ˆ  S
+  U
+      ˘  W
+  ¯  W
+  =  ¨   X
+  V
+  ™  Æ   Y
+  ∞   X
+  õ     Z
+  Y
+  ˜  [
+      ˙  Z
+  S
+  [
+  ¯  [
+  Q     \
+  X
+     ™     ]
+  \
+  Ø   ©     ^
+  ]
+  ±   Ø   P  ¨   _
+  ^
+  ±   Ç  ¨   `
+  X
+  _
+  >  V
+  `
+  ˘  T
+  ¯  T
+  =     a
+  P
+  ±     b
+  a
+  ”  ˜  c
+      ˙  b
+  c
+  d
+  ¯  d
+  ˘  S
+  ¯  c
+  ˘  e
+  ¯  e
+  =     h
+  P
+       i
+     &   h
+  Ü	  A  Õ  k
+  L
+  j
+  i
+  =     l
+  k
+  Q     m
+  l
+     ∫     n
+  m
+  <   ˜  o
+      ˙  n
+  p
+  o
+  ¯  p
+  O     q
+  l
+  l
+            É     r
+  q
+  H
+  Q     s
+  r
+          t
+        s
+  ∏     u
+  t
+  Ñ  ˜  v
+      ˙  u
+  w
+  v
+  ¯  w
+       x
+     B   r
+  ∏     y
+  x
+  M
+  ˜  z
+      ˙  y
+  {
+  z
+  ¯  {
+       |
+     1   
+  M
+  x
+  É     }
+  I   |
+       ~
+     (   }
+  	       
+        ~
+  L        Ä
+     (   x
+  <   P     Å
+  Ä
+  Ä
+  Ä
+  à     Ç
+  r
+  Å
+  î     É
+  I
+  Ç
+       Ñ
+     (   É
+  }        Ö
+        É
+  ©     Ü
+  J
+  Ö
+  Ñ
+  =     á
+  O
+  Q     à
+  l
+     Ö     â
+  t  à
+  Ö     ä
+  â
+  
+  Ö     ã
+  	  Ü
+  Å     å
+  *   ã
+  Ö     ç
+  ä
+  å
+  é     é
+  N
+  ç
+  Å     è
+  á
+  é
+  >  O
+  è
+  ˘  z
+  ¯  z
+  ˘  v
+  ¯  v
+  ˘  o
+  ¯  o
+  ˘  f
+  ¯  f
+  ˘  U
+  ¯  U
+  =     ê
+  P
+  Ä     ë
+  ê
+  û   >  P
+  ë
+  ˘  R
+  ¯  S
+  =     í
+  O
+  ˛  í
+  8  6     ó
+      		  7     î
+  7     ï
+  7     ñ
+  ¯  ì
+  ;    °
+     ¢
+  ;    £
+     §
+  A  Ï   ò
+  P   Ø   ˘  •
+  ¯  •
+  A  Œ  ¶
+  ò
+  
+  Ø   =     ß
+  ¶
+  º     ®
+  ß
+  ô
+  ®     ©
+  ®
+  ˜  ™
+      ˙  ©
+  ´
+  ¨
+  ¯  ´
+  Q     ≠
+  î
+     ∫     Æ
+  ≠
+  õ
+  >  °
+  Æ
+  ˘  ™
+  ¯  ¨
+  >  °
+  ö
+  ˘  ™
+  ¯  ™
+  =     Ø
+  °
+  ®     ∞
+  Ø
+  ˜  ±
+      ˙  ∞
+  ≤
+  ≥
+  ¯  ≤
+  Q     ¥
+  î
+     ∏     µ
+  ¥
+  ú
+  >  £
+  µ
+  ˘  ±
+  ¯  ≥
+  >  £
+  ö
+  ˘  ±
+  ¯  ±
+  =     ∂
+  £
+  ˜  ∑
+      ˙  ∂
+  ∏
+  ∑
+  ¯  ∏
+  ˛  ˆ   ¯  ∑
+  O     π
+  î
+  î
+         à     ∫
+  π
+  ù
+       ª
+     
+   ∫
+  É     º
+  ª
+  *  é     Ω
+  º
+  >       æ
+     B   Ω
+       ø
+     1   
+  Ñ  æ
+  É     ¿
+  I   ø
+  A  Œ  ¡
+  ò
+  	   :  =     ¬
+  ¡
+  Ö     √
+  ¬
+  û
+  Q     ƒ
+  î
+      à     ≈
+  ƒ
+  >       ∆
+        ≈
+  Ö     «
+  ∆
+  ˝   Å     »
+  √
+  «
+  Q     …
+  î
+     à      
+  …
+  >       À
+         
+  Ö     Ã
+  À
+  O  Å     Õ
+  »
+  Ã
+       Œ
+        Õ
+  Ö     œ
+  !  Œ
+  Å     –
+  ¸   œ
+  Q     —
+  ï
+          “
+     (   —
+  ü
+  Ö     ”
+  G   “
+  Å     ‘
+  G  ”
+  Q     ’
+  ï
+          ÷
+        ’
+  É     ◊
+  I   ÷
+  Ö     ÿ
+  8   ◊
+  Å     Ÿ
+  ‘
+  ÿ
+       ⁄
+     +   Ÿ
+  .   I   ©     €
+  ñ
+  D   ⁄
+  Ö     ‹
+  ˛   ¿
+  Å     ›
+    ‹
+  Ö     ﬁ
+  ›
+  ß
+  Ö     ﬂ
+  ﬁ
+  –
+  Ö     ‡
+  ﬂ
+  €
+  é     ·
+  †
+  ‡
+  ˛  ·
+  8  6     ı
+      ˆ
+  ¯  ‚
+  ;  ˚
+  ˙
+     ¸
+  =     Ê
+  ‰
+  =     Ë
+  Á
+  =     Í
+  È
+  P     „
+  Ê
+  Ë
+  Í
+  A  Ï   ˜
+  P   Ø   ˘  ˝
+  ¯  ˝
+  Q     ˛
+  „
+      O     ˇ
+  ˛
+  ˛
+            A  Õ     ˜
+  Ø   =          O                     É       ˇ
+    A  Õ    ˜
+  ±   =         O                     î           A  Õ    ˜
+  8  =     	    O     
+  	  	            î         
+  A  Õ    ˜
+  :  =         O                     î           A  Œ    ˜
+  	   Ø   =         Ö       z     A  Œ    ˜
+  	   ±   =         à           Ö           A  Œ    ˜
+  	   Ø   =         Ö       z     A  Œ    ˜
+  	   8  =         à           Ö           Ö       ¯
+    Å          ˘
+  P     !           A    "  ˙
+  Ø   >  "  !  Q     #  „
+      O     $  #  #            A    %  ˙
+  ±   >  %  $  Q     &  „
+     O     '  &  &            A    (  ˙
+  8  >  (  '  Q     )  „
+     Q     *  )      A  †   +  ˙
+  :  >  +  *  Q     ,  „
+     Q     -  ,     A  †   .  ˙
+  	   >  .  -  Q     /  „
+     O     0  /  /        A  £   1  ˙
+  ¥  >  1  0  =     2  ˙
+  Q     3  2      >  Î
+  3  A  Ò
+  4  Î
+  ±   =     5  4       6  5  >  4  6  Q     7  2     >  Ì
+  7  Q     8  2     >  Ô
+  8  Q     9  2     >  
+  9  Q     :  2     >  Ú
+  :  Q     ;  2     >  Û
+  ;  ˝  8  6     N      ˆ
+  ¯  <  ;    ù     û  ;    ô     ˆ   ;    ì     î  ;    ç     é  ;    á     à  ;    Å     Ç  ;  ¶   |     ò   ;    v     w  ;    p     q  ;  †   l     m  ;    g     h  ;    ü     †  ;  †   ö     }   ;    ï     ñ  ;    è     ê  ;    â     ä  ;    É     Ñ  ;    }     ~  ;    x     y  ;    r     s  ;  †   n     I   ;    i     j  ;    °     ¢  ;    õ     ú  ;    ó     ò  ;    ë     í  ;    ã     å  ;    Ö     Ü  ;         Ä  ;    z     {  ;    t     u  ;    o     ˆ   ;  †   k     }   ;  ≠   å     ≥   ;  )  *     O   ;  ï  ñ     K   =     ?  >  =     B  @  =     D  C  =     G  E  =     I  H  =     L  J  P 	    =  ?  B  D  G  I  L  A  Ï   O  P   Ø   =     P  S   =     Q  U   =     R  V   =     S  W   =     T  Y   ˘  £  ¯  £  Q     §  =          •     +   §  }   p       ¶     +   •  ,  -  n     ß  ¶  Q     ®  =     A  Õ  ©  O  Ø   =     ™  ©  O     ´  ™  ™            É     ¨  ®  ´       ≠     B   ¨       Æ     (   ≠  <   P     Ø  Æ  Æ  Æ  à     ∞  ¨  Ø       ±     1     U  Æ  É     ≤  I   ±  Q     ≥  =     Q     ¥  =     Q     µ  =     Q     ∂  =     9 
+    ∑  Í   ß  ≥  ¥  µ  ∂  ≤  Q     ∏  =          π     E   ∏  >  g  π  ™     ∫  ß  Î  ®     ª  ∫  ˜  º      ˙  ª  Ω  æ  ¯  Ω  ™     ø  ß  ∏  >  i  ø  ˘  º  ¯  æ  >  i  ö
+  ˘  º  ¯  º  =     ¿  i  ˜  ¡      ˙  ¿  ¬  √  ¯  ¬  A  †   ƒ  g  ±   =     ≈  ƒ       ∆        ≈  ∫     «  ∆    P  …     «  «  «  ©     »     W  V  =     À  g       Ã     D   »  À       Õ     E   Ã  =     Œ  g       œ     D   Œ  Õ  =     –  g  Q     —  ∑     Q     “  —      é     ”  Õ  “  Å     ‘  –  ”  Q     ’  ∑     Q     ÷  ’     é     ◊  œ  ÷  Å     ÿ  ‘  ◊       Ÿ     E   ÿ  >  g  Ÿ  ˘  ¡  ¯  √  Q     ⁄  =     Q     €  ⁄          ‹        €  ∫     ›  ‹  (   ˜  ﬁ      ˙  ›  ﬂ  ‡  ¯  ﬂ  Q     ·  =     Q     ‚  ∑     Q     „  ‚      Q     ‰  ∑     Q     Â  ‰     P     Ê  „  }   Â  Å     Á  ·  Ê       Ë     E   Á  >  g  Ë  ˘  ﬁ  ¯  ‡  Q     È  =     Q     Í  È           Î        Í  ∫     Ï  Î  (   ˜  Ì      ˙  Ï  Ó  Ô  ¯  Ó  Q       =     Q     Ò  ∑     Q     Ú  Ò     Q     Û  ∑     Q     Ù  Û      P     ı  }   Ú  Ù  Å     ˆ    ı       ˜     E   ˆ  >  g  ˜  ˘  Ì  ¯  Ô  Q     ¯  =     Q     ˘  ∑     Q     ˙  ˘      Q     ˚  ∑     Q     ¸  ˚     P     ˝  ˙  ¸  }   Å     ˛  ¯  ˝       ˇ     E   ˛  >  g  ˇ  ˘  Ì  ¯  Ì  ˘  ﬁ  ¯  ﬁ  ˘  ¡  ¯  ¡  A  Œ     O  ¥  Ø   =          ∫         (   ˜        ˙        ¯    A  Õ    O  ±   =         O                     î         ∞       	     1   
+  
+    É     
+  I   	  Ö       #   
+            1   
+  
+    Ö           Å       	              1   L  X  Æ  É       I     =       g  î         ∞           >  l    =       l  ∏         }   ˜        ˙        ¯    >  l  }   ˘    ¯    Ö       Y    Ö           A  Œ    O  ¥  ±   =         Ö           =       l  Ö       j    Å       3     Ö            >  k     ˘    ¯    =     !  k  Q     "  =     =     #  g  9     $  
+  "  #  X  }   Å     %  !  $  >  k  %  ±     &  ß  ”  ˜  '      ˙  &  (  '  ¯  (       +     &   ß  Ü	  A  †   ,  *  +  =     -  ,  >  n  -  ˘  '  ¯  '       .     1   ¯   M  Æ  É     /  I   .  Ö     0  ˙   /  A  Œ  1  O  ¥  Ø   =     2  1  ∏     3  2  (   ©     4  3  0  }   =     5  n  Ö     6  ˙   5  Å     7  6  4  A  †   8  g  ±   =     9  8  Ö     :  c  9  Å     ;  I   :  Ö     <  7  ;  ™     =  ß  l  ˜  >      ˙  =  ?  @  ¯  ?  A  Œ  A  O  
+  Ø   =     B  A  ∫     C  B  ô
+  >  p  C  ˘  >  ¯  @  >  p    ˘  >  ¯  >  =     D  p  ˜  E      ˙  D  F  G  ¯  F  Q     H  =     Q     I  H     ∏     J  I  õ
+  >  r  J  ˘  E  ¯  G  >  r    ˘  E  ¯  E  =     K  r  ˜  L      ˙  K  M  N  ¯  M  Q     O  =     Q     P  O     ∏     Q  P  ú
+  >  t  Q  ˘  L  ¯  N  >  t    ˘  L  ¯  L  =     R  t  ˜  S      ˙  R  T  U  ¯  T  Q     V  =     O     W  V  V         à     X  W  ù
+       Y     
+   X  É     Z  Y  *       [        Z  é     \  [  >  Q     ]  \      ∏     ^  ]  *   ˜  _      ˙  ^  `  a  ¯  `  Q     b  \     ∏     c  b  d  >  v  c  ˘  _  ¯  a  >  v    ˘  _  ¯  _  =     d  v  ˜  e      ˙  d  f  e  ¯  f  A  Œ  g  O  	   :  =     h  g  Ö     i  h  Z  Q     j  =     Q     k  j      à     l  k  >       m        l  Ö     n  m  `  Å     o  i  n       p        o  Ö     q  d  p  Å     r  :  q  A  Œ  s  O  
+  Ø   =     t  s  Ö     u  +  t  Ö     v  u  r  é     w  [  v  >  o  w  ˘  e  ¯  e  ˘  S  ¯  U  ™     x  ß  l  ˜  y      ˙  x  z  {  ¯  z  Q     |  =     æ     }  |    >  x  }  ˘  y  ¯  {  >  x    ˘  y  ¯  y  =     ~  x  ˜        ˙  ~  Ä  Å  ¯  Ä  Q     Ç  =     Q     É  Ç     ∏     Ñ  É  ú
+  >  z  Ñ  ˘    ¯  Å  >  z    ˘    ¯    =     Ö  z  ˜  Ü      ˙  Ö  á  Ü  ¯  á  ˘  à  ¯  à  ˆ  â  ã      ˘  ç  ¯  ç  =  ¨   é  å  ™  Æ   è  ∞   é  õ     ê  è  ˜  ë      ˙  ê  â  ë  ¯  ë  Q     í  é     ™     ì  í  Ø   ©     î  ì  ±   Ø   P  ¨   ï  î  ±   Ç  ¨   ñ  é  ï  >  å  ñ  ˘  ä  ¯  ä  =     ó  |  ±     ò  ó  ”  ˜  ô      ˙  ò  ô  ö  ¯  ö  ˘  â  ¯  ô  ˘  õ  ¯  õ  =     ù  |       û     &   ù  Ü	  A  Õ  ü  O  j
+  û  =     †  ü  Q     °  †     ∫     ¢  °  <   ˜  £      ˙  ¢  §  •  ¯  §  Q     ¶  =     Q     ß  ¶      Q     ®  †      É     ©  ß  ®       ™        ©  ∏     ´  ™  '   >  }  ´  ˘  £  ¯  •  >  }    ˘  £  ¯  £  =     ¨  }  ˜  ≠      ˙  ¨  Æ  Ø  ¯  Æ  Q     ∞  =     Q     ±  ∞     Q     ≤  †     É     ≥  ±  ≤       ¥        ≥  ∏     µ  ¥  c  >    µ  ˘  ≠  ¯  Ø  >      ˘  ≠  ¯  ≠  =     ∂    ˜  ∑      ˙  ∂  ∏  π  ¯  ∏  Q     ∫  =     Q     ª  ∫     Q     º  †     É     Ω  ª  º       æ        Ω  ∏     ø  æ  1  >  Å  ø  ˘  ∑  ¯  π  >  Å    ˘  ∑  ¯  ∑  =     ¿  Å  ˜  ¡      ˙  ¿  ¬  ¡  ¯  ¬  Q     √  †     Ö     ƒ  t  √  é     ≈  ]  ƒ  >  o  ≈  ˘  ¡  ¯  ¡  ˘  ú  ¯  ú  ˘  ã  ¯  ã  =     ∆  |  Ä     «  ∆  û   >  |  «  ˘  à  ¯  â  ˘  Ü  ¯  Ü  ˘  S  ¯  S  ™     »  ß  û   ˜  …      ˙  »     À  ¯     Q     Ã  =     æ     Õ  Ã  (   >  É  Õ  ˘  …  ¯  À  >  É    ˘  …  ¯  …  =     Œ  É  ®     œ  Œ  ˜  –      ˙  œ  —  “  ¯  —  ™     ”  ß  ò   ˜  ‘      ˙  ”  ’  ÷  ¯  ’  Q     ◊  =     æ     ÿ  ◊    >  á  ÿ  ˘  ‘  ¯  ÷  >  á    ˘  ‘  ¯  ‘  =     Ÿ  á  >  Ö  Ÿ  ˘  –  ¯  “  >  Ö  ö
+  ˘  –  ¯  –  =     ⁄  Ö  ®     €  ⁄  ˜  ‹      ˙  €  ›  ﬁ  ¯  ›  ™     ﬂ  ß  l  ˜  ‡      ˙  ﬂ  ·  ‚  ¯  ·  Q     „  =     æ     ‰  „    >  ã  ‰  ˘  ‡  ¯  ‚  >  ã    ˘  ‡  ¯  ‡  =     Â  ã  >  â  Â  ˘  ‹  ¯  ﬁ  >  â  ö
+  ˘  ‹  ¯  ‹  =     Ê  â  ®     Á  Ê  ˜  Ë      ˙  Á  È  Í  ¯  È  ™     Î  ß  ï  ˜  Ï      ˙  Î  Ì  Ó  ¯  Ì  Q     Ô  =     æ       Ô    >  è    ˘  Ï  ¯  Ó  >  è    ˘  Ï  ¯  Ï  =     Ò  è  >  ç  Ò  ˘  Ë  ¯  Í  >  ç  ö
+  ˘  Ë  ¯  Ë  =     Ú  ç  ®     Û  Ú  ˜  Ù      ˙  Û  ı  ˆ  ¯  ı  ™     ˜  ß  ™  ˜  ¯      ˙  ˜  ˘  ˙  ¯  ˘  Q     ˚  =     æ     ¸  ˚    >  ì  ¸  ˘  ¯  ¯  ˙  >  ì    ˘  ¯  ¯  ¯  =     ˝  ì  >  ë  ˝  ˘  Ù  ¯  ˆ  >  ë  ö
+  ˘  Ù  ¯  Ù  =     ˛  ë  Q     ˇ  =     =        g  9       	  ˇ       Q       =     =       g  9       ó
+        Å           Q       =     =       g  9       K
+        Å     	      ©     
+  ˛  ^  ?          
+  Ö         Æ                 P  …    ˛  ˛  ˛  ©         b  ˆ             1     c  Æ  É       I     Ö       >     ™       ß  ∏  ©           }   ™       ß  Î  ®         ˜        ˙        ¯    ™       ß  ∏  >  ï    ˘    ¯    >  ï  ö
+  ˘    ¯    =       ï  ˜        ˙        ¯    ∏       Æ  ¸   >  ó    ˘    ¯    >  ó    ˘    ¯    =        ó  ™     !  ß  Î  ®     "  !  ˜  #      ˙  "  $  %  ¯  $  ™     &  ß  ∏  >  õ  &  ˘  #  ¯  %  >  õ  ö
+  ˘  #  ¯  #  =     '  õ  ®     (  '  ˜  )      ˙  (  *  +  ¯  *  ™     ,  ß  ò   ˜  -      ˙  ,  .  /  ¯  .  Q     0  =     æ     1  0    >  ü  1  ˘  -  ¯  /  >  ü    ˘  -  ¯  -  =     2  ü  >  ù  2  ˘  )  ¯  +  >  ù  ö
+  ˘  )  ¯  )  =     3  ù  ˜  4      ˙  3  5  4  ¯  5  =     6  g  î     7  6  ∞       8  7       9     +   8  }   I   A  Œ  :  O  :  Ø   =     ;  :  Ö     <  ;  j  A  Œ  =  O  8  Ø   =     >  =  Ö     ?  >  3   É     @  <  ?  A  Œ  A  O  :  ±   =     B  A  Ö     C  B  j  Å     D  C  1  A  Œ  E  O  :  8  =     F  E  Ö     G  F  j  A  Œ  H  O  8  8  =     I  H  Ö     J  I  3   É     K  G  J  P     L  @  D  K       M     E   L  É     N  M  ∞       O     E   N  =     P  g  î     Q  P  O       R     (   Q  	  Q     S  ∑     Ö     T  S  ˚        U        R  T  Ö     V  U  1       W     (   9  	  Q     X  ∑          Y        W  X  A  Œ  Z  O  ¥  ±   =     [  Z  Ö     \  [  j  A  Œ  ]  O  ¥  Ø   =     ^  ]  ∫     _  ^  (   ©     `  _  \  8   Ö     a  Y  `  Å     b  a  V  Q     c  ∑     Ö     d  b  c       e     1   I   ∞  Æ  É     f  I   e  Ö     g  d  f  >  ö  g  ˜  h      ˙     i  h  ¯  i  =     j  g  î     k  j  ∞       l  k  Å     m  l    à     n  m  û       o     +   n    I   É     p  I   9       q     (   p  	       r        q  d  Ö     s  r  8   Ö     t  4   o  Å     u  t  s  Ö     v  -   o  Å     w  .   v  Å     x  w  s  A  Œ  y  O  ¥  ±   =     z  y  Ö     {  x  z  A  Œ  |  O  ¥  Ø   =     }  |  ∫     ~  }  (   ©       ~  {  u  ™     Ä  ß  Î  ˜  Å      ˙  Ä  Ç  É  ¯  Ç  Q     Ñ  =          Ö        Ñ  ∏     Ü  Ö  (   >  °  Ü  ˘  Å  ¯  É  >  °    ˘  Å  ¯  Å  =     á  °  P  …  â  á  á  á  ©     à  â  e  Û   é     ä  à    >  ô  ä  ˘  h  ¯  h  ˘  4  ¯  4  A  Œ  ã  O  Ø   :  =     å  ã       ç     +   å  (   f  A  Œ  é  O  Ø   :  =     è  é  ∫     ê  è  <   ©     ë  ê  ç  I   =     í  k  ©     ì  ˛  G   I   Ö     î  í  ì       ò     &   ß  ó  A    ô  ñ  ò  =     ö  ô  Å     õ  <  î  Å     ú  õ    P     ù  ú  ú  ú  =     û  ô  Å     ü  ù  û  Å     †  ü  	  Å     °  †    é     ¢  °    Ö     £  ö  ¢  Q     §  ∑      Ö     •  £  §  =     ¶  ö  Ö     ß  ¶    P     ®  ß  ß  ß  Å     ©  •  ®  Q     ™  ∑     =     ´  o  Å     ¨  ™  ´  é     ≠  ¨    Å     Æ  ©  ≠  é     Ø  Æ  ë  P     ∞  Ø  I   >  M  ∞  ˝  8  6     ¿      ˆ
+  ¯  ±  ;    œ     ˆ   ;    –     —  =     ¥  ≥  =     ∂  µ  =     ∏  ∑  =     ∫  π  =     º  ª  =     æ  Ω  P 	    ≤  ¥  ∂  ∏  ∫  º  æ  A  Ï   ¡  P   Ø   ˘  “  ¯  “  Q     ”  ≤          ‘     +   ”  }   p       ’     +   ‘  ,  -  n     ÷  ’  Q     ◊  ≤     A  Õ  ÿ  ¡  Ø   =     Ÿ  ÿ  O     ⁄  Ÿ  Ÿ            É     €  ◊  ⁄       ‹     B   €       ›     (   ‹  <   Ø     ﬁ  ÷  ”  ˜  ﬂ      ˙  ﬁ  ‡  ·  ¯  ‡  ±     ‚  ÷  „  >  –  ‚  ˘  ﬂ  ¯  ·  >  –    ˘  ﬂ  ¯  ﬂ  =     „  –  ˜  ‰      ˙  „  Â  Ê  ¯  Â       Á     1   >  p  ›  Ö     Ë  D   Á  É     È  I   Ë  Q     Í  ≤     ∫     Î  Í  (   ˜  Ï      ˙  Î  Ì  Ó  ¯  Ì  à     Ô  È  ≈  é       ƒ  Ô  >  œ    ˘  Ï  ¯  Ó  Ç     Ò  ÷  ”  o     Ú  Ò  A  Œ  Û  ¡  	   :  =     Ù  Û  Ö     ı  Ù    Ö     ˆ  Ú  4  Å     ˜  ı  ˆ       ¯        ˜  ∫     ˘  ¯  !  ©     ˙  ˘  I   d  Ö     ˚  ˙  È  à     ¸  ˚  ≈  é     ˝  ∆  ¸  >  œ  ˝  ˘  Ï  ¯  Ï  ˘  ‰  ¯  Ê  ™     ˛  ÷  „  ˜  ˇ      ˙  ˛       ¯               1   ∞     ›  Ö       M     É       I     Q       ≤     ∫           ˜        ˙      	  ¯    à     
+    ≈  é       »  
+  >  œ    ˘    ¯  	  Q       ≤     ∫           ˜        ˙        ¯    Ö         ˚   à         ≈  é       …    >  œ    ˘    ¯    A  Œ    ¡  ¥  8  =         ∫         (   ˜        ˙        ¯    à         ≈  é       »    >  œ    ˘    ¯    ˘    ¯    ˘    ¯    ˘  ˇ  ¯    ™       ÷     ˜        ˙        ¯              1   >     ›  Ö            É     !  I      Q     "  ≤          #     (   "  }   Ö     $  !  #  é     %  ›  $  >  œ  %  ˘    ¯         &     1   {   ı   ›  Ö     '  M   &  É     (  I   '  A  Œ  )  ¡  ¥  :  =     *  )  Ö     +  (  *  à     ,  +  ≈  é     -  Œ  ,  >  œ  -  ˘    ¯    ˘  ˇ  ¯  ˇ  ˘  ‰  ¯  ‰  =     .  œ  P     /  .  I   >  ø  /  ˝  8  6     ?      ˆ
+  ¯  0  ;  H  G     I  =     3  2  =     5  4  =     7  6  =     9  8  P     1  3  5  7  9  A  Ï   @  P   Ø   A  A  B  Z   Ø   ˘  J  ¯  J  A  Œ  K  B  Ø   :  =     L  K  A  Œ  M  B  ±   Ø   =     N  M  A  Œ  O  B  ±   ±   =     P  O  Q     Q  1     Å     R  Q  C       S     +   R  D  F       W     +   S  D  V  m  T  X  W  Q     Y  1     Q     [  X           ^     &   [  ]  A  \  _  B  8  ^  =     `  _  Q     a  Y      è     b  `  a  Q     c  X          d     &   c  ]  A  \  e  B  8  d  =     f  e  Q     g  Y     è     h  f  g  Q     j  b      Q     k  h      Å     l  j  k  Q     m  b     Q     n  h     Å     o  m  n  Q     p  b     Q     q  h     Å     r  p  q  Q     s  b     Q     t  h     Å     u  s  t  P     i  l  o  r  u  Q     v  X          w     &   v  ]  A  \  x  B  8  w  =     y  x  Q     z  Y     è     {  y  z  Q     }  i      Q     ~  {      Å       }  ~  Q     Ä  i     Q     Å  {     Å     Ç  Ä  Å  Q     É  i     Q     Ñ  {     Å     Ö  É  Ñ  Q     Ü  i     Q     á  {     Å     à  Ü  á  P     |    Ç  Ö  à  Q     â  X          ä     &   â  ]  A  \  ã  B  8  ä  =     å  ã  Q     ç  Y     è     é  å  ç  Q     ê  |      Q     ë  é      Å     í  ê  ë  Q     ì  |     Q     î  é     Å     ï  ì  î  Q     ñ  |     Q     ó  é     Å     ò  ñ  ó  Q     ô  |     Q     ö  é     Å     õ  ô  ö  P     è  í  ï  ò  õ  Q     ú  1      O     ù  ú  ú            P     û  ù  I   ë     ü

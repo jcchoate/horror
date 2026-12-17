@@ -43,6 +43,7 @@ struct U {
 @group(0) @binding(2) var pTexNormal: texture_2d<f32>;
 @group(0) @binding(3) var pTexRough: texture_2d<f32>;
 @group(0) @binding(4) var pSamp: sampler;
+@group(0) @binding(5) var medTexAlbedo: texture_2d<f32>;
 
 // material ids — must match MAT in game.luau
 const M_FLOOR = 0;
@@ -60,9 +61,10 @@ const M_EYES = 14;  // the thing's eyes
 const M_ITEM = 15;  // pickup tools, keys & hardware details
 const M_HAND = 16;  // first-person hands, sleeves & tool metals
 const M_GLOW = 17;  // thrown glowsticks & active neon beacons
+const M_PROP = 18;  // baked RGB static 3D medical props
 
 // base albedo per material (matches MATCOLOR in game.luau)
-const ALBEDO = array<vec3<f32>, 18>(
+const ALBEDO = array<vec3<f32>, 19>(
     vec3<f32>(0.30, 0.26, 0.21),   // 0  damp carpet
     vec3<f32>(0.62, 0.50, 0.26),   // 1  yellow wallpaper
     vec3<f32>(0.42, 0.42, 0.40),   // 2  dropped ceiling
@@ -81,6 +83,7 @@ const ALBEDO = array<vec3<f32>, 18>(
     vec3<f32>(0.85, 0.85, 0.85),   // 15 pickup items / keys / hardware
     vec3<f32>(0.85, 0.85, 0.85),   // 16 hands, sleeves & tool metals
     vec3<f32>(0.28, 0.98, 0.44),   // 17 glowstick emerald base
+    vec3<f32>(1.00, 1.00, 1.00),   // 18 baked RGB props (color passed via mf.zw + mf.y)
 );
 
 // per-material ambient multiplier (matches MATAmb in game.luau)
@@ -737,6 +740,15 @@ fn evalSurface(mi: i32, flag: f32, wp: vec3<f32>, n: vec3<f32>, luv: vec2<f32>, 
         return out;
     }
 
+    if (mi == M_PROP) {
+        let em = select(0.0, 1.0, flag >= 0.5);
+        out.tint = textureSampleLevel(medTexAlbedo, pSamp, luv, 0.0).rgb * 0.58;
+        out.specPow = 20.0;
+        out.specAmp = 0.05;
+        out.emissive = out.tint * (0.45 * em);
+        return out;
+    }
+
     return out;
 }
 
@@ -859,7 +871,7 @@ fn evalFloor1Emergency(wp: vec3<f32>, n: vec3<f32>, twoSided: bool) -> vec3<f32>
 
 @fragment
 fn fsO(v: VOut) -> @location(0) vec4<f32> {
-    let mi = i32(clamp(v.mat, 0.0, 17.0));
+    let mi = i32(clamp(v.mat, 0.0, 18.0));
     let dvec = v.wp - u.eye.xyz;
     let d = max(length(dvec), 0.01);
     let L = dvec / d;
@@ -953,7 +965,7 @@ fn fsO(v: VOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fsE(v: VOut) -> @location(0) vec4<f32> {
-    let mi = i32(clamp(v.mat, 0.0, 17.0));
+    let mi = i32(clamp(v.mat, 0.0, 18.0));
     let d = max(length(v.wp - u.eye.xyz), 0.01);
     var c = vec3<f32>(0.0);
     if (mi >= M_LED && mi < M_SIGN) {

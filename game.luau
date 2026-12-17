@@ -380,6 +380,8 @@ type Game = {
     puddleNrm: Image?,
     puddleRgh: Image?,
     puddleBound: boolean,
+    medAlb: Image?,
+    medBound: boolean,
     pipeO: GPUPipeline?,
     pipeE: GPUPipeline?,
     pipeM: GPUPipeline?,
@@ -1903,7 +1905,7 @@ local MARGIN = 16                 -- off-screen cull margin (px)
 -- level has ~270 boxes; the far / behind / back-face / off-screen / fog
 -- culls keep the live count far below this, so the overflow drop never fires
 local VSTRIDE = 64                -- bytes/vertex: pos (vec4) + normal (vec4) + mat/flag (vec4)
-local VERT_MAX_O = 98304          -- opaque budget (Floors 1-4 + hospital clutter + viewmodels)
+local VERT_MAX_O = 393216         -- opaque budget (Floors 1-4 + high-detail 3D hospital props + viewmodels)
 local VERT_MAX_E = 2048           -- emissive budget
 local FX_MAX_VERTS = 4096         -- volumetric beam shafts, dust motes & pipe spray
 local FX_STRIDE = 32              -- bytes/vertex: pos_u (vec4) + misc (vec4)
@@ -3208,20 +3210,25 @@ local function drawScene(self: any, renderer: Renderer)
     local canvas, depthView = self.canvas, self.depthView
     local pipeO, pipeE = self.pipeO, self.pipeE
     local vbufO, vbufE = self.vbufO, self.vbufE
-    if not self.puddleBound and self.sceneLayout ~= nil and self.uboBuf ~= nil and self.puddleSamp ~= nil
-        and self.puddleAlb ~= nil and self.puddleNrm ~= nil and self.puddleRgh ~= nil
-        and self.puddleAlb.width > 0 and self.puddleNrm.width > 0 and self.puddleRgh.width > 0 then
+    local pOk = self.puddleAlb ~= nil and self.puddleNrm ~= nil and self.puddleRgh ~= nil
+        and self.puddleAlb.width > 0 and self.puddleNrm.width > 0 and self.puddleRgh.width > 0
+    local mOk = self.medAlb ~= nil and self.medAlb.width > 0
+    if ((not self.puddleBound and pOk) or (not self.medBound and mOk))
+        and self.sceneLayout ~= nil and self.uboBuf ~= nil and self.puddleSamp ~= nil then
+        local dv = self.dummyView :: any
         self.bindGroup = GPUBindGroup.new({
             layout = self.sceneLayout,
             ubos = {{slot = 0, buffer = self.uboBuf}},
             textures = {
-                {slot = 1, view = self.puddleAlb:view()},
-                {slot = 2, view = self.puddleNrm:view()},
-                {slot = 3, view = self.puddleRgh:view()},
+                {slot = 1, view = if pOk and self.puddleAlb ~= nil then self.puddleAlb:view() else dv},
+                {slot = 2, view = if pOk and self.puddleNrm ~= nil then self.puddleNrm:view() else dv},
+                {slot = 3, view = if pOk and self.puddleRgh ~= nil then self.puddleRgh:view() else dv},
+                {slot = 5, view = if mOk and self.medAlb ~= nil then self.medAlb:view() else dv},
             },
             samplers = {{slot = 4, sampler = self.puddleSamp}},
         })
-        self.puddleBound = true
+        if pOk then self.puddleBound = true end
+        if mOk then self.medBound = true end
     end
     local uboBuf, bindGroup, imgSampler = self.uboBuf, self.bindGroup, self.imgSampler
     if canvas == nil or depthView == nil or pipeO == nil or pipeE == nil
@@ -3899,6 +3906,7 @@ local function buildGpu(self: any, context: Context): boolean
     local pAlb = context:image("puddleAlbedo")
     local pNrm = context:image("puddleNormal")
     local pRgh = context:image("puddleRough")
+    local mAlb = context:image("medAtlas")
     local dummyTex = GPUTexture.new({width = 1, height = 1, format = 'rgba8unorm'})
     local dummyView = dummyTex:view()
     self.sceneLayout = layout
@@ -3906,8 +3914,11 @@ local function buildGpu(self: any, context: Context): boolean
     self.puddleAlb = pAlb
     self.puddleNrm = pNrm
     self.puddleRgh = pRgh
+    self.medAlb = mAlb
     local pReady = pAlb ~= nil and pNrm ~= nil and pRgh ~= nil and pAlb.width > 0 and pNrm.width > 0 and pRgh.width > 0
+    local mReady = mAlb ~= nil and mAlb.width > 0
     self.puddleBound = pReady
+    self.medBound = mReady
     local cctvTargets: { any } = {}
     for ci = 1, 4 do
         local cCanv = context:gpuCanvas({ width = 256, height = 144 })
@@ -3929,6 +3940,7 @@ local function buildGpu(self: any, context: Context): boolean
             {slot = 1, view = if pReady and pAlb ~= nil then pAlb:view() else dummyView},
             {slot = 2, view = if pReady and pNrm ~= nil then pNrm:view() else dummyView},
             {slot = 3, view = if pReady and pRgh ~= nil then pRgh:view() else dummyView},
+            {slot = 5, view = if mReady and mAlb ~= nil then mAlb:view() else dummyView},
         },
         samplers = {{slot = 4, sampler = pSamp}},
     })
@@ -4241,6 +4253,19 @@ local function buildGpu(self: any, context: Context): boolean
     if compBlob ~= nil then
         COOP.loadComputerMesh(compBlob.data)
     end
+    for _, mp in {
+        { "med_stretcher", "medStretcher" },
+        { "med_mri",       "medMri" },
+        { "med_drip",      "medDrip" },
+        { "med_vitals1",   "medVitals1" },
+        { "med_vitals2",   "medVitals2" },
+        { "med_tower",     "medTower" },
+    } do
+        local mb = context:blob(mp[2])
+        if mb ~= nil then
+            HospMod.loadPropMesh(mp[1], mb.data)
+        end
+    end
 
     self.imgSampler = ImageSampler('clamp', 'clamp', 'bilinear')
     print(("GPU scene ready: %dx%d canvas, near 0.05m far %.0fm"):format(w, h, FARP))
@@ -4291,7 +4316,7 @@ local function newGame(): Game
         keys = {},
         canvas = nil, depthTex = nil, depthView = nil,
         vbufO = nil, vbufE = nil, uboBuf = nil, bindGroup = nil,
-        sceneLayout = nil, puddleSamp = nil, puddleAlb = nil, puddleNrm = nil, puddleRgh = nil, puddleBound = false,
+        sceneLayout = nil, puddleSamp = nil, puddleAlb = nil, puddleNrm = nil, puddleRgh = nil, puddleBound = false, medAlb = nil, medBound = false,
         pipeO = nil, pipeE = nil, pipeM = nil, pipeS = nil, pipeFX = nil,
         fxVBuf = nil, fxStag = buffer.create(FX_MAX_VERTS * FX_STRIDE), fxVerts = 0,
         shroudVBuf = nil, shroudStag = buffer.create(128),

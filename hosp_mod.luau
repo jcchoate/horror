@@ -46,6 +46,38 @@ function HospMod.bind(ops: any, coop: any)
 	COOP = coop
 end
 
+HospMod.propMeshes = {}
+
+function HospMod.loadPropMesh(name: string, blobData: buffer)
+	if blobData == nil then return end
+	local vCount = buffer.readu32(blobData, 0)
+	local tCount = buffer.readu32(blobData, 4)
+	local vBase = 8
+	local iBase = vBase + vCount * 32
+	local eBase = iBase + tCount * 6
+	local verts: { number } = table.create(tCount * 24, 0)
+	local mf: { number } = table.create(tCount * 2, 0)
+	for t = 0, tCount - 1 do
+		local em = buffer.readu8(blobData, eBase + t)
+		mf[t * 2 + 1] = 18.0
+		mf[t * 2 + 2] = if em > 0 then 1.0 else 0.0
+		for k = 0, 2 do
+			local vi = buffer.readu16(blobData, iBase + (t * 3 + k) * 2)
+			local vo = vBase + vi * 32
+			local o = t * 24 + k * 8
+			verts[o + 1] = buffer.readf32(blobData, vo + 0)
+			verts[o + 2] = buffer.readf32(blobData, vo + 4)
+			verts[o + 3] = buffer.readf32(blobData, vo + 8)
+			verts[o + 4] = buffer.readf32(blobData, vo + 12)
+			verts[o + 5] = buffer.readf32(blobData, vo + 16)
+			verts[o + 6] = buffer.readf32(blobData, vo + 20)
+			verts[o + 7] = buffer.readf32(blobData, vo + 24)
+			verts[o + 8] = buffer.readf32(blobData, vo + 28)
+		end
+	end
+	HospMod.propMeshes[name] = { v = verts, mf = mf, count = tCount }
+end
+
 function HospMod.isHospZ(self: any, z: number): boolean
 	if self == nil or self.cfg == nil or self.cfg.hospZ0 == nil then
 		return false
@@ -107,6 +139,7 @@ function HospMod.initRunState(self: any)
 		cctvCams = {},        -- 4 ceiling camera mounts { pos, yaw, pitch, label }
 		cctvMonitors = {},    -- 4 physical 3D screen quads in SECURITY room
 		staticBodies = {},    -- { kind, pos, yaw, pitch, roll, skinIdx, poseMode }
+		propMeshes = {},      -- 3D medical equipment instances { kind, x, y, z, ca, sa, scale }
 		glassShards = {},     -- jagged broken window shard boxes for visual framing
 		frontDoorPos = v3(0, 0, 0),
 		frontDoorBox = -1,
@@ -292,32 +325,44 @@ local function toggleSecDoor(self: any, open: boolean, quiet: boolean?)
 	end
 end
 
--- Hospital Medical Props (Beds w/ hide space or white-draped sheets, Operating Table, Carts, IV poles)
+local function addMedProp(self: any, kind: string, cx: number, cz: number, yaw: number, scale: number, colSx: number?, colSz: number?)
+	local h = self.hosp
+	if h == nil then return end
+	h.propMeshes[#h.propMeshes + 1] = {
+		kind = kind,
+		x = cx, y = FLOOR_H, z = cz,
+		ca = math.cos(yaw), sa = math.sin(yaw),
+		scale = scale,
+	}
+	if (colSx or 0) > 0 and (colSz or 0) > 0 then
+		OPS.addBox(self, cx, FLOOR_H + 0.65, cz, colSx :: number, 1.30, colSz :: number, 7.0, 0, true, "hospPaneInvis", 4)
+	end
+end
+
+-- Hospital Medical Props (3D Stretchers w/ hide space or white-draped sheets, Operating Stretcher, Vitals/Towers, IV Drip Stands)
 local function addHospitalBed(self: any, cx: number, cz: number, horiz: boolean, drapedSheet: boolean, allowHide: boolean)
 	local fy = FLOOR_H
-	local len, wid = 2.10, 1.05
+	local len, wid = 2.06, 0.90
 	local sx = if horiz then len else wid
 	local sz = if horiz then wid else len
-	-- Frame rails + mattress + white pillow
-	OPS.addBox(self, cx, fy + 0.48, cz, sx, 0.08, sz, 4.0, 3, allowHide == false, "", 4)
-	OPS.addBox(self, cx, fy + 0.62, cz, sx * 0.94, 0.22, sz * 0.92, 4.0, if drapedSheet then 2 else 3, false, "", 4)
-	if drapedSheet then
-		-- Sculpted body lump under white sheet
-		OPS.addBox(self, cx, fy + 0.80, cz, sx * 0.68, 0.22, sz * 0.48, 4.0, 2, false, "", 4)
-		OPS.addBox(self, cx - (if horiz then 0.55 else 0), fy + 0.84, cz - (if horiz then 0 else 0.55), 0.34, 0.22, 0.34, 4.0, 2, false, "", 4)
+	local yaw = if horiz then 0 else math.pi * 0.5
+	addMedProp(self, "med_stretcher", cx, cz, yaw, 1.12, 0, 0)
+	if allowHide == false then
+		OPS.addBox(self, cx, fy + 0.44, cz, sx, 0.88, sz, 4.0, 3, true, "hospPaneInvis", 4)
 	else
-		local px = if horiz then cx - len * 0.35 else cx
-		local pz = if horiz then cz else cz - len * 0.35
-		OPS.addBox(self, px, fy + 0.78, pz, if horiz then 0.36 else 0.64, 0.10, if horiz then 0.64 else 0.36, 4.0, 2, false, "", 4)
-	end
-	-- 4 Chrome corners / legs
-	for _, ox in { -sx * 0.44, sx * 0.44 } do
-		for _, oz in { -sz * 0.42, sz * 0.42 } do
-			OPS.addBox(self, cx + ox, fy + 0.24, cz + oz, 0.08, 0.48, 0.08, 7.0, 0, true, "", 4)
+		for _, ox in { -sx * 0.42, sx * 0.42 } do
+			for _, oz in { -sz * 0.38, sz * 0.38 } do
+				OPS.addBox(self, cx + ox, fy + 0.24, cz + oz, 0.08, 0.48, 0.08, 7.0, 0, true, "hospPaneInvis", 4)
+			end
 		end
 	end
+	if drapedSheet then
+		-- Draped white body sheet resting atop the stretcher mattress
+		OPS.addBox(self, cx, fy + 0.84, cz, sx * 0.72, 0.16, sz * 0.52, 4.0, 2, false, "", 4)
+		OPS.addBox(self, cx - (if horiz then 0.58 else 0), fy + 0.88, cz - (if horiz then 0 else 0.58), 0.32, 0.18, 0.32, 4.0, 2, false, "", 4)
+	end
 	if allowHide then
-		-- Register as crouch/hide-under hospital gurney!
+		-- Register as crouch/hide-under hospital stretcher!
 		local exitX = if horiz then cx else cx + 1.25
 		local exitZ = if horiz then cz + 1.25 else cz
 		self.closets[#self.closets + 1] = {
@@ -333,18 +378,27 @@ local function addHospitalBed(self: any, cx: number, cz: number, horiz: boolean,
 	end
 end
 
-local function addMedicalCart(self: any, cx: number, cz: number, bloody: boolean)
+local function addMedicalCart(self: any, cx: number, cz: number, bloody: boolean, kindOpt: string?, yawOpt: number?)
 	local fy = FLOOR_H
-	OPS.addBox(self, cx, fy + 0.46, cz, 0.86, 0.88, 0.52, 4.0, 3, true, "", 4)
-	OPS.addBox(self, cx, fy + 0.92, cz, 0.90, 0.05, 0.56, 7.0, 0, false, "", 4)
-	-- Surgical trays / monitor box on cart
-	OPS.addBox(self, cx - 0.16, fy + 1.00, cz, 0.32, 0.12, 0.30, 4.0, if bloody then 2 else 3, false, "", 4)
-	OPS.addBox(self, cx + 0.22, fy + 1.10, cz, 0.28, 0.30, 0.24, 7.0, 0, false, "", 4)
-	OPS.addBox(self, cx + 0.22, fy + 1.12, cz - 0.13, 0.20, 0.18, 0.02, 8.0, 1, false, "", 4)
-	-- IV Pole tucked tight beside cart edge
-	OPS.addBox(self, cx + 0.44, fy + 0.95, cz - 0.14, 0.04, 1.88, 0.04, 7.0, 0, false, "", 4)
-	OPS.addBox(self, cx + 0.44, fy + 0.05, cz - 0.14, 0.36, 0.05, 0.36, 7.0, 0, false, "", 4)
-	OPS.addBox(self, cx + 0.44, fy + 1.72, cz - 0.14, 0.24, 0.04, 0.04, 7.0, 0, false, "", 4)
+	if kindOpt == "tray" then
+		-- Compact flat surgical tray table (keeps keycards & patient file notes clean and legible!)
+		OPS.addBox(self, cx, fy + 0.46, cz, 0.86, 0.88, 0.52, 4.0, 3, true, "", 4)
+		OPS.addBox(self, cx, fy + 0.92, cz, 0.90, 0.05, 0.56, 7.0, 0, false, "", 4)
+		OPS.addBox(self, cx - 0.16, fy + 1.00, cz, 0.32, 0.12, 0.30, 4.0, if bloody then 2 else 3, false, "", 4)
+		addMedProp(self, "med_drip", cx + 0.62, cz - 0.16, 0.0, 0.95, 0.36, 0.36)
+		return
+	end
+	local k = kindOpt or (if bloody then "med_tower" else "med_vitals1")
+	local yw = yawOpt or (if bloody then 0.3 else -0.4)
+	if k == "med_tower" then
+		addMedProp(self, "med_tower", cx, cz, yw, 0.82, 1.15, 0.88)
+	elseif k == "med_vitals2" then
+		addMedProp(self, "med_vitals2", cx, cz, yw, 1.20, 1.48, 2.28)
+	elseif k == "med_drip" then
+		addMedProp(self, "med_drip", cx, cz, yw, 0.95, 0.42, 0.42)
+	else
+		addMedProp(self, "med_vitals1", cx, cz, yw, 0.84, 0.80, 0.80)
+	end
 end
 
 local function addHospLocker(self: any, cx: number, cz: number, facing: number)
@@ -660,69 +714,105 @@ function HospMod.build(self: any)
 	addCctvMount(self, 3, 56.0, Z0 + 45.0, math.pi, -0.34, "CAM 3: EAST CONTAINMENT")
 	addCctvMount(self, 4, 28.0, Z0 + 12.0, math.pi * 0.5, -0.34, "CAM 4: SOUTH / VAULT")
 
-	-- 7. Dioramas, Clutter, Beds, Medical Carts, Hiding Lockers & Static Bodies
-	-- Operating Suite (x=3..13, zl=17..39): Operating Table + Dead Wraith + Blood + Surgical Carts
-	OPS.addBox(self, 8.0, fy + 0.78, Z0 + 27.0, 1.10, 0.12, 2.35, 4.0, 3, true, "", 4)
-	OPS.addBox(self, 8.0, fy + 0.39, Z0 + 27.0, 0.42, 0.78, 0.52, 7.0, 0, true, "", 4)
+	-- 7. Dioramas, Clutter, Stretchers, MRI Suite, Vitals Monitors, Supply Towers & Static Bodies
+	-- Operating Suite (x=3..13, zl=17..39): Stretcher + Dead Wraith + Blood + Instrument Trays + Vitals/Anesly Tower
+	addMedProp(self, "med_stretcher", 8.0, Z0 + 27.0, math.pi * 0.5, 1.15, 0.92, 2.15)
 	OPS.addBox(self, 8.0, fy + 0.04, Z0 + 27.0, 4.20, 0.02, 5.20, 0.0, 4, false, "", 4) -- Bloodstained OR tile
-	addMedicalCart(self, 5.5, Z0 + 25.0, true)
-	addMedicalCart(self, 10.5, Z0 + 29.0, true)
+	addMedicalCart(self, 5.5, Z0 + 25.0, true, "tray")
+	addMedicalCart(self, 10.5, Z0 + 29.0, true, "tray")
+	addMedProp(self, "med_vitals1", 10.4, Z0 + 26.2, -math.pi * 0.5, 0.84, 0.80, 0.80)
+	addMedProp(self, "med_tower", 5.6, Z0 + 22.0, 0.4, 0.82, 1.15, 0.88)
+	addMedProp(self, "med_drip", 6.6, Z0 + 28.4, 0.0, 0.95, 0.38, 0.38)
 	-- Overhead surgical light rig
 	OPS.addBox(self, 8.0, ceilY - 0.55, Z0 + 27.0, 0.85, 0.14, 0.85, 4.0, 3, false, "", 4)
 	OPS.addBox(self, 8.0, ceilY - 0.25, Z0 + 27.0, 0.12, 0.55, 0.12, 7.0, 0, false, "", 4)
-	-- Operating table surface is at fy + 0.84; center dead Wraith naturally flat on its back
-	h.staticBodies[#h.staticBodies + 1] = { kind = "wraithDead", pos = v3(8.0, fy + 0.84, Z0 + 27.98), yaw = 0.06 }
+	-- Stretcher mattress sits around fy + 0.82; center dead Wraith flat on its back
+	h.staticBodies[#h.staticBodies + 1] = { kind = "wraithDead", pos = v3(8.0, fy + 0.82, Z0 + 27.95), yaw = 0.06 }
 
-	-- Breached Containment Bay dead doctors + crimson blood pool
+	-- Breached Containment Bay ICU beds/stretchers, monitors, drip stands & dead doctors
 	local bayZ = { Z0 + 23.5, Z0 + 36.5, Z0 + 49.5 }
 	for bi = 1, 3 do
-		addHospitalBed(self, 64.8, bayZ[bi], false, false, false)
-		addMedicalCart(self, 61.8, bayZ[bi] - 2.8, bi == brokenBay)
+		if bi == brokenBay then
+			addHospitalBed(self, 64.8, bayZ[bi], false, false, false)
+			addMedicalCart(self, 61.8, bayZ[bi] - 2.8, true, "med_vitals1", -math.pi * 0.45)
+		else
+			-- Full ICU Bed + Attached Vital Monitor Stand (Silent_Vigil) facing hall window cleanly
+			addMedProp(self, "med_vitals2", 64.8, bayZ[bi], 0, 1.22, 1.48, 2.30)
+		end
+		addMedProp(self, "med_drip", 66.0, bayZ[bi] + 1.5, 0.2, 0.95, 0.38, 0.38)
 		if bi == brokenBay then
 			OPS.addBox(self, 63.5, fy + 0.04, bayZ[bi], 4.80, 0.02, 5.40, 0.0, 4, false, "", 4)
 			-- Broken glass floor hazard outside the breached window on East Hall!
 			OPS.addBox(self, 57.6, fy + 0.042, bayZ[bi], 2.40, 0.02, 4.60, 0.0, 5, false, "", 4)
 			h.glassPatches[#h.glassPatches + 1] = { x = 57.6, z = bayZ[bi], hx = 1.25, hz = 2.45, armed = true }
+			-- Dead doctor slumped on the breached bay stretcher + one on floor
+			h.staticBodies[#h.staticBodies + 1] = { kind = "deadDoc", pos = v3(64.8, fy + 0.78, bayZ[bi] + 0.80), yaw = 0.0, skin = 3 }
 			h.staticBodies[#h.staticBodies + 1] = { kind = "deadDoc", pos = v3(63.0, fy, bayZ[bi] + 1.5), yaw = 2.3, skin = 4 }
-			h.staticBodies[#h.staticBodies + 1] = { kind = "deadDoc", pos = v3(66.2, fy, bayZ[bi] - 1.4), yaw = -0.8, skin = 3 }
 		end
 	end
 	-- Slumped Dead Security Guard inside SECURITY Office next to smashed fuses
 	h.staticBodies[#h.staticBodies + 1] = { kind = "deadDoc", pos = v3(38.6, fy, Z0 + 25.6), yaw = -2.4, skin = 2 }
 
-	-- Morgue & White-Sheet Specimen Ward (x=59..69, zl=56..72)
+	-- MRI Imaging Suite in North Core East (x=36..53, zl=39..57): Full-scale MRI Machine visible from North Hall window!
+	addMedProp(self, "med_mri", 44.5, Z0 + 48.0, math.pi * 0.5, 1.85, 3.40, 2.05)
+	OPS.addBox(self, 44.5, fy + 0.04, Z0 + 48.0, 4.60, 0.02, 5.00, 0.0, 4, false, "", 4)
+	addMedProp(self, "med_vitals1", 40.5, Z0 + 53.6, 0.35, 0.84, 0.80, 0.80)
+	addMedProp(self, "med_tower", 48.8, Z0 + 44.2, -0.5, 0.82, 1.15, 0.88)
+	addMedProp(self, "med_drip", 46.5, Z0 + 50.2, 0.0, 0.95, 0.38, 0.38)
+	-- North Core West Exam (x=19..36, zl=39..57)
+	addHospitalBed(self, 27.5, Z0 + 48.0, true, false, true)
+	addMedicalCart(self, 23.5, Z0 + 46.2, false, "med_vitals1", 0.4)
+	addMedProp(self, "med_drip", 29.2, Z0 + 47.0, 0.0, 0.95, 0.38, 0.38)
+
+	-- South Core Prep Lounge & Linen (x=19..53, zl=15..33)
+	addMedicalCart(self, 23.5, Z0 + 26.5, false, "med_vitals1", 0.25)
+	addMedicalCart(self, 47.0, Z0 + 27.5, true, "med_tower", -0.35)
+
+	-- Morgue & White-Sheet Specimen Ward (x=59..69, zl=56..72): Stretchers replacing old corpse tables
 	for mi = 1, 4 do
 		local bz = Z0 + 58.5 + (mi - 1) * 3.2
 		local isWokenBed = (mi == h.morgueWake)
 		addHospitalBed(self, 65.2, bz, true, not isWokenBed, isWokenBed)
+		if mi == 1 and not isWokenBed then
+			h.staticBodies[#h.staticBodies + 1] = { kind = "deadDoc", pos = v3(64.4, fy + 0.78, bz), yaw = -math.pi * 0.5, skin = 5 }
+		end
 	end
-	addMedicalCart(self, 61.8, Z0 + 59.5, false)
+	addMedicalCart(self, 61.8, Z0 + 59.5, false, "tray")
 	OPS.addBox(self, 62.5, fy + 0.04, Z0 + 64.0, 4.0, 0.02, 6.0, 0.0, 4, false, "", 4)
 	addHospLocker(self, 60.2, Z0 + 69.0, 2)
 
-	-- Patient Rooms, Utility Closets & Hallway Cover (beds you can hide under, carts, lockers)
+	-- Patient Rooms, Utility Closets & Hallway Cover (stretchers you can hide under, vitals, drip stands, lockers)
 	addHospitalBed(self, 7.0, Z0 + 6.5, true, false, true)
-	addMedicalCart(self, 8.0, Z0 + 10.0, false)
+	addMedicalCart(self, 8.2, Z0 + 10.2, false, "med_vitals1", 0.2)
+	addMedProp(self, "med_drip", 5.4, Z0 + 7.2, 0.0, 0.95, 0.38, 0.38)
 	addHospLocker(self, 4.0, Z0 + 14.0, 0) -- Utility A
 	addHospitalBed(self, 7.0, Z0 + 43.0, true, false, true)
+	addMedicalCart(self, 10.2, Z0 + 45.2, false, "med_vitals1", -0.6)
+	addMedProp(self, "med_drip", 5.4, Z0 + 43.2, 0.0, 0.95, 0.38, 0.38)
 	addHospLocker(self, 4.0, Z0 + 50.0, 0) -- Utility B
 	addHospitalBed(self, 7.2, Z0 + 63.0, true, true, false)
-	addMedicalCart(self, 10.2, Z0 + 60.0, true)
+	addMedicalCart(self, 10.2, Z0 + 60.0, true, "med_tower", 0.8)
+	addMedProp(self, "med_drip", 5.6, Z0 + 63.0, 0.0, 0.95, 0.38, 0.38)
 
 	addHospitalBed(self, 24.5, Z0 + 67.5, false, false, true) -- North 404
+	addMedProp(self, "med_drip", 25.8, Z0 + 66.2, 0.0, 0.95, 0.38, 0.38)
 	-- Locked Observation Room (x=30..42, zl=63..72): Glowing Code Monitor legible through the glass window!
 	OPS.addBox(self, 36.0, fy + 1.12, Z0 + 67.0, 1.50, 0.08, 0.85, 4.0, 3, true, "", 4)
 	OPS.addBox(self, 36.0, fy + 1.56, Z0 + 67.0, 0.72, 0.56, 0.14, 12.0, 1, false, "hospCodeScreen", 4)
 	addHospitalBed(self, 46.0, Z0 + 67.5, false, false, true) -- North 405
+	addMedicalCart(self, 48.8, Z0 + 66.5, false, "med_vitals1", -0.8)
 	addHospLocker(self, 50.8, Z0 + 70.6, 3)
 
 	-- Hallway medical clutter tucked against walls leaving > 4.5m open lane to sidestep slow monsters
-	addMedicalCart(self, 13.80, Z0 + 22.0, false)
-	addMedicalCart(self, 18.20, Z0 + 44.0, true)
-	addMedicalCart(self, 53.80, Z0 + 18.0, false)
-	addMedicalCart(self, 58.20, Z0 + 41.0, true)
-	addHospitalBed(self, 28.0, Z0 + 57.9, true, false, true) -- Parked gurney along North Hall south edge
-	addHospitalBed(self, 28.0, Z0 + 33.9, true, false, true) -- Cross-hall gurney tucked south leaving wide aisle
+	addMedicalCart(self, 14.0, Z0 + 22.0, true, "med_tower", math.pi * 0.5)
+	addMedProp(self, "med_drip", 13.8, Z0 + 23.6, 0.0, 0.95, 0.38, 0.38)
+	addMedicalCart(self, 18.0, Z0 + 44.0, false, "med_vitals1", -math.pi * 0.5)
+	addMedicalCart(self, 54.0, Z0 + 18.0, false, "med_vitals1", math.pi * 0.5)
+	addMedicalCart(self, 58.0, Z0 + 41.0, true, "med_tower", -math.pi * 0.5)
+	addMedProp(self, "med_drip", 58.2, Z0 + 42.6, 0.0, 0.95, 0.38, 0.38)
+	addHospitalBed(self, 28.0, Z0 + 57.9, true, false, true) -- Parked stretcher along North Hall south edge
+	addMedProp(self, "med_drip", 25.8, Z0 + 57.9, 0.0, 0.95, 0.38, 0.38)
+	addHospitalBed(self, 28.0, Z0 + 33.9, true, false, true) -- Cross-hall stretcher tucked south leaving wide aisle
 	addHospLocker(self, 26.0, Z0 + 17.0, 2)
 	addHospLocker(self, 47.0, Z0 + 53.0, 3)
 
@@ -736,6 +826,7 @@ function HospMod.build(self: any)
 	OPS.addBox(self, 47.0, fy + 0.85, Z0 + 4.5, 2.4, 0.10, 1.0, 4.0, 3, true, "", 4)
 	OPS.addBox(self, 47.0, fy + 0.42, Z0 + 4.5, 2.2, 0.84, 0.85, 7.0, 0, true, "", 4)
 	OPS.addBox(self, 47.0, fy + 0.04, Z0 + 4.5, 3.8, 0.02, 3.4, 0.0, 4, false, "", 4)
+	addMedicalCart(self, 43.2, Z0 + 3.5, true, "med_tower", 0.3)
 	h.staticBodies[#h.staticBodies + 1] = { kind = "deadDoc", pos = v3(49.8, fy, Z0 + 3.2), yaw = 1.5, skin = 5 }
 
 	-- Inside Cure Bio-Vault (x=19..31, zl=0..9): Cure Dart Gun Rack (up to 4 guns so full squad gets armed!)
@@ -752,11 +843,11 @@ function HospMod.build(self: any)
 	-- 8. Randomized Red Hospital Keycards (reachably scattered across open patient/OR/morgue/pathology rooms)
 	local cardPools = {
 		{ x = 5.5,  y = fy + 0.96, z = Z0 + 25.0 }, -- OR Instrument Cart
-		{ x = 7.0,  y = fy + 0.78, z = Z0 + 6.5  }, -- Patient 401 Bed
+		{ x = 7.0,  y = fy + 0.86, z = Z0 + 6.5  }, -- Patient 401 Stretcher
 		{ x = 47.0, y = fy + 0.94, z = Z0 + 4.5  }, -- Pathology Lab Bench
 		{ x = 61.8, y = fy + 0.96, z = Z0 + 59.5 }, -- Morgue Tray
-		{ x = 24.5, y = fy + 0.78, z = Z0 + 67.5 }, -- North Patient 404 Bed
-		{ x = 7.0,  y = fy + 0.78, z = Z0 + 43.0 }, -- West Patient 402 Bed
+		{ x = 24.5, y = fy + 0.86, z = Z0 + 67.5 }, -- North Patient 404 Stretcher
+		{ x = 7.0,  y = fy + 0.86, z = Z0 + 43.0 }, -- West Patient 402 Stretcher
 	}
 	-- Shuffle deterministic order via runSeed
 	for i = #cardPools, 2, -1 do
@@ -1590,6 +1681,24 @@ function HospMod.stepCctvRender(self: any, drawCameraFn: (any, number, number, n
 	local tgt = self.cctvTargets[idx]
 	if cam ~= nil and tgt ~= nil then
 		drawCameraFn(self, cam.pos.x, cam.pos.y, cam.pos.z, cam.yaw, cam.pitch, idx, tgt.canvas, tgt.depthView)
+	end
+end
+
+-- Emit 3D Medical Equipment Models into stageO during Hospital Wing rendering
+function HospMod.emitPropMeshes(self: any, eye: any, inView: (number, number, number, number) -> boolean, emitWorldMesh: any)
+	local h = self.hosp
+	if h == nil or h.propMeshes == nil or OPS.floorForY(eye.y) ~= 2 then
+		return
+	end
+	local Z0 = self.cfg.hospZ0 or 0
+	if eye.z < Z0 - 16.0 then
+		return
+	end
+	for _, pr in h.propMeshes do
+		local mesh = HospMod.propMeshes[pr.kind]
+		if mesh ~= nil and inView(pr.x, pr.y + 0.7, pr.z, 22.0) then
+			emitWorldMesh(self, mesh, pr.x, pr.y, pr.z, pr.ca, 0, -pr.sa, 0, 1, 0, pr.sa, 0, pr.ca, pr.scale)
+		end
 	end
 end
 

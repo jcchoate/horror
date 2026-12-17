@@ -61,7 +61,10 @@ CoopMod.handlePlayClick = RaidMod.handlePlayClick
 CoopMod.isRaidMonitorNear = RaidMod.isRaidMonitorNear
 CoopMod.syncMonitorDisplay = RaidMod.syncMonitorDisplay
 CoopMod.loadComputerMesh = RaidMod.loadComputerMesh
-CoopMod.emitWorldExtras = RaidMod.emitWorldExtras
+function CoopMod.emitWorldExtras(self: any, eye: any, inView: any, emitWorldMesh: any)
+    RaidMod.emitWorldExtras(self, eye, inView, emitWorldMesh)
+    HospMod.emitPropMeshes(self, eye, inView, emitWorldMesh)
+end
 CoopMod.Maps = RaidMod.Maps
 CoopMod.Lobby = LobbyMod
 CoopMod.inLobby = LobbyMod.isActive
