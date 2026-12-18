@@ -832,6 +832,14 @@ local function drawModifiersPanel(self: any, renderer: Renderer)
     drawMenuButtons(self, renderer)
 end
 
+local function formatRoster(roster: { string }, sep: string): string
+    if #roster <= 4 then
+        return table.concat(roster, sep)
+    end
+    local shown = { roster[1], roster[2], roster[3], roster[4] }
+    return table.concat(shown, sep) .. string.format("%s+%d MORE", sep, #roster - 4)
+end
+
 -- the title: slow orbiting camera over dark maze, or live confined 3D Co-op staging lobby
 function UiMod.drawMenu(self: any, renderer: Renderer)
     local drawScene, rect, makeText, drawTextCentered = OPS.drawScene, OPS.rect, OPS.makeText, OPS.drawTextCentered
@@ -881,14 +889,14 @@ function UiMod.drawMenu(self: any, renderer: Renderer)
         local hostRoomLabel = if isSteam then ("STEAM LOBBY: " .. self.netRoom) elseif isLanHost then ("LAN LOBBY: " .. self.netRoom) else ("JOIN CODE: " .. self.netRoom)
         local statusTxt = if self.lobbySub == "host" then
             (if self.netStatus == "connected"
-                then string.format("%s   |   %d/4 IN LOBBY: %s", hostRoomLabel, OPS.netCount(self), table.concat(roster, ", "))
+                then string.format("%s   |   %d/30 IN LOBBY: %s", hostRoomLabel, OPS.netCount(self), formatRoster(roster, ", "))
                 elseif not netOk
                 then string.format("STAGING LOBBY (%s)   |   OFFLINE PREVIEW (OPEN IN BROWSER FOR CO-OP)", myNm)
                 elseif string.sub(self.netStatus, 1, 3) == "err"
                 then string.format("%s   |   RELAY ERROR (%s) — TRY AGAIN", hostRoomLabel, self.netStatus)
-                else string.format("%s   |   WAITING (%d/4)   |   %s", hostRoomLabel, OPS.netCount(self), table.concat(roster, ", ")))
+                else string.format("%s   |   WAITING (%d/30)   |   %s", hostRoomLabel, OPS.netCount(self), formatRoster(roster, ", ")))
         else
-            string.format("%s   |   CONNECTED (%d/4): %s   |   WAITING FOR HOST TO START", if isLanHost then ("LAN LOBBY: " .. self.netRoom) else ("ROOM: " .. self.netRoom), OPS.netCount(self), table.concat(roster, ", "))
+            string.format("%s   |   CONNECTED (%d/30): %s   |   WAITING FOR HOST TO START", if isLanHost then ("LAN LOBBY: " .. self.netRoom) else ("ROOM: " .. self.netRoom), OPS.netCount(self), formatRoster(roster, ", "))
         drawTextCentered(makeText(self, statusTxt, 21, headCol), renderer, w * 0.5, 26)
         if not lobbyCoop.Lobby.lookLock then
             drawMenuButtons(self, renderer)
@@ -1021,13 +1029,13 @@ function UiMod.drawMenu(self: any, renderer: Renderer)
         if self.lobbySub == "host" then
             lineA = "JOIN CODE:   " .. self.netRoom
             if self.netStatus == "connected" then
-                lineB = "PARTNER CONNECTED! (" .. tostring(OPS.netCount(self)) .. "/4 PLAYERS)"
+                lineB = "PARTNER CONNECTED! (" .. tostring(OPS.netCount(self)) .. "/30 PLAYERS)"
             elseif string.sub(self.netStatus, 1, 3) == "err" then
                 lineB = "CONNECTION FAILED (" .. self.netStatus .. ") — TRY AGAIN"
             elseif not netOk then
                 lineB = "HOSTING OFFLINE (OPEN ON GITHUB PAGES FOR P2P JOIN CODE)"
             else
-                lineB = "WAITING FOR PARTNERS (1/4  " .. self.netStatus .. ")..."
+                lineB = "WAITING FOR PARTNERS (1/30  " .. self.netStatus .. ")..."
             end
             drawTextCentered(makeText(self, lineA, 38, Color.rgb(235, 220, 150)), renderer, w * 0.5 - 75, h * 0.49)
         else
@@ -1059,7 +1067,7 @@ function UiMod.drawMenu(self: any, renderer: Renderer)
                 roster[#roster + 1] = string.format("%s (%s)", rn, names[rpSid] or "REMY")
             end
         end
-        drawTextCentered(makeText(self, table.concat(roster, "   |   "), 20, Color.rgb(172, 168, 156)), renderer, w / 2, h * 0.635)
+        drawTextCentered(makeText(self, formatRoster(roster, "   |   "), 20, Color.rgb(172, 168, 156)), renderer, w / 2, h * 0.635)
         drawMenuButtons(self, renderer)
     end
     if self.menuSub == "main" and self.lobbySub == "root" and math.sin(self.time * 0.9) > 0.86 then

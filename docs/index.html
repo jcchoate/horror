@@ -336,8 +336,8 @@
                 const it = JSON.parse(bodyStr);
                 if (it && it.code) {
                   const clockDiff = Math.abs(Date.now() - (it.ts || 0));
-                  // Live heartbeats (RETAIN=0) bypass clock skew completely; stale retained zombies (>90s old) are ignored until a live heartbeat lands
-                  if (!isRetained || !it.ts || clockDiff < 90000) {
+                  // Live heartbeats (RETAIN=0) bypass clock skew completely; retained snapshots allow up to 30m clock skew
+                  if (!isRetained || !it.ts || clockDiff < 1800000) {
                     it.rxAt = Date.now();
                     lanRooms.set(code, it);
                   }
@@ -359,110 +359,100 @@
         if (mqttReady && mqttWs && mqttWs.readyState === 1) return Promise.resolve(true);
         if (mqttConnectPromise) return mqttConnectPromise;
         if (typeof WebSocket !== "function") return Promise.resolve(false);
-        mqttConnectPromise = new Promise((resolve) => {
-          mqttReady = false;
-          mqttRx = new Uint8Array(0);
-          let settled = false;
-          const sockets = [];
-          const rxBuf = new Map();
-          const finish = (ok, winnerWs = null) => {
-            if (settled) return;
-            settled = true;
-            if (mqttConnTimer) { clearTimeout(mqttConnTimer); mqttConnTimer = null; }
-            for (const s of sockets) {
-              if (s !== winnerWs) { try { s.close(); } catch (_) {} }
-            }
-            if (ok && winnerWs) {
-              mqttWs = winnerWs;
-              mqttRx = rxBuf.get(winnerWs) || new Uint8Array(0);
-              if (mqttPingTimer) clearInterval(mqttPingTimer);
-              mqttPingTimer = setInterval(() => {
-                if (mqttWs === winnerWs && mqttReady) mqttSendRaw([0xc0, 0x00]);
-              }, 24000);
-            } else {
-              mqttWs = null;
-              mqttReady = false;
-            }
-            mqttConnectPromise = null;
-            resolve(ok);
-          };
-          mqttConnTimer = setTimeout(() => finish(false, null), 3000);
-          let alive = 0;
+        // Sequential broker selection: always try primary EMQX first so all clients converge on the same broker,
+        // falling back to HiveMQ only if the primary broker fails or times out.
+        mqttConnectPromise = (async () => {
           for (let bi = 0; bi < MQTT_BROKERS.length; bi++) {
-            const url = MQTT_BROKERS[(mqttBrokerIdx + bi) % MQTT_BROKERS.length];
-            let ws;
-            try {
-              ws = new WebSocket(url, "mqtt");
-              ws.binaryType = "arraybuffer";
-            } catch (_) { continue; }
-            alive += 1;
-            sockets.push(ws);
-            rxBuf.set(ws, new Uint8Array(0));
-            ws.onopen = () => {
-              if (settled) { try { ws.close(); } catch (_) {} return; }
-              const vh = [0x00, 0x04, 0x4d, 0x51, 0x54, 0x54, 0x04, 0x02, 0x00, 0x3c];
-              const pl = [];
-              mqttPushStr(pl, "ktl_" + Math.random().toString(36).slice(2, 10));
-              const pkt = [0x10];
-              mqttPushRemLen(pkt, vh.length + pl.length);
-              for (const x of vh) pkt.push(x);
-              for (const x of pl) pkt.push(x);
-              try { ws.send(new Uint8Array(pkt)); } catch (_) {}
-            };
-            ws.onmessage = (ev) => {
-              if (!(ev.data instanceof ArrayBuffer)) return;
-              const prev = rxBuf.get(ws) || new Uint8Array(0);
-              const chunk = new Uint8Array(ev.data);
-              const merged = new Uint8Array(prev.length + chunk.length);
-              merged.set(prev, 0);
-              merged.set(chunk, prev.length);
-              let pos = 0;
-              while (pos + 2 <= merged.length) {
-                const hdr = merged[pos];
-                let mult = 1, rem = 0, idx = pos + 1, complete = false;
-                while (idx < merged.length) {
-                  const b = merged[idx++];
-                  rem += (b & 0x7f) * mult;
-                  mult *= 128;
-                  if ((b & 0x80) === 0) { complete = true; break; }
-                  if (mult > 2097152) break;
-                }
-                if (!complete || idx + rem > merged.length) break;
-                if (!settled) {
+            const idx = (mqttBrokerIdx + bi) % MQTT_BROKERS.length;
+            const url = MQTT_BROKERS[idx];
+            const ok = await new Promise((res) => {
+              mqttReady = false;
+              mqttRx = new Uint8Array(0);
+              let settled = false;
+              let ws;
+              const finish = (good) => {
+                if (settled) return;
+                settled = true;
+                if (mqttConnTimer) { clearTimeout(mqttConnTimer); mqttConnTimer = null; }
+                if (good) {
                   mqttWs = ws;
-                  handleMqttPacket(hdr, merged.slice(idx, idx + rem));
-                  if (mqttReady) {
-                    mqttBrokerIdx = (mqttBrokerIdx + bi) % MQTT_BROKERS.length;
-                    rxBuf.set(ws, merged.slice(idx + rem));
-                    finish(true, ws);
-                    return;
-                  }
-                } else if (mqttWs === ws) {
-                  handleMqttPacket(hdr, merged.slice(idx, idx + rem));
+                  mqttBrokerIdx = idx;
+                  if (mqttPingTimer) clearInterval(mqttPingTimer);
+                  mqttPingTimer = setInterval(() => {
+                    if (mqttWs === ws && mqttReady) mqttSendRaw([0xc0, 0x00]);
+                  }, 22000);
+                } else {
+                  try { if (ws) ws.close(); } catch (_) {}
+                  mqttWs = null;
+                  mqttReady = false;
                 }
-                pos = idx + rem;
-              }
-              const tail = pos < merged.length ? merged.slice(pos) : new Uint8Array(0);
-              rxBuf.set(ws, tail);
-              if (settled && mqttWs === ws) mqttRx = tail;
-            };
-            const dropOne = () => {
-              if (settled) {
+                res(good);
+              };
+              try {
+                ws = new WebSocket(url, "mqtt");
+                ws.binaryType = "arraybuffer";
+              } catch (_) { finish(false); return; }
+              mqttConnTimer = setTimeout(() => finish(false), 2400);
+              ws.onopen = () => {
+                if (settled) { try { ws.close(); } catch (_) {} return; }
+                const vh = [0x00, 0x04, 0x4d, 0x51, 0x54, 0x54, 0x04, 0x02, 0x00, 0x3c];
+                const pl = [];
+                mqttPushStr(pl, "ktl_" + Math.random().toString(36).slice(2, 10));
+                const pkt = [0x10];
+                mqttPushRemLen(pkt, vh.length + pl.length);
+                for (const x of vh) pkt.push(x);
+                for (const x of pl) pkt.push(x);
+                try { ws.send(new Uint8Array(pkt)); } catch (_) {}
+              };
+              ws.onmessage = (ev) => {
+                if (!(ev.data instanceof ArrayBuffer)) return;
+                const chunk = new Uint8Array(ev.data);
+                const merged = new Uint8Array(mqttRx.length + chunk.length);
+                merged.set(mqttRx, 0);
+                merged.set(chunk, mqttRx.length);
+                let pos = 0;
+                while (pos + 2 <= merged.length) {
+                  const hdr = merged[pos];
+                  let mult = 1, rem = 0, idx2 = pos + 1, complete = false;
+                  while (idx2 < merged.length) {
+                    const b = merged[idx2++];
+                    rem += (b & 0x7f) * mult;
+                    mult *= 128;
+                    if ((b & 0x80) === 0) { complete = true; break; }
+                    if (mult > 2097152) break;
+                  }
+                  if (!complete || idx2 + rem > merged.length) break;
+                  if (!settled) {
+                    mqttWs = ws;
+                    handleMqttPacket(hdr, merged.slice(idx2, idx2 + rem));
+                    if (mqttReady) {
+                      mqttRx = merged.slice(idx2 + rem);
+                      finish(true);
+                      return;
+                    }
+                  } else if (mqttWs === ws) {
+                    handleMqttPacket(hdr, merged.slice(idx2, idx2 + rem));
+                  }
+                  pos = idx2 + rem;
+                }
+                mqttRx = pos < merged.length ? merged.slice(pos) : new Uint8Array(0);
+              };
+              const onDrop = () => {
+                if (!settled) { finish(false); return; }
                 if (mqttWs === ws) {
                   mqttWs = null;
                   mqttReady = false;
                   if (mqttPingTimer) { clearInterval(mqttPingTimer); mqttPingTimer = null; }
                 }
-                return;
-              }
-              alive -= 1;
-              if (alive <= 0) finish(false, null);
-            };
-            ws.onerror = dropOne;
-            ws.onclose = dropOne;
+              };
+              ws.onerror = onDrop;
+              ws.onclose = onDrop;
+            });
+            if (ok) { mqttConnectPromise = null; return true; }
           }
-          if (alive === 0) finish(false, null);
-        });
+          mqttConnectPromise = null;
+          return false;
+        })();
         return mqttConnectPromise;
       }
 
@@ -477,8 +467,12 @@
         // Coalesce latest snapshot per sender slot without ever dropping control msgs (ID;/CNT;/LEFT;)
         let key = "";
         if (s.startsWith("S|")) key = "S|";
-        else if (s.startsWith("G2;") || s.startsWith("G3;") || s.startsWith("G4;")) key = s.slice(0, 3);
         else if (s.startsWith("G;")) key = "G;";
+        else if (s.startsWith("LANLIST|")) key = "LANLIST|";
+        else {
+          const gm = s.match(/^G\d+;/);
+          if (gm) key = gm[0];
+        }
         if (key) {
           for (let i = inQueue.length - 1; i >= 0; i--) {
             if (inQueue[i].startsWith(key)) {
@@ -487,7 +481,7 @@
             }
           }
         }
-        if (inQueue.length > 64) inQueue.shift();
+        if (inQueue.length > 160) inQueue.shift();
         inQueue.push(s);
       };
 
@@ -517,7 +511,7 @@
         mqttPublish("ktl2/lan2/" + c, "", true);
       };
 
-      const lanPostLobby = () => {
+      const lanPostLobby = (retain = true) => {
         if (!lanRoomCode) return;
         const body = JSON.stringify({
           code: lanRoomCode,
@@ -527,7 +521,7 @@
           lan: lanGroupId || "wlocal",
           ts: Date.now(),
         });
-        mqttPublish("ktl2/lan2/" + lanRoomCode, body, true);
+        mqttPublish("ktl2/lan2/" + lanRoomCode, body, !!retain);
       };
 
       const hashWifiIp = (ip) => {
@@ -607,7 +601,7 @@
       const freeHostSlot = () => {
         const used = new Set();
         for (const g of hostGuests.values()) used.add(g.slot);
-        for (let s = 2; s <= 4; s++) {
+        for (let s = 2; s <= 30; s++) {
           if (!used.has(s)) return s;
         }
         return 0;
@@ -897,8 +891,20 @@
 
         const activeIds = new Set();
         const now = Date.now();
-        for (const rp of remotes) {
-          if (rp.id < 1 || rp.id > 4 || rp.id === myId) continue;
+        // When lobby has > 10 players, only keep voice streams open for the 8 nearest teammates within 34m
+        let voiceTargets = remotes;
+        if (remotes.length >= 10) {
+          const ranked = [];
+          for (const rp of remotes) {
+            if (rp.id < 1 || rp.id > 30 || rp.id === myId) continue;
+            const d2 = (rp.x - px) * (rp.x - px) + (rp.y - py) * (rp.y - py) + (rp.z - pz) * (rp.z - pz);
+            if (d2 <= 34 * 34) ranked.push({ rp, d2 });
+          }
+          ranked.sort((a, b) => a.d2 - b.d2);
+          voiceTargets = ranked.slice(0, 8).map((x) => x.rp);
+        }
+        for (const rp of voiceTargets) {
+          if (rp.id < 1 || rp.id > 30 || rp.id === myId) continue;
           activeIds.add(rp.id);
           const vp = voicePeers.get(rp.id);
           if (!vp && peerRole && myId < rp.id && now - lastVoiceSyncMs > 1200) {
@@ -969,7 +975,7 @@
           const s = String(ev.data);
           if (s.startsWith("W;")) {
             const parsed = parseInt(s.slice(2), 10);
-            if (parsed >= 2 && parsed <= 4) {
+            if (parsed >= 2 && parsed <= 30) {
               myGuestSlot = parsed;
               enqueueIn("ID;" + myGuestSlot);
             }
@@ -979,7 +985,7 @@
             const parts = s.split(";");
             const toSlot = parseInt(parts[1], 10);
             const fromSlot = parseInt(parts[2], 10);
-            if (toSlot === myGuestSlot && fromSlot >= 1 && fromSlot <= 4) {
+            if (toSlot === myGuestSlot && fromSlot >= 1 && fromSlot <= 30) {
               handleVoiceSignal(fromSlot, parts.slice(3).join(";"));
             }
             return;
@@ -1154,10 +1160,13 @@
           lanHostName = hostName || "HOST";
           lanMapPreset = mapPreset || 1;
           await ensureMqtt();
-          lanPostLobby();
-          lanBeatTimer = setInterval(() => {
-            if (gen === sessionGen && lanRoomCode === code) lanPostLobby();
-          }, 3500);
+          lanPostLobby(true);
+          lanBeatTimer = setInterval(async () => {
+            if (gen === sessionGen && lanRoomCode === code) {
+              if (!mqttReady) await ensureMqtt();
+              lanPostLobby(false);
+            }
+          }, 1800);
         }
 
           const dropHostGuest = (sid) => {
@@ -1184,7 +1193,7 @@
             const n = openGuestCount();
             enqueueIn("CNT;" + n);
             setNetStatus("connected");
-            if (n >= 3) stopSignaling();
+            if (n >= 29) stopSignaling();
             if (lanRoomCode) lanPostLobby();
           };
           c.onopen = onOpen;
@@ -1201,7 +1210,7 @@
               const jsonBody = p2 > 0 ? raw.slice(p2 + 1) : "";
               if (toSlot === 1) {
                 handleVoiceSignal(g.slot, jsonBody);
-              } else if (toSlot >= 2 && toSlot <= 4) {
+              } else if (toSlot >= 2 && toSlot <= 30) {
                 for (const other of hostGuests.values()) {
                   if (other.slot === toSlot && other.conn && other.conn.readyState === "open") {
                     try { other.conn.send("VO;" + toSlot + ";" + fromSlot + ";" + jsonBody); } catch (_) {}
@@ -1322,7 +1331,7 @@
               return;
             }
             if (msg.type !== "answer" || !msg.sdp) return;
-            if (msg.slot >= 2 && msg.slot <= 4) {
+            if (msg.slot >= 2 && msg.slot <= 30) {
               myGuestSlot = msg.slot;
             }
             if (!p.currentRemoteDescription) {
@@ -1342,10 +1351,10 @@
           if (gen !== sessionGen) return;
           const offerPayload = { type: "offer", sid, sdp: p.localDescription };
           offerSent = true;
-          await postSignal(hostTopic, offerPayload, true);
+          await postSignal(hostTopic, offerPayload, useLan && mqttReady);
           sigRetryTimer = setTimeout(async () => {
             if (gen !== sessionGen || (conn && conn.readyState === "open")) return;
-            try { await postSignal(hostTopic, offerPayload, true); } catch (_) {}
+            try { await postSignal(hostTopic, offerPayload, useLan && mqttReady); } catch (_) {}
             sigRetryTimer = setTimeout(() => {
               if (gen === sessionGen && (!conn || conn.readyState !== "open")) {
                 setNetStatus("err:timeout");

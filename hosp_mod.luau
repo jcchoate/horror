@@ -1253,13 +1253,16 @@ function HospMod.interact(self: any, actorId: number, px: number, py: number, pz
 		end
 	end
 
-	-- 5. Grab Cure Dart Gun inside Vault Rack
+	-- 5. Grab Cure Dart Gun inside Vault Rack (supports >4 players in large co-op)
+	local actorHeld = if actorId == myId then self.heldItem else OPS.COOP.getPartner(self, actorId).heldItem
 	for _, cg in h.curePickups do
-		if cg.takenBy == 0 and dist2(px, pz, cg.pos.x, cg.pos.z) < 2.1 then
+		if (cg.takenBy == 0 or (self.coopMode and actorHeld ~= 9)) and dist2(px, pz, cg.pos.x, cg.pos.z) < 2.1 then
 			if act then
-				cg.takenBy = actorId
-				local bx = self.boxes[cg.boxIdx]
-				if bx ~= nil then bx.sx, bx.sy, bx.sz = 0.01, 0.01, 0.01 end
+				if cg.takenBy == 0 then
+					cg.takenBy = actorId
+					local bx = self.boxes[cg.boxIdx]
+					if bx ~= nil then bx.sx, bx.sy, bx.sz = 0.01, 0.01, 0.01 end
+				end
 				OPS.setHeld(self, actorId, 9)
 				if actorId == myId then OPS.triggerGrab(self) end
 				HospMod.onCurePickedUp(self)

@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, session, clipboard } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const steamworks = require("steamworks.js");
+const discovery = require("./discovery");
 
 const GAME_TAG = "killthelight_v1";
 const PKT_GAME = 0x01;
@@ -66,7 +67,7 @@ function enqueueIn(msg) {
 function freeSlot() {
   const used = new Set();
   for (const g of hostGuests.values()) used.add(g.slot);
-  for (let s = 2; s <= 4; s++) {
+  for (let s = 2; s <= 30; s++) {
     if (!used.has(s)) return s;
   }
   return 0;
@@ -100,9 +101,11 @@ function updateLobbyPlayerMeta() {
     myLobby.setData("players", String(1 + hostGuests.size));
     myLobby.setData("ts", String(Date.now()));
   } catch (_) {}
+  discovery.updateHostCount(1 + hostGuests.size);
 }
 
 function leaveSession() {
+  discovery.clearHost();
   if (lobbyBeatTimer) {
     clearInterval(lobbyBeatTimer);
     lobbyBeatTimer = null;
@@ -145,7 +148,7 @@ async function hostLobby(code, hostName, mapPreset) {
   roomCode = code;
   setStatus("waiting");
   try {
-    const lob = await steam.matchmaking.createLobby(steam.matchmaking.LobbyType.Public, 4);
+    const lob = await steam.matchmaking.createLobby(steam.matchmaking.LobbyType.Public, 30);
     myLobby = lob;
     const pName = hostName || steam.localplayer.getName() || "HOST";
     lob.mergeFullData({
@@ -158,6 +161,13 @@ async function hostLobby(code, hostName, mapPreset) {
     });
     steam.localplayer.setRichPresence("connect", String(lob.id));
     steam.localplayer.setRichPresence("status", "Hosting Lobby (" + code + ")");
+    discovery.announceHost({
+      code,
+      lobbyId: String(lob.id),
+      name: String(pName).slice(0, 18),
+      players: 1,
+      map: Number(mapPreset) || 1,
+    });
     if (lobbyBeatTimer) clearInterval(lobbyBeatTimer);
     lobbyBeatTimer = setInterval(updateLobbyPlayerMeta, 5000);
   } catch (_) {
@@ -166,47 +176,50 @@ async function hostLobby(code, hostName, mapPreset) {
 }
 
 async function listLobbies() {
-  if (!steam) {
-    enqueueIn("LANLIST|");
-    return;
+  discovery.refresh();
+  const steamRows = [];
+  if (steam) {
+    try {
+      const all = await steam.matchmaking.getLobbies();
+      const mySid = steam.localplayer.getSteamId().steamId64;
+      for (const l of all) {
+        try {
+          if (l.getData("ktl_game") !== GAME_TAG) continue;
+          const owner = l.getOwner();
+          if (owner && owner.steamId64 === mySid) continue;
+          const code = (l.getData("code") || "").replace(/[,|~]/g, "");
+          if (!code) continue;
+          const name = (l.getData("name") || "HOST").replace(/[,|~]/g, " ");
+          const players = parseInt(l.getData("players") || "1", 10) || Number(l.getMemberCount()) || 1;
+          const map = parseInt(l.getData("map") || "1", 10) || 1;
+          steamRows.push({ code, name, players, map, lobbyId: String(l.id) });
+        } catch (_) {}
+      }
+    } catch (_) {}
   }
-  try {
-    const all = await steam.matchmaking.getLobbies();
-    const mySid = steam.localplayer.getSteamId().steamId64;
-    const rows = [];
-    for (const l of all) {
-      try {
-        if (l.getData("ktl_game") !== GAME_TAG) continue;
-        const owner = l.getOwner();
-        if (owner && owner.steamId64 === mySid) continue;
-        const code = (l.getData("code") || "").replace(/[,|~]/g, "");
-        if (!code) continue;
-        const name = (l.getData("name") || "HOST").replace(/[,|~]/g, " ");
-        const players = parseInt(l.getData("players") || "1", 10) || Number(l.getMemberCount()) || 1;
-        const map = parseInt(l.getData("map") || "1", 10) || 1;
-        rows.push(`${code},${name},${players},${map}`);
-      } catch (_) {}
-    }
-    enqueueIn("LANLIST|" + rows.join("~"));
-  } catch (_) {
-    enqueueIn("LANLIST|");
+  const merged = discovery.pruneAndMerge(steamRows);
+  const rows = merged.map((it) => `${it.code},${String(it.name || "HOST").replace(/[,|~]/g, " ")},${it.players || 1},${it.map || 1}`);
+  enqueueIn("LANLIST|" + rows.join("~"));
+}
+
+function finishJoinedLobby(joined, fromInvite = false) {
+  myLobby = joined;
+  const owner = joined.getOwner();
+  hostSteamId = owner.steamId64;
+  roomCode = (joined.getData("code") || "STML").toUpperCase();
+  sendToRenderer("steam-room", roomCode);
+  if (fromInvite) {
+    enqueueIn("STEAMJOIN|" + roomCode);
   }
+  steam.networking.acceptP2PSession(hostSteamId);
+  sendGamePkt(hostSteamId, "HELLO");
+  try { steam.localplayer.setRichPresence("status", "In Co-op Lobby"); } catch (_) {}
 }
 
 async function joinLobbyObj(lob, fromInvite = false) {
   try {
     const joined = await lob.join();
-    myLobby = joined;
-    const owner = joined.getOwner();
-    hostSteamId = owner.steamId64;
-    roomCode = (joined.getData("code") || "STML").toUpperCase();
-    sendToRenderer("steam-room", roomCode);
-    if (fromInvite) {
-      enqueueIn("STEAMJOIN|" + roomCode);
-    }
-    steam.networking.acceptP2PSession(hostSteamId);
-    sendGamePkt(hostSteamId, "HELLO");
-    steam.localplayer.setRichPresence("status", "In Co-op Lobby");
+    finishJoinedLobby(joined, fromInvite);
   } catch (_) {
     setStatus("err:sig");
   }
@@ -222,8 +235,19 @@ async function joinByCode(code) {
   roomCode = code;
   setStatus("connecting");
   try {
-    const all = await steam.matchmaking.getLobbies();
     const clean = code.trim().toUpperCase();
+    // Instant join via direct lobbyId from local UDP beacon or MQTT index (bypasses AppID 480 global cap)
+    const directId = discovery.findLobbyId(clean);
+    if (directId) {
+      try {
+        const joined = await steam.matchmaking.joinLobby(BigInt(directId));
+        if (joined) {
+          finishJoinedLobby(joined, false);
+          return;
+        }
+      } catch (_) {}
+    }
+    const all = await steam.matchmaking.getLobbies();
     const target = all.find((l) => {
       try {
         return l.getData("ktl_game") === GAME_TAG && (l.getData("code") || "").toUpperCase() === clean;
@@ -251,14 +275,7 @@ async function joinByLobbyId(lobbyIdBigInt) {
   setStatus("connecting");
   try {
     const joined = await steam.matchmaking.joinLobby(lobbyIdBigInt);
-    myLobby = joined;
-    const owner = joined.getOwner();
-    hostSteamId = owner.steamId64;
-    roomCode = (joined.getData("code") || "STML").toUpperCase();
-    sendToRenderer("steam-room", roomCode);
-    enqueueIn("STEAMJOIN|" + roomCode);
-    steam.networking.acceptP2PSession(hostSteamId);
-    sendGamePkt(hostSteamId, "HELLO");
+    finishJoinedLobby(joined, true);
   } catch (_) {
     setStatus("err:sig");
   }
@@ -324,7 +341,7 @@ function pumpSteam() {
           else enqueueIn(raw);
         } else if (role === "guest" && fromId === hostSteamId) {
           if (raw.startsWith("W;")) {
-            mySlot = Math.max(2, Math.min(4, parseInt(raw.slice(2), 10) || 2));
+            mySlot = Math.max(2, Math.min(30, parseInt(raw.slice(2), 10) || 2));
             enqueueIn("ID;" + mySlot);
             setStatus("connected");
           } else {
@@ -439,6 +456,9 @@ app.whenReady().then(() => {
   });
 
   createWindow();
+  discovery.init(() => {
+    if (role !== "host") listLobbies();
+  });
   setInterval(pumpSteam, 16);
 
   // Support launching straight into a friend's lobby via Steam (+connect_lobby <lobbyId>)

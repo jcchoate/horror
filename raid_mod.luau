@@ -124,6 +124,14 @@ local function makeBlankStat(): any
     return { breakers = 0, tasks = 0, revives = 0, downs = 0, aggros = 0, alarms = 0, hideSec = 0 }
 end
 
+local function makeRunStats(): { any }
+    local out: { any } = {}
+    for i = 1, 30 do
+        out[i] = makeBlankStat()
+    end
+    return out
+end
+
 function RaidMod.resetRunStats(self: any)
     self.runElapsed = 0
     self.runWipes = 0
@@ -131,14 +139,14 @@ function RaidMod.resetRunStats(self: any)
     self.summaryMode = ""
     self.summaryMods = ""
     self.summarySuperlatives = {}
-    self.runStats = { makeBlankStat(), makeBlankStat(), makeBlankStat(), makeBlankStat() }
+    self.runStats = makeRunStats()
 end
 
 function RaidMod.statBump(self: any, actorId: number, field: string, amt: number?)
     if self.netRole == "guest" then return end
-    local id = math.clamp(math.floor(actorId or 1), 1, 4)
+    local id = math.clamp(math.floor(actorId or 1), 1, 30)
     if self.runStats == nil then
-        self.runStats = { makeBlankStat(), makeBlankStat(), makeBlankStat(), makeBlankStat() }
+        self.runStats = makeRunStats()
     end
     local st = self.runStats[id]
     if st ~= nil and st[field] ~= nil then
@@ -150,13 +158,13 @@ function RaidMod.stepRunStats(self: any, dt: number)
     if self.phase ~= OPS.PHASE.play or self.netRole == "guest" then return end
     self.runElapsed = (self.runElapsed or 0) + dt
     if self.runStats == nil then
-        self.runStats = { makeBlankStat(), makeBlankStat(), makeBlankStat(), makeBlankStat() }
+        self.runStats = makeRunStats()
     end
     if self.hidden and not self.downed then
         self.runStats[1].hideSec += dt
     end
     if self.coopMode then
-        for pid = 2, 4 do
+        for pid = 2, 30 do
             local p = COOP.getPartner(self, pid)
             if p ~= nil and p.connected and p.hidden and not p.downed and self.runStats[pid] ~= nil then
                 self.runStats[pid].hideSec += dt
@@ -179,9 +187,9 @@ end
 function RaidMod.buildRunSummary(self: any, won: boolean)
     local elapsed: number = tonumber(self.runElapsed) or 0
     local wipes: number = math.floor(tonumber(self.runWipes) or 0)
-    local stats = self.runStats or { makeBlankStat(), makeBlankStat(), makeBlankStat(), makeBlankStat() }
+    local stats = self.runStats or makeRunStats()
     local totalDowns: number, totalRevives: number, totalTasks: number, totalAggros: number = 0, 0, 0, 0
-    for pid = 1, 4 do
+    for pid = 1, 30 do
         local st = stats[pid]
         if st ~= nil then
             totalDowns += math.floor(tonumber(st.downs) or 0)
@@ -207,7 +215,7 @@ function RaidMod.buildRunSummary(self: any, won: boolean)
     if self.coopMode then
         local active: { { id: number, name: string, st: any } } = {}
         active[1] = { id = 1, name = COOP.sanitizeName(COOP.playerName, "HOST"), st = stats[1] or makeBlankStat() }
-        for pid = 2, 4 do
+        for pid = 2, 30 do
             local p = COOP.getPartner(self, pid)
             if p ~= nil and p.connected then
                 active[#active + 1] = { id = pid, name = COOP.sanitizeName(p.name, "P" .. tostring(pid)), st = stats[pid] or makeBlankStat() }

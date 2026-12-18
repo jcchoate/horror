@@ -192,14 +192,13 @@ function LobbyMod.enter(self: any, resetPos: boolean?)
     LobbyMod.buildRoom(self)
     if resetPos ~= false or self.pos.x < 0.3 or self.pos.x > 9.7 or self.pos.z < 0.3 or self.pos.z > 9.7 or self.pos.y > 1.5 then
         local myId = COOP.myId(self)
-        local spawns = {
-            { 3.9, 5.4 },
-            { 6.1, 5.4 },
-            { 3.9, 3.8 },
-            { 6.1, 3.8 },
-        }
-        local sp = spawns[myId] or { 5.0, 5.0 }
-        self.pos = v3(sp[1], 0, sp[2])
+        local cols = 6
+        local idx = math.max(0, myId - 1)
+        local gx = idx % cols
+        local gz = math.floor(idx / cols)
+        local sx = 2.6 + gx * 0.95
+        local sz = 2.5 + gz * 0.85
+        self.pos = v3(sx, 0, sz)
         self.yaw = 0
         self.pitch = 0
         self.vel = v3(0, 0, 0)

@@ -3564,7 +3564,7 @@ local function drawScene(self: any, renderer: Renderer)
         self.armsUbo:write(self.armsUboStag, 0, 0, WRAITH_UBO_SIZE)
     end
     addViewModel(self, eye, fwd, right, up, yaw)
-    local drawRemotes: { any } = COOP.prepareRemoteMeshes(self, Anim, emitGripTransformed, WRAITH_UBO_SIZE)
+    local drawRemotes: { any } = COOP.prepareRemoteMeshes(self, Anim, emitGripTransformed, WRAITH_UBO_SIZE, eye, fwd)
     CoopMod.populatePreviewAndTags(self, Anim, drawRemotes, WRAITH_UBO_SIZE, FOGD, eye, fwd, right, up, focal, w, h)
     local useWraithMesh = self.pipeM ~= nil and self.wraithVBuf ~= nil and self.wraithIBuf ~= nil and self.wraithIdxCount > 0
     if useWraithMesh and self.wraithImg ~= nil and self.wraithImg.width > 0

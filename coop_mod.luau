@@ -382,12 +382,15 @@ function CoopMod.myId(self: any): number
     return if self.netRole == "guest" then (CoopMod.myPlayerId or 2) else 1
 end
 
+local MAX_PLAYERS = 30
+local REMOTE_FRAME_SEQ = 0
+
 function CoopMod.netCount(self: any): number
     if self.netRole == "host" then
         return 1 + math.max(if self.netStatus == "connected" then 1 else 0, CoopMod.connectedGuests or 0)
     end
     local n = 1
-    for id = 1, 4 do
+    for id = 1, MAX_PLAYERS do
         if id ~= CoopMod.myId(self) and PARTNERS[id] ~= nil and PARTNERS[id].connected then
             n += 1
         end
@@ -411,7 +414,7 @@ function CoopMod.remotePlayers(self: any): { any }
         return out
     end
     local myId = CoopMod.myId(self)
-    for id = 1, 4 do
+    for id = 1, MAX_PLAYERS do
         if id ~= myId then
             local p = CoopMod.getPartner(self, id)
             if p.connected then
@@ -454,7 +457,7 @@ function CoopMod.findDownedTarget(self: any, actorId: number, px: number, py: nu
     local dist2 = OPS.dist2
     local myId = CoopMod.myId(self)
     local bestId, bestD = 0, 2.8
-    for pid = 1, 4 do
+    for pid = 1, MAX_PLAYERS do
         if pid ~= actorId then
             local tpPos, tpYaw, tpDowned
             if pid == myId then
@@ -497,42 +500,47 @@ function CoopMod.revivePlayer(self: any, reviverId: number, targetId: number)
     OPS.playWorldSfx(self, "flashClick", tx, ty, tz, 14, 0.75)
 end
 
+local function slotSpread(id: number, rx: number, rz: number): (number, number)
+    if id <= 1 then return 0, 0 end
+    local k = id - 2
+    local ring = (math.floor(k / 6) % 3) + 1
+    local frac = ring / 3
+    local ang = (k % 6) * (math.pi / 3) + ring * 0.52
+    return math.cos(ang) * rx * frac, math.sin(ang) * rz * frac
+end
+
 function CoopMod.checkpointSpawn(self: any, pid: number?): (number, number, number, number)
     local cfg = self.cfg
     local id = pid or 1
     local cp = math.floor(tonumber(self.checkpointLevel) or 1)
     if cp <= 1 then
         local sp = if id == 1 then cfg.spawn1 else (cfg.spawn2 or cfg.spawn1)
-        local offs = { { 0, 0 }, { 0, 0 }, { -1.1, 0.2 }, { 1.1, 0.2 } }
-        local off = offs[id] or { 0, 0 }
-        return sp.x + off[1], sp.y, sp.z + off[2], 0
+        local ox, oz = slotSpread(id, 1.15, 0.75)
+        return sp.x + ox, sp.y, sp.z + oz, 0
     elseif cp == 2 then
-        local offs = { { 0, 0 }, { 0, -0.75 }, { 0, 0.75 }, { -0.85, 0 } }
-        local off = offs[id] or { 0, 0 }
+        local ox, oz = slotSpread(id, 0.75, 0.85)
         if self.cpDoorOpen then
             local lx = (cfg.stairPartCol :: number) * CELL + 1.5
             local lz = (cfg.stairUpperDoorRow :: number) * CELL + 1.5
-            return lx + off[1], FLOOR_H, lz + off[2], -math.pi * 0.5
+            return lx + ox, FLOOR_H, lz + oz, -math.pi * 0.5
         end
         local dp = cfg.doorPos
-        return dp.x - 1.85 + off[1], 0, dp.z + off[2], math.pi * 0.5
+        return dp.x - 1.85 + ox, 0, dp.z + oz, math.pi * 0.5
     elseif cp == 3 then
         local ep = cfg.escapePos
-        local offs = { { 0, 0 }, { -0.65, -0.35 }, { 0.65, -0.35 }, { 0, 0.75 } }
-        local off = offs[id] or { 0, 0 }
-        return ep.x + off[1], FLOOR_H, cfg.f2SplitZ + 1.8 + off[2], 0
+        local ox, oz = slotSpread(id, 1.0, 0.75)
+        return ep.x + ox, FLOOR_H, cfg.f2SplitZ + 1.8 + oz, 0
     else
         local Z0 = cfg.hospZ0 or (if cfg.coop then 123.0 else 108.0)
-        local offs = { { 0, 0 }, { -1.2, 0 }, { 1.2, 0 }, { 0, 1.2 } }
-        local off = offs[id] or { 0, 0 }
-        return 36.0 + off[1], FLOOR_H, Z0 + 3.0 + off[2], 0
+        local ox, oz = slotSpread(id, 1.5, 1.35)
+        return 36.0 + ox, FLOOR_H, Z0 + 3.0 + oz, 0
     end
 end
 
 function CoopMod.resetPartners(self: any, keepConnected: boolean)
     local myId = CoopMod.myId(self)
     PARTNERS[2] = self.partner
-    for id = 1, 4 do
+    for id = 1, MAX_PLAYERS do
         local p = CoopMod.getPartner(self, id)
         local wasConn = keepConnected and p.connected
         local sx, sy, sz, syaw = CoopMod.checkpointSpawn(self, id)
@@ -1291,7 +1299,7 @@ function CoopMod.sendHostSnapshot(self: any)
     end
     local sfxStr = string.format("%d,%s,%.1f,%.1f,%.1f,%.0f,%.2f", self.txSfxSeq :: number, self.txSfxName :: string, self.txSfxX :: number, self.txSfxY :: number, self.txSfxZ :: number, self.txSfxRad :: number, self.txSfxVol :: number)
     local guestParts: { string } = {}
-    for pid = 2, 4 do
+    for pid = 2, MAX_PLAYERS do
         local gp = CoopMod.getPartner(self, pid)
         if gp.connected then
             guestParts[#guestParts + 1] = string.format("%d,%.2f,%.2f,%.2f,%.3f,%.3f,%d,%d,%d,%d,%.2f,%.2f,%d,%d,%.2f,%d,%s",
@@ -1522,7 +1530,7 @@ function CoopMod.applyIncoming(self: any, raw: string)
         return
     elseif p3 == "ID;" and self.netRole == "guest" then
         local sid = math.floor(tonumber(string.sub(raw, 4)) or 2)
-        if sid >= 2 and sid <= 4 then
+        if sid >= 2 and sid <= MAX_PLAYERS then
             CoopMod.myPlayerId = sid
         end
         return
@@ -1531,7 +1539,7 @@ function CoopMod.applyIncoming(self: any, raw: string)
         return
     elseif p5 == "LEFT;" and self.netRole == "host" then
         local slot = math.floor(tonumber(string.sub(raw, 6)) or 0)
-        if slot >= 2 and slot <= 4 then
+        if slot >= 2 and slot <= MAX_PLAYERS then
             local p = CoopMod.getPartner(self, slot)
             if p.heldItem > 0 then
                 OPS.dropItemFor(self, slot, p.pos.x, p.pos.y, p.pos.z, p.yaw, true)
@@ -1553,7 +1561,16 @@ function CoopMod.applyIncoming(self: any, raw: string)
         end
         return
     end
-    local guestSlot = if p3 == "G2;" then 2 elseif p3 == "G3;" then 3 elseif p3 == "G4;" then 4 elseif tag == "G;" then 2 else 0
+    local semiPos = string.find(raw, ";", 1, true)
+    local guestSlot = 0
+    if tag == "G;" then
+        guestSlot = 2
+    elseif string.sub(raw, 1, 1) == "G" and semiPos ~= nil and semiPos >= 3 and semiPos <= 4 then
+        local parsed = math.floor(tonumber(string.sub(raw, 2, semiPos - 1)) or 0)
+        if parsed >= 2 and parsed <= MAX_PLAYERS then
+            guestSlot = parsed
+        end
+    end
     if guestSlot > 0 and self.netRole == "host" then
         local f = string.split(raw, ";")
         if #f < 20 then return end
@@ -1823,7 +1840,7 @@ function CoopMod.applyIncoming(self: any, raw: string)
                 end
             end
         end
-        for pid = 2, 4 do
+        for pid = 2, MAX_PLAYERS do
             if pid ~= myId then
                 CoopMod.getPartner(self, pid).connected = false
             end
@@ -1843,7 +1860,7 @@ function CoopMod.applyIncoming(self: any, raw: string)
                                 OPS.onLocalRevived(self)
                             end
                         end
-                    elseif pid >= 2 and pid <= 4 then
+                    elseif pid >= 2 and pid <= MAX_PLAYERS then
                         local rp = CoopMod.getPartner(self, pid)
                         rp.connected = true
                         rp.pos.x = tonumber(gp[2]) or rp.pos.x
@@ -1892,7 +1909,7 @@ function CoopMod.applyIncoming(self: any, raw: string)
         for i, cl in self.closets do
             local occ = if cl.occupiedBy == myId then myId else 0
             if occ == 0 then
-                for pid = 1, 4 do
+                for pid = 1, MAX_PLAYERS do
                     if pid ~= myId then
                         local rp = CoopMod.getPartner(self, pid)
                         if rp.connected and rp.hidden and rp.hiddenSlot == i then
@@ -1907,7 +1924,7 @@ function CoopMod.applyIncoming(self: any, raw: string)
 
         local itList = string.split(sec[3], ",")
         self.heldItem = 0
-        for pid = 1, 4 do
+        for pid = 1, MAX_PLAYERS do
             CoopMod.getPartner(self, pid).heldItem = 0
         end
         for i, itStr in itList do
@@ -1921,14 +1938,14 @@ function CoopMod.applyIncoming(self: any, raw: string)
                     it.pos.z = tonumber(ip[4]) or it.pos.z
                     if it.heldBy == myId then
                         self.heldItem = it.id
-                    elseif it.heldBy >= 1 and it.heldBy <= 4 then
+                    elseif it.heldBy >= 1 and it.heldBy <= MAX_PLAYERS then
                         CoopMod.getPartner(self, it.heldBy).heldItem = it.id
                     end
                 end
             end
         end
         if startedPlay then
-            for pid = 1, 4 do
+            for pid = 1, MAX_PLAYERS do
                 if pid ~= myId then
                     local rp = CoopMod.getPartner(self, pid)
                     if rp.connected then
@@ -1958,7 +1975,7 @@ function CoopMod.tickNet(self: any, dt: number)
                 end
             elseif st == "waiting" or st == "offline" then
                 CoopMod.connectedGuests = 0
-                for pid = 1, 4 do
+                for pid = 1, MAX_PLAYERS do
                     CoopMod.getPartner(self, pid).connected = false
                 end
             end
@@ -1971,15 +1988,16 @@ function CoopMod.tickNet(self: any, dt: number)
             CoopMod.applyIncoming(self, self.vmNetIn.value)
         end
     end
+    local sendInterval = if CoopMod.netCount(self) > 10 then 0.062 else 0.045
     if self.netRole == "host" and self.netStatus == "connected" then
         self.netSendAcc += dt
-        if self.netSendAcc >= 0.045 then
+        if self.netSendAcc >= sendInterval then
             self.netSendAcc = 0
             CoopMod.sendHostSnapshot(self)
         end
     elseif self.netRole == "guest" and self.netStatus == "connected" then
         self.netSendAcc += dt
-        if self.netSendAcc >= 0.045 then
+        if self.netSendAcc >= sendInterval then
             self.netSendAcc = 0
             CoopMod.sendGuestState(self)
         end
@@ -2122,7 +2140,7 @@ function CoopMod.stepMonsterLocker(self: any, _dt: number, m: any, idx: number):
                 self.hidden = false
                 self.hiddenSlot = -1
                 self.pos = v3(cl.exitPos.x, cl.pos.y, cl.exitPos.z)
-            elseif vic >= 2 and vic <= 4 then
+            elseif vic >= 2 and vic <= MAX_PLAYERS then
                 local vp = CoopMod.getPartner(self, vic)
                 vp.hidden = false
                 vp.hiddenSlot = -1
@@ -3419,7 +3437,7 @@ function CoopMod.bestRemoteFlash(self: any, eye: any): any
     return best
 end
 
-function CoopMod.prepareRemoteMeshes(self: any, AnimMod: any, emitGripFn: any, uboSize: number): { any }
+function CoopMod.prepareRemoteMeshes(self: any, AnimMod: any, emitGripFn: any, uboSize: number, eye: any?, fwd: any?): { any }
     local drawRemotes: { any } = {}
     local canDrawPartner = self.coopMode
         and (self.phase == OPS.PHASE.play or self.phase == OPS.PHASE.paused or self.phase == OPS.PHASE.dead or LobbyMod.isActive(self))
@@ -3428,11 +3446,48 @@ function CoopMod.prepareRemoteMeshes(self: any, AnimMod: any, emitGripFn: any, u
     if not canDrawPartner then
         return drawRemotes
     end
+    REMOTE_FRAME_SEQ += 1
     local L3 = OPS.L3
     local meshes = self.viewMeshes
+    local crowded = CoopMod.netCount(self) > 10
+    local entries: { { rp: any, d2: number, dist: number, evalEvery: number, showItems: boolean } } = {}
     for _, rp in CoopMod.remotePlayers(self) do
-        local rpSpot = if not rp.downed and rp.hidden and rp.hiddenSlot > 0 then self.closets[rp.hiddenSlot] else nil
         if not L3.showFloor(self, OPS.floorForY(rp.smoothPos.y), rp.smoothPos.z) then continue end
+        if crowded and eye ~= nil and fwd ~= nil then
+            local dcx = rp.smoothPos.x - eye.x
+            local dcy = (rp.smoothPos.y + 1.0) - eye.y
+            local dcz = rp.smoothPos.z - eye.z
+            local d2 = dcx * dcx + dcy * dcy + dcz * dcz
+            if d2 > 32 * 32 then continue end
+            local cd = math.sqrt(d2)
+            local dot = dcx * fwd.x + dcy * fwd.y + dcz * fwd.z
+            if cd >= 3.5 and dot < -0.25 * cd then continue end
+            entries[#entries + 1] = { rp = rp, d2 = d2, dist = cd, evalEvery = 1, showItems = true }
+        else
+            entries[#entries + 1] = { rp = rp, d2 = 0, dist = 0, evalEvery = 1, showItems = true }
+        end
+    end
+    if crowded and #entries > 0 then
+        table.sort(entries, function(a: any, b: any) return a.d2 < b.d2 end)
+        while #entries > 16 do
+            entries[#entries] = nil
+        end
+        for idx, e in entries do
+            if idx <= 8 and e.dist <= 12 then
+                e.evalEvery = 1
+                e.showItems = true
+            elseif e.dist <= 22 and idx <= 12 then
+                e.evalEvery = 2
+                e.showItems = false
+            else
+                e.evalEvery = 4
+                e.showItems = false
+            end
+        end
+    end
+    for _, ent in entries do
+        local rp = ent.rp
+        local rpSpot = if not rp.downed and rp.hidden and rp.hiddenSlot > 0 then self.closets[rp.hiddenSlot] else nil
         local skId = math.clamp(math.floor(rp.skinId or 1), 1, 5)
         local sk = CoopMod.ensureSkin(skId) or CoopMod.SKINS[1]
         local rBones = if sk ~= nil and sk.bones ~= nil then sk.bones else self.playerBones
@@ -3456,25 +3511,28 @@ function CoopMod.prepareRemoteMeshes(self: any, AnimMod: any, emitGripFn: any, u
                 rp.skin[bi] = Mat4.identity()
             end
         end
+        local needEval = rp.ubo == nil or ent.evalEvery <= 1 or ((REMOTE_FRAME_SEQ + rp.id) % ent.evalEvery) == 0 or rp.lodLastDown ~= rp.downed
         local rSy, rCy = math.sin(rp.smoothYaw), math.cos(rp.smoothYaw)
         local rbx, rby, rbz = rp.smoothPos.x, rp.smoothPos.y, rp.smoothPos.z
+        local inLocker = not rp.downed and rpSpot ~= nil and rpSpot.kind == "locker"
         if rp.downed then
             local rx, ry, rz = 0, -0.85, 0
-            if L3.playerDying ~= nil then
+            if needEval and L3.playerDying ~= nil then
                 rx, ry, rz = AnimMod.sampleRootClamped(L3.playerDying, rp.downT or 0)
             end
             rbx = rp.smoothPos.x + rCy * rx + rSy * rz
             rby = rp.smoothPos.y + ry
             rbz = rp.smoothPos.z - rSy * rx + rCy * rz
-            Vector.xyz(rbx, rby, rbz):writeVec4(rp.uboStag, 0, 1.0)
-            Vector.xyz(rSy, rCy, self.time):writeVec4(rp.uboStag, 16, 0)
-            AnimMod.evalDyingPlayer(rBones, rp.world, rp.skin, rp.uboStag, L3.playerDying, rp.downT or 0)
+            if needEval then
+                Vector.xyz(rbx, rby, rbz):writeVec4(rp.uboStag, 0, 1.0)
+                Vector.xyz(rSy, rCy, self.time):writeVec4(rp.uboStag, 16, 0)
+                AnimMod.evalDyingPlayer(rBones, rp.world, rp.skin, rp.uboStag, L3.playerDying, rp.downT or 0)
+            end
         else
-            local inLocker = rpSpot ~= nil and rpSpot.kind == "locker"
             local crouchK = if inLocker then 0 else (rp.crouchT or 0)
             local walkA = if inLocker then 0 else rp.walkAmp
             local rRootY = 0
-            if L3.playerWalk ~= nil and walkA > 0.01 and crouchK < 0.99 then
+            if needEval and L3.playerWalk ~= nil and walkA > 0.01 and crouchK < 0.99 then
                 local _, ry = AnimMod.sampleRoot(L3.playerWalk, rp.walkT)
                 rRootY = ry * math.max(0, math.min(1, walkA)) * (1 - crouchK)
             end
@@ -3489,15 +3547,18 @@ function CoopMod.prepareRemoteMeshes(self: any, AnimMod: any, emitGripFn: any, u
                 rby = rp.smoothPos.y + rRootY
                 rbz = rp.smoothPos.z - rCy * 0.12 * crouchK
             end
-            Vector.xyz(rbx, rby, rbz):writeVec4(rp.uboStag, 0, 1.0)
-            Vector.xyz(rSy, rCy, self.time):writeVec4(rp.uboStag, 16, 0)
-            AnimMod.evalRemotePlayer(rBones, rp.world, rp.skin, rp.uboStag,
-                L3.playerWalk, rp.walkT, rp.smoothPitch, walkA * (1 - crouchK), rp.walkBobPhase,
-                if inLocker then 0 else rp.flashRaise, if inLocker then 0 else rp.itemRaise, crouchK)
+            if needEval then
+                Vector.xyz(rbx, rby, rbz):writeVec4(rp.uboStag, 0, 1.0)
+                Vector.xyz(rSy, rCy, self.time):writeVec4(rp.uboStag, 16, 0)
+                AnimMod.evalRemotePlayer(rBones, rp.world, rp.skin, rp.uboStag,
+                    L3.playerWalk, rp.walkT, rp.smoothPitch, walkA * (1 - crouchK), rp.walkBobPhase,
+                    if inLocker then 0 else rp.flashRaise, if inLocker then 0 else rp.itemRaise, crouchK)
+            end
         end
+        rp.lodLastDown = rp.downed
         if rp.ubo == nil then
             rp.ubo = GPUBuffer.new({size = uboSize, usage = 'uniform', data = rp.uboStag})
-        else
+        elseif needEval then
             rp.ubo:write(rp.uboStag, 0, 0, uboSize)
         end
         if (rp.bg == nil or rp.bgSkinId ~= skId) and rp.ubo ~= nil and rImg ~= nil and rImg.width > 0
@@ -3514,7 +3575,7 @@ function CoopMod.prepareRemoteMeshes(self: any, AnimMod: any, emitGripFn: any, u
                 self.partnerBG = rp.bg
             end
         end
-        if not rp.downed and meshes ~= nil and #rp.world >= 56 then
+        if ent.showItems and not rp.downed and meshes ~= nil and #rp.world >= 56 then
             if rp.glowHolding then
                 local gm = meshes["leftGlow"]
                 if gm ~= nil then
@@ -4747,6 +4808,8 @@ function CoopMod.populatePreviewAndTags(self: any, AnimMod: any, drawRemotes: { 
             pushTag(px, py + 1.92, pz, safePlayerName(CoopMod.playerName, "PLAYER"), false)
         end
     elseif self.coopMode and (self.phase == OPS.PHASE.play or self.phase == OPS.PHASE.paused or self.phase == OPS.PHASE.dead or LobbyMod.isActive(self)) then
+        local crowded = CoopMod.netCount(self) > 10
+        local tagCands: { { d2: number, x: number, y: number, z: number, nm: string, downed: boolean } } = {}
         for _, rp in CoopMod.remotePlayers(self) do
             local rpSpot = if not rp.downed and rp.hidden and rp.hiddenSlot > 0 then self.closets[rp.hiddenSlot] else nil
             local inLocker = rpSpot ~= nil and rpSpot.kind == "locker"
@@ -4757,10 +4820,26 @@ function CoopMod.populatePreviewAndTags(self: any, AnimMod: any, drawRemotes: { 
             local labelY = if rp.downed then (rp.smoothPos.y + 0.62) elseif inLocker and rpSpot ~= nil then (rpSpot.pos.y + 2.05) else (rp.smoothPos.y + 1.94 + (1.38 - 1.94) * crouchK)
             local visX = if inLocker and rpSpot ~= nil then rpSpot.pos.x else rp.smoothPos.x
             local visZ = if inLocker and rpSpot ~= nil then rpSpot.pos.z else rp.smoothPos.z
+            local dcx, dcy, dcz = visX - eye.x, visY - eye.y, visZ - eye.z
+            local d2 = dcx * dcx + dcy * dcy + dcz * dcz
+            if d2 > 18 * 18 then continue end
             if not OPS.segmentBlocked3D(self, eye.x, eye.y, eye.z, visX, visY, visZ) then
                 local nm = safePlayerName(rp.name, if rp.id == 1 then "HOST" else ("P" .. tostring(rp.id)))
                 if rp.downed then nm = "[DOWNED] " .. nm end
-                pushTag(visX, labelY, visZ, nm, rp.downed == true)
+                if crowded then
+                    if d2 <= 16 * 16 then
+                        tagCands[#tagCands + 1] = { d2 = d2, x = visX, y = labelY, z = visZ, nm = nm, downed = rp.downed == true }
+                    end
+                else
+                    pushTag(visX, labelY, visZ, nm, rp.downed == true)
+                end
+            end
+        end
+        if crowded and #tagCands > 0 then
+            table.sort(tagCands, function(a: any, b: any) return a.d2 < b.d2 end)
+            for ti = 1, math.min(8, #tagCands) do
+                local t = tagCands[ti]
+                pushTag(t.x, t.y, t.z, t.nm, t.downed)
             end
         end
     end
