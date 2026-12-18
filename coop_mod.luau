@@ -1286,12 +1286,12 @@ function CoopMod.sendHostSnapshot(self: any)
     local monParts: { string } = {}
     for _, m in self.monsters do
         local ms = CoopMod.getSurf(m.id)
-        monParts[#monParts + 1] = string.format("%.2f,%.2f,%.2f,%.3f,%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d",
+        monParts[#monParts + 1] = string.format("%.2f,%.2f,%.2f,%.3f,%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f",
             m.pos.x :: number, m.pos.y :: number, m.pos.z :: number, m.headYaw :: number, m.state :: number,
             m.animCrawl :: number, m.runTime :: number, m.crawlTime :: number, m.stateT :: number,
             m.target.x :: number, m.target.y :: number, m.target.z :: number,
             ms.mode :: number, ms.nx :: number, ms.ny :: number, ms.nz :: number,
-            ms.fx :: number, ms.fy :: number, ms.fz :: number, b2i(m.underPeek))
+            ms.fx :: number, ms.fy :: number, ms.fz :: number)
     end
     local glParts: { string } = {}
     for _, lg in self.liveGlows do
@@ -1406,9 +1406,6 @@ local function applyHostSnapshotTail(self: any, sec: { string }, startedPlay: bo
                     ms.fx = tonumber(mp[17]) or 0
                     ms.fy = tonumber(mp[18]) or 0
                     ms.fz = tonumber(mp[19]) or 1
-                end
-                if #mp >= 20 then
-                    m.underPeek = tonumber(mp[20]) == 1
                 end
             end
         end
@@ -2075,23 +2072,11 @@ function CoopMod.onPlayerEnteredHideSpot(self: any, slot: number, actorId: numbe
             if actorId == 1 then self.seenEntering = true end
             km.watchSlot = slot
             km.watchHostile = true
-            km.underPeek = false
             km.target = v3(standX, cy, standZ)
             km.stateT = 0
             km.listenT = 0
             km.listenMax = 5.5
             km.state = if self.nightmare then MSTATE.hunt else MSTATE.investigate
-        elseif cl.kind == "bench" and (sawEnter[keepIdx] or km.state == MSTATE.hunt
-            or (km.state == MSTATE.investigate and math.abs(km.pos.y - cy) < 1.35
-                and dist2(km.pos.x, km.pos.z, ex.x, ex.z) < 9.0)) then
-            km.watchSlot = slot
-            km.watchHostile = false
-            km.underPeek = false
-            km.target = v3(ex.x, cy, ex.z)
-            km.state = MSTATE.investigate
-            km.stateT = 0
-            km.listenT = 0
-            km.listenMax = 3.2
         elseif km.state == MSTATE.hunt then
             km.state = MSTATE.investigate
             km.target = v3(ex.x, cy, ex.z)
@@ -2114,7 +2099,6 @@ function CoopMod.onPlayerEnteredHideSpot(self: any, slot: number, actorId: numbe
             m.angle = 0
             m.watchSlot = 0
             m.watchHostile = false
-            m.underPeek = false
         end
     end
     self.mpos = svPos
@@ -2129,18 +2113,13 @@ function CoopMod.stepMonsterLocker(self: any, _dt: number, m: any, idx: number):
     if m.watchSlot <= 0 then
         return false
     end
-
     local MSTATE = OPS.MSTATE
     local L3 = OPS.L3
     local dist2 = OPS.dist2
     local cl = self.closets[m.watchSlot]
-    if cl == nil or math.abs(self.mpos.y - cl.pos.y) > 1.45 then
+    if cl == nil or cl.kind ~= "locker" or math.abs(self.mpos.y - cl.pos.y) > 1.45 then
         m.watchSlot = 0
         m.watchHostile = false
-        m.underPeek = false
-        return false
-    end
-    if cl.kind ~= "locker" then
         return false
     end
     local sx, sz = CoopMod.lockerStandSpot(cl)
@@ -2148,7 +2127,6 @@ function CoopMod.stepMonsterLocker(self: any, _dt: number, m: any, idx: number):
         if cl.occupiedBy == 0 then
             m.watchSlot = 0
             m.watchHostile = false
-            m.underPeek = false
             return false
         end
         self.mtarget = v3(sx, cl.pos.y, sz)
@@ -2158,7 +2136,6 @@ function CoopMod.stepMonsterLocker(self: any, _dt: number, m: any, idx: number):
             cl.doorAnim = 0
             m.watchSlot = 0
             m.watchHostile = false
-            m.underPeek = false
             if vic == 1 then
                 self.hidden = false
                 self.hiddenSlot = -1
@@ -2182,37 +2159,6 @@ function CoopMod.stepMonsterLocker(self: any, _dt: number, m: any, idx: number):
         end
     end
     return false
-end
-
-function CoopMod.stepMonsterBench(self: any, _dt: number, m: any)
-    if m.watchSlot <= 0 then
-        return
-    end
-    local MSTATE = OPS.MSTATE
-    local cl = self.closets[m.watchSlot]
-    if cl == nil or cl.kind ~= "bench" or math.abs(self.mpos.y - cl.pos.y) > 1.45 then
-        m.watchSlot = 0
-        m.watchHostile = false
-        m.underPeek = false
-        return
-    end
-    if self.mstate ~= MSTATE.investigate and self.mstate ~= MSTATE.peek then
-        m.watchSlot = 0
-        m.watchHostile = false
-        m.underPeek = false
-        return
-    end
-
-    local ex = cl.exitPos
-    self.mtarget = v3(ex.x, cl.pos.y, ex.z)
-    if self.mstate == MSTATE.investigate and OPS.dist2(self.mpos.x, self.mpos.z, ex.x, ex.z) < 0.8 then
-        OPS.setMonsterState(self, MSTATE.peek, v3(cl.pos.x, cl.pos.y, cl.pos.z))
-        m.underPeek = true
-        m.listenMax = 3.4
-        self.mheadYaw = math.atan2(cl.pos.x - ex.x, cl.pos.z - ex.z)
-        m.headYaw = self.mheadYaw
-        OPS.playWorldSfx(self, "monBreath", ex.x, cl.pos.y, ex.z, 12, 0.72)
-    end
 end
 
 function CoopMod.stepMonsterPatrolPeek(self: any, dt: number, m: any)
@@ -2243,7 +2189,6 @@ function CoopMod.stepMonsterPatrolPeek(self: any, dt: number, m: any)
         if math.random() < chance then
             m.watchSlot = bestCli
             m.watchHostile = false
-            m.underPeek = false
             local sx, sz = CoopMod.lockerStandSpot(cl)
             self.mtarget = v3(sx, cl.pos.y, sz)
             self.mstateT = 0

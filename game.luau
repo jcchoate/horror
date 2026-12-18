@@ -197,7 +197,6 @@ type Monster = {
     watchSlot: number,
     watchHostile: boolean,
     peekCd: number,
-    underPeek: boolean,
     patrolVol: number,
     patrolDelay: number,
     patrolOutT: number,
@@ -1028,7 +1027,7 @@ function L3.makeMonster(id: number, pale: number, x: number, y: number, z: numbe
         animPhase = 0, animHunch = 0.52, animStride = 0.58, animReach = 1.48,
         animTilt = 0.16, animFreq = 5.4, animCrawl = 1.0,
         crawlTime = 0, runTime = 0,
-        watchSlot = 0, watchHostile = false, peekCd = 14 + math.random() * 10, underPeek = false,
+        watchSlot = 0, watchHostile = false, peekCd = 14 + math.random() * 10,
         patrolVol = 0, patrolDelay = 0, patrolOutT = 0, patrolSnd = nil,
         lastSectors = {},
         ubo = nil, uboStag = buffer.create(32 + 69 * 64), bg = nil,
@@ -2354,13 +2353,12 @@ local function chaos(t: number, a: number, b: number, c: number): number
     return 0.48 * math.sin(t * a) + 0.34 * math.sin(t * b + 1.3) + 0.18 * math.tanh(2.5 * math.sin(t * c + 2.7))
 end
 
-local function updateWraithAnim(self: Game, dt: number, underPeekOpt: boolean?)
+local function updateWraithAnim(self: Game, dt: number)
     local isPatrolIdle = self.phase == PHASE.play and self.mstate == MSTATE.patrol
         and dist2(self.mpos.x, self.mpos.z, self.mtarget.x, self.mtarget.z) < 0.8
     -- Animalistic all-fours crawl during normal movement (patrol / search / investigate);
     -- rises onto two feet and sprints upright like a human during active pursuit (hunt).
     local nmRate = if self.nightmare then 1.15 else 1.0
-    local underPeek = underPeekOpt == true
     local onSurface = COOP.isSurfaceCrawl(L3.activeMonId or 1)
     local isDragCrawler = self.activeMonHospKind == HospMod.KIND.crawler
     local targetHunch, targetStride, targetReach, targetTilt, targetFreq, targetCrawl = 0.52, 0.58, 1.48, 0.16, 5.4, 1.0
@@ -2383,8 +2381,6 @@ local function updateWraithAnim(self: Game, dt: number, underPeekOpt: boolean?)
         targetHunch, targetStride, targetReach, targetTilt, targetFreq, targetCrawl = 0.22, 0.90, 0.10, 0.0, 9.6, 0.0
     elseif self.mstate == MSTATE.hunt and onSurface then
         targetHunch, targetStride, targetReach, targetTilt, targetFreq, targetCrawl = 0.58, 0.88, 1.54, 0.26, 9.6, 1.0
-    elseif underPeek then
-        targetHunch, targetStride, targetReach, targetTilt, targetFreq, targetCrawl = 0.78, 0.0, 0.0, 0.12, 1.8, 1.0
     elseif self.mstate == MSTATE.peek then
         targetHunch, targetStride, targetReach, targetTilt, targetFreq, targetCrawl = 0.42, 0.0, 0.0, 0.08, 1.8, 0.0
     elseif self.mstate == MSTATE.investigate then
@@ -2441,7 +2437,7 @@ local function updateWraithAnim(self: Game, dt: number, underPeekOpt: boolean?)
 end
 
 -- Evaluate all 69 bones, smoothly blending quadruped animal crawl (c=1) to upright human sprint (c=0)
-local function evalWraithPose(self: any, uboStagOpt: buffer?, worldOpt: { Mat4 }?, skinOpt: { Mat4 }?, rootFrameOpt: Mat4?, underPeekOpt: boolean?)
+local function evalWraithPose(self: any, uboStagOpt: buffer?, worldOpt: { Mat4 }?, skinOpt: { Mat4 }?, rootFrameOpt: Mat4?)
     local bones = self.wraithBones
     if bones == nil then
         return
@@ -2455,7 +2451,6 @@ local function evalWraithPose(self: any, uboStagOpt: buffer?, worldOpt: { Mat4 }
     local hunting = self.mstate == MSTATE.hunt
     local searching = self.mstate == MSTATE.search
     local peeking = self.mstate == MSTATE.peek
-    local underPeeking = underPeekOpt == true
     local dead = self.phase == PHASE.dead
     local frozenStalker = self.activeMonHospKind == HospMod.KIND.stalker and (self.activeMonFrozen == true or (self.activeMonSpeed or 0) < 0.15)
     local bayWait = self.activeMonBayWait == true
@@ -2470,12 +2465,12 @@ local function evalWraithPose(self: any, uboStagOpt: buffer?, worldOpt: { Mat4 }
     local sR, cR = math.sin(phR), math.cos(phR)
 
     -- Pelvis / spine: horizontal predator posture when crawling; looming forward stare when peeking/waiting
-    local hipPitch = if dead then -0.04 elseif frozenStalker then 0.06 elseif (peeking and not underPeeking) or bayWait then 0.16 else lerp(0.24, 0.88, c)
-    local hipYaw = if dead then 0.04 * math.sin(t * 21) elseif frozenStalker then 0 elseif (peeking and not underPeeking) or bayWait then 0.03 * math.sin(t * 1.4) else lerp(0.16, 0.14, c) * sPh
-    local hipRoll = if dead or frozenStalker or (peeking and not underPeeking) or bayWait then 0 else -0.14 * c * sPh
+    local hipPitch = if dead then -0.04 elseif frozenStalker then 0.06 elseif peeking or bayWait then 0.16 else lerp(0.24, 0.88, c)
+    local hipYaw = if dead then 0.04 * math.sin(t * 21) elseif frozenStalker then 0 elseif peeking or bayWait then 0.03 * math.sin(t * 1.4) else lerp(0.16, 0.14, c) * sPh
+    local hipRoll = if dead or frozenStalker or peeking or bayWait then 0 else -0.14 * c * sPh
 
     -- Hind legs: kneeling digitigrade drive in crawl; planted stance when peeking/frozen/waiting; sprint stride in pursuit
-    local standingStill = (peeking and not underPeeking) or frozenStalker or bayWait
+    local standingStill = peeking or frozenStalker or bayWait
     local lLegU = if standingStill then 0.0 else (-0.22 - stride * sL)
     local rLegU = if standingStill then 0.0 else (-0.22 - stride * sR)
     local lLegC = -1.34 - stride * 0.52 * sL
@@ -2526,10 +2521,10 @@ local function evalWraithPose(self: any, uboStagOpt: buffer?, worldOpt: { Mat4 }
         lHandRoll, rHandRoll = 0.15 * math.sin(t * 23), 0.15 * math.cos(t * 25)
     else
         -- Upright human sprint (c=0), statue Stalker, or tense standing stare behind glass/locker:
-        local lArmFU = if frozenStalker then -0.06 elseif peeking and not underPeeking then (-1.36 + 0.04 * math.sin(t * 2.1)) elseif bayWait then (-0.14 + 0.04 * math.sin(t * 2.1)) else (0.25 + 0.55 * sL)
-        local rArmFU = if frozenStalker then -0.06 elseif peeking and not underPeeking then (-1.36 - 0.04 * math.sin(t * 2.1)) elseif bayWait then (-0.14 - 0.04 * math.sin(t * 2.1)) else (0.25 + 0.55 * sR)
-        local lElbowU = if frozenStalker then -0.22 elseif peeking and not underPeeking then -0.34 elseif bayWait then -0.34 else (-1.08 + 0.14 * sL)
-        local rElbowU = if frozenStalker then -0.22 elseif peeking and not underPeeking then -0.34 elseif bayWait then -0.34 else (-1.08 + 0.14 * sR)
+        local lArmFU = if frozenStalker then -0.06 elseif peeking then (-1.36 + 0.04 * math.sin(t * 2.1)) elseif bayWait then (-0.14 + 0.04 * math.sin(t * 2.1)) else (0.25 + 0.55 * sL)
+        local rArmFU = if frozenStalker then -0.06 elseif peeking then (-1.36 - 0.04 * math.sin(t * 2.1)) elseif bayWait then (-0.14 - 0.04 * math.sin(t * 2.1)) else (0.25 + 0.55 * sR)
+        local lElbowU = if frozenStalker then -0.22 elseif peeking then -0.34 elseif bayWait then -0.34 else (-1.08 + 0.14 * sL)
+        local rElbowU = if frozenStalker then -0.22 elseif peeking then -0.34 elseif bayWait then -0.34 else (-1.08 + 0.14 * sR)
 
         -- Quadruped animal crawl (c=1): diagonal forelimb stride reaching straight down to floor
         local ampArmC = stride * 0.72
@@ -2540,8 +2535,8 @@ local function evalWraithPose(self: any, uboStagOpt: buffer?, worldOpt: { Mat4 }
 
         lArmF = lerp(lArmFU, lArmFC, c)
         rArmF = lerp(rArmFU, rArmFC, c)
-        lArmOut = lerp(if frozenStalker or bayWait then -1.24 elseif peeking and not underPeeking then 0.04 else -0.32, -0.06, c)
-        rArmOut = lerp(if frozenStalker or bayWait then 1.24 elseif peeking and not underPeeking then -0.04 else 0.32, 0.06, c)
+        lArmOut = lerp(if frozenStalker or bayWait then -1.24 elseif peeking then 0.04 else -0.32, -0.06, c)
+        rArmOut = lerp(if frozenStalker or bayWait then 1.24 elseif peeking then -0.04 else 0.32, 0.06, c)
         -- Compensate rest upperChest asymmetry + A-pose forearm flare so both hands pump strictly parallel to ribs
         lArmTwist = if frozenStalker or bayWait then 0 else lerp(-0.18, -0.06 * sR, c)
         rArmTwist = if frozenStalker or bayWait then 0 else lerp(0.06, 0.06 * sL, c)
@@ -2555,23 +2550,19 @@ local function evalWraithPose(self: any, uboStagOpt: buffer?, worldOpt: { Mat4 }
         rHandRoll = lerp(-0.04 * sR, -0.08 * math.sin(phL), c)
     end
 
-    -- Head & neck: lower the gaze under hiding spots, crane up while crawling, and cock toward lockers.
+    -- Head & neck: crane neck up while crawling; eerie cocked-head stare when peeking into lockers
     local snapBurst = math.pow(math.max(0, math.sin(t * 0.85)), 12) * math.sin(t * 21)
-    local headYaw = if underPeeking then 0.08 * math.sin(t * 1.4) + 0.04 * snapBurst
-        elseif searching then 0.56 * math.sin(t * 1.4) + 0.14 * snapBurst
+    local headYaw = if searching then 0.56 * math.sin(t * 1.4) + 0.14 * snapBurst
         elseif dead then 0.08 * math.sin(t * 43)
         elseif peeking then 0.12 * math.sin(t * 1.4) + 0.06 * snapBurst
         elseif hunting then -hipYaw * 0.35
         else 0.18 * math.sin(t * 0.55) + 0.16 * snapBurst
-    local headTilt = if underPeeking then 0.08 * math.sin(t * 1.2 + 0.3)
-        elseif hunting then 0
+    local headTilt = if hunting then 0
         elseif dead then 0.16 * math.sin(t * 37)
         elseif peeking then 0.22 * math.sin(t * 1.9 + 0.4) + 0.10 * snapBurst
         else self.animTilt * math.sin(t * 0.6 + 0.5) + 0.18 * snapBurst
-    local neckNod = if underPeeking then 0.78 + 0.04 * math.sin(t * 1.7)
-        elseif dead then -0.22 elseif peeking then -0.22 else -0.22 * u - 0.56 * c
-    local headNod = if underPeeking then 0.84 + 0.06 * math.sin(t * 2.1)
-        elseif dead then -0.18
+    local neckNod = if dead then -0.22 elseif peeking then -0.22 else -0.22 * u - 0.56 * c
+    local headNod = if dead then -0.18
         elseif peeking then -0.22 + 0.04 * math.sin(t * 2.6)
         else -0.18 * u - 0.62 * c + (if hunting then 0.04 * math.cos(2 * ph) else 0.06 * math.sin(2 * ph))
 
@@ -2599,7 +2590,7 @@ local function evalWraithPose(self: any, uboStagOpt: buffer?, worldOpt: { Mat4 }
     end
     local lf0, lf1, lAlpha = 0, 0, 0
     local ryPeek, lxPeek, lzPeek = 0, 0, 0
-    if hasLook and not dead and peeking and not underPeeking and lClip ~= nil then
+    if hasLook and not dead and peeking and lClip ~= nil then
         local lt = clampN(1.1 + self.mstateT * 1.4, 0, 4.4)
         lf0, lf1, lAlpha = Anim.sampleClamped(lClip, lt)
         lxPeek, ryPeek, lzPeek = Anim.sampleRootClamped(lClip, lt)
@@ -2612,7 +2603,7 @@ local function evalWraithPose(self: any, uboStagOpt: buffer?, worldOpt: { Mat4 }
         if dead and hasBite and bClip ~= nil then
             local qx, qy, qz, qw = Anim.sampleQuat(bClip, bf0, bf1, bAlpha, i)
             delta = Anim.quatMat4(qx, qy, qz, qw)
-        elseif not dead and peeking and not underPeeking and hasLook and lClip ~= nil then
+        elseif not dead and peeking and hasLook and lClip ~= nil then
             if c <= 0.005 or not hasCrawl or cClip == nil then
                 local qx, qy, qz, qw = Anim.sampleQuat(lClip, lf0, lf1, lAlpha, i)
                 delta = Anim.quatMat4(qx, qy, qz, qw)
@@ -2625,7 +2616,7 @@ local function evalWraithPose(self: any, uboStagOpt: buffer?, worldOpt: { Mat4 }
                 local bx, by, bz, bw = Anim.nlerpQuat(lx, ly, lz, lw, cx, cy, cz, cw, c)
                 delta = Anim.quatMat4(bx, by, bz, bw)
             end
-        elseif not underPeeking and not dead and not frozenStalker and not bayWait and not peeking and hasCrawl and cClip ~= nil and hasRun and rClip ~= nil then
+        elseif not dead and not frozenStalker and not bayWait and not peeking and hasCrawl and cClip ~= nil and hasRun and rClip ~= nil then
             if c >= 0.995 then
                 local qx, qy, qz, qw = Anim.sampleQuat(cClip, cf0, cf1, cAlpha, i)
                 delta = Anim.quatMat4(qx, qy, qz, qw)
@@ -2638,7 +2629,7 @@ local function evalWraithPose(self: any, uboStagOpt: buffer?, worldOpt: { Mat4 }
                 local bx, by, bz, bw = Anim.nlerpQuat(rx, ry, rz, rw, cx, cy, cz, cw, c)
                 delta = Anim.quatMat4(bx, by, bz, bw)
             end
-        elseif not underPeeking and hasCrawl and cClip ~= nil and c >= 0.995 then
+        elseif hasCrawl and cClip ~= nil and c >= 0.995 then
             local qx, qy, qz, qw = Anim.sampleQuat(cClip, cf0, cf1, cAlpha, i)
             delta = Anim.quatMat4(qx, qy, qz, qw)
         else
@@ -3701,9 +3692,7 @@ local function drawScene(self: any, renderer: Renderer)
             if frozenStalker or bayWait then
                 runShift, runBob = 0, -0.02
             elseif m.state == MSTATE.peek then
-                if m.underPeek then
-                    runBob = -0.45
-                elseif lClip ~= nil and self.wraithBones ~= nil and lClip.bones == #self.wraithBones then
+                if lClip ~= nil and self.wraithBones ~= nil and lClip.bones == #self.wraithBones then
                     local sxL, syL, szL = Anim.sampleRootClamped(lClip, clampN(1.1 + m.stateT * 1.4, 0, 4.4))
                     lxOff, runBob, lzOff = sxL, syL - 0.18, szL
                 else
@@ -3751,7 +3740,7 @@ local function drawScene(self: any, renderer: Renderer)
                 Vector.xyz(mpx + offX, wyBase + bob, mpz + offZ):writeVec4(m.uboStag, 0, wraithScale)
                 Vector.xyz(sy, cy, m.pale):writeVec4(m.uboStag, 16, scareFlash)
             end
-            evalWraithPose(self, m.uboStag, m.world, m.skin, rootFrame, m.underPeek)
+            evalWraithPose(self, m.uboStag, m.world, m.skin, rootFrame)
             self.activeMonHospKind = 0
             self.activeMonFrozen = false
             self.activeMonBayWait = false
@@ -4494,7 +4483,7 @@ local function resetGame(self: any, keepCheckpoint: boolean?)
         m.lightExposure = 0; m.lightPos = v3(mx, my, mz)
         m.animPhase = 0; m.animHunch = 0.52; m.animStride = 0.58; m.animReach = 1.48
         m.animTilt = 0.16; m.animFreq = 5.4; m.animCrawl = 1.0; m.crawlTime = 0; m.runTime = 0
-        m.watchSlot = 0; m.watchHostile = false; m.underPeek = false; m.peekCd = 14 + math.random() * 10
+        m.watchSlot = 0; m.watchHostile = false; m.peekCd = 14 + math.random() * 10
         m.lastSectors = {}
     end
     COOP.resetMonsterSurfaces()
@@ -4994,7 +4983,6 @@ local function loudSound(self: Game, wx: number, wz: number, radius: number, wyO
         if d < radius then
             m.watchSlot = 0
             m.watchHostile = false
-            m.underPeek = false
             if m.state == MSTATE.patrol or m.state == MSTATE.search or m.state == MSTATE.peek then
                 m.state = MSTATE.investigate
                 m.target = v3(tx, wy, tz)
@@ -5780,7 +5768,6 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
         m.listenMax = if COOP.hasMod(self, COOP.MOD_PARANOID) then 4.2 else 3.2
         m.watchSlot = 0
         m.watchHostile = false
-        m.underPeek = false
         if self.mstate == MSTATE.patrol or self.mstate == MSTATE.search or self.mstate == MSTATE.peek then
             setMonsterState(self, MSTATE.investigate, v3(tPos.x, tPos.y, tPos.z))
         elseif self.mstate == MSTATE.investigate then
@@ -5810,7 +5797,6 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
         if self.lightExposure >= LIGHT_HUNT_AT then
             m.watchSlot = 0
             m.watchHostile = false
-            m.underPeek = false
             if self.mstate ~= MSTATE.hunt then
                 setMonsterState(self, MSTATE.hunt, v3(ltx, tPos.y, ltz))
                 COOP.onHuntAggro(self)
@@ -5824,7 +5810,6 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
         elseif self.lightExposure >= LIGHT_INVESTIGATE_AT then
             m.watchSlot = 0
             m.watchHostile = false
-            m.underPeek = false
             if self.mstate == MSTATE.patrol or self.mstate == MSTATE.search or self.mstate == MSTATE.peek then
                 setMonsterState(self, MSTATE.investigate, v3(ltx, tPos.y, ltz))
             elseif self.mstate == MSTATE.investigate then
@@ -5840,7 +5825,6 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
     end
 
     -- 3) locker chase yank (Nightmare) or stand-and-stare locker peek (Normal + rare patrol curiosity)
-    COOP.stepMonsterBench(self, dt, m)
     if COOP.stepMonsterLocker(self, dt, m, idx) then
         return
     end
@@ -5862,7 +5846,6 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
             if self.mstateT > 2.5 then
                 m.watchSlot = 0
                 m.watchHostile = false
-                m.underPeek = false
                 self.mtarget = pickWaypoint(self, 5.0, m.id)
                 self.mstateT = 0
             end
@@ -5875,16 +5858,10 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
         if cl == nil or self.mstateT >= (m.listenMax or 2.8) then
             m.watchSlot = 0
             m.watchHostile = false
-            m.underPeek = false
             m.peekCd = 15 + math.random() * 11
             setMonsterState(self, MSTATE.patrol, pickWaypoint(self, 9.0, m.id))
         else
-            local sx, sz
-            if cl.kind == "bench" then
-                sx, sz = cl.exitPos.x, cl.exitPos.z
-            else
-                sx, sz = COOP.lockerStandSpot(cl)
-            end
+            local sx, sz = COOP.lockerStandSpot(cl)
             local lk = 1 - math.exp(-5.0 * dt)
             self.mpos.x = lerp(self.mpos.x, sx, lk)
             self.mpos.z = lerp(self.mpos.z, sz, lk)
@@ -6153,7 +6130,7 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
     self.activeMonHospKind = m.hospKind or 0
     self.activeMonFrozen = (m.hospKind == HospMod.KIND.stalker and (m.stalkerFrozen == true or animSpeed < 0.15))
     self.activeMonSpeed = animSpeed
-    updateWraithAnim(self, dt, m.underPeek)
+    updateWraithAnim(self, dt)
     self.activeMonHospKind = 0
     self.activeMonFrozen = false
     self.activeMonSpeed = nil

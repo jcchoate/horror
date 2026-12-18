@@ -781,7 +781,6 @@ function RaidMod.triggerRaidAlarm(self: any, actorId: number, who: string, wx: n
         bestM.stateT = 0
         bestM.watchSlot = 0
         bestM.watchHostile = false
-        bestM.underPeek = false
         bestM.target = v3(wx, wy, wz)
         COOP.clearMonsterSurface(bestM.id)
     end
