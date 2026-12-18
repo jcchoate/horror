@@ -1325,6 +1325,62 @@ function L3.addRotBox(self: Game, x: number, y: number, z: number, sx: number, s
     }
 end
 
+local function addScrawledEasterEgg(self: Game, wallX: number, startZ: number)
+    local glyphs = {
+        G = { { { 0.86, 0.78 }, { 0.66, 0.94 }, { 0.33, 0.91 }, { 0.13, 0.70 }, { 0.09, 0.35 }, { 0.25, 0.09 }, { 0.58, 0.05 }, { 0.85, 0.24 }, { 0.83, 0.48 }, { 0.58, 0.45 }, { 0.60, 0.34 }, { 0.84, 0.36 } } },
+        E = {
+            { { 0.82, 0.86 }, { 0.51, 0.93 }, { 0.18, 0.87 }, { 0.14, 0.53 }, { 0.17, 0.12 }, { 0.51, 0.07 }, { 0.82, 0.15 } },
+            { { 0.16, 0.53 }, { 0.61, 0.57 } },
+        },
+        O = { { { 0.48, 0.94 }, { 0.22, 0.84 }, { 0.10, 0.58 }, { 0.13, 0.27 }, { 0.35, 0.08 }, { 0.64, 0.10 }, { 0.86, 0.31 }, { 0.83, 0.67 }, { 0.65, 0.90 }, { 0.48, 0.94 } } },
+        W = { { { 0.10, 0.86 }, { 0.23, 0.12 }, { 0.43, 0.58 }, { 0.60, 0.10 }, { 0.86, 0.89 } } },
+        A = {
+            { { 0.10, 0.08 }, { 0.31, 0.62 }, { 0.50, 0.95 }, { 0.70, 0.55 }, { 0.90, 0.10 } },
+            { { 0.24, 0.43 }, { 0.72, 0.46 } },
+        },
+        S = { { { 0.83, 0.82 }, { 0.59, 0.94 }, { 0.30, 0.89 }, { 0.15, 0.69 }, { 0.32, 0.51 }, { 0.66, 0.43 }, { 0.83, 0.24 }, { 0.65, 0.08 }, { 0.34, 0.10 }, { 0.13, 0.21 } } },
+        H = {
+            { { 0.16, 0.92 }, { 0.13, 0.10 } },
+            { { 0.17, 0.52 }, { 0.56, 0.55 }, { 0.86, 0.48 } },
+            { { 0.84, 0.91 }, { 0.88, 0.08 } },
+        },
+        R = {
+            { { 0.16, 0.08 }, { 0.13, 0.91 }, { 0.53, 0.92 }, { 0.82, 0.78 }, { 0.80, 0.60 }, { 0.57, 0.49 }, { 0.18, 0.51 } },
+            { { 0.51, 0.49 }, { 0.91, 0.08 } },
+        },
+    }
+    local letters = { "G", "E", "O", " ", "W", "A", "S", " ", "H", "E", "R", "E" }
+    local widths = { 0.59, 0.53, 0.60, 0, 0.63, 0.58, 0.57, 0, 0.58, 0.54, 0.60, 0.53 }
+    local heights = { 0.57, 0.51, 0.58, 0, 0.55, 0.60, 0.52, 0, 0.57, 0.53, 0.60, 0.51 }
+    local cursor = 0
+    local baseY = FLOOR_H + 1.08
+
+    for ci, letter in letters do
+        if letter == " " then
+            cursor += 0.42
+            continue
+        end
+        local width, height = widths[ci], heights[ci]
+        for si, path in glyphs[letter] do
+            for pi = 1, #path - 1 do
+                local p0, p1 = path[pi], path[pi + 1]
+                local j0 = math.sin((ci * 13 + si * 7 + pi * 5) * 1.71) * 0.012
+                local j1 = math.cos((ci * 11 + si * 9 + pi * 3) * 1.47) * 0.010
+                local j2 = math.sin((ci * 17 + si * 5 + pi * 9) * 1.29) * 0.012
+                local j3 = math.cos((ci * 7 + si * 13 + pi * 4) * 1.83) * 0.010
+                local x0, y0 = cursor + p0[1] * width + j0, baseY + p0[2] * height + j1
+                local x1, y1 = cursor + p1[1] * width + j2, baseY + p1[2] * height + j3
+                local dx, dy = x1 - x0, y1 - y0
+                local length = math.sqrt(dx * dx + dy * dy)
+                local pressure = 0.025 + 0.010 * (0.5 + 0.5 * math.sin((ci * 19 + si * 11 + pi * 7) * 1.37))
+                L3.addRotBox(self, wallX + 0.003, (y0 + y1) * 0.5, startZ - (x0 + x1) * 0.5,
+                    length + 0.018, pressure, 0.008, 0, math.pi * 0.5, math.atan2(dy, dx), MAT.frame, 0)
+            end
+        end
+        cursor += width + 0.075 + 0.025 * math.sin(ci * 2.3)
+    end
+end
+
 function L3.addChairWall(self: Game, wx: number, wy: number, wz: number, faceDir: number, roll: number)
     -- Chair bolted horizontally out of the wall (backrest flush on wall, seat & legs jutting out)
     local cx, sx = math.cos(faceDir), math.sin(faceDir)
@@ -1425,6 +1481,7 @@ end
 function L3.build(self: Game)
     if self.cfg.coop then
         COOP.buildL3(self)
+        addScrawledEasterEgg(self, 3.0, 105.4)
         return
     end
     local fy = FLOOR_H
@@ -1553,6 +1610,7 @@ function L3.build(self: Game)
     CoopMod.addPipeLeak(self, 46.5, fy, 76.5, true,  3, 0.08, -0.12)
     -- Level 4 Hospital Wing + Level 1 Front Exit Door
     HospMod.build(self)
+    addScrawledEasterEgg(self, 9.0, 99.4)
 end
 
 -- the whole level: Floor 1 + Connecting Stairwell + Floor 2 + Level 3 + Props + Items + Grid + Waypoints
