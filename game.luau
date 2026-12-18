@@ -15,6 +15,7 @@
 --   keyboard  left/right arrows or Q / E yaw continuously, up/down arrows pitch
 --   mouse     1:1 mouse delta across the screen; holding against the outer ~24 pt
 --             window border continues turning smoothly for endless 360° rotation
+--   freecam   F4 toggle; WASD fly, mouse look, Space/Ctrl vertical, Shift boost, L lights
 
 type Vec3 = { x: number, y: number, z: number }
 
@@ -37,7 +38,7 @@ local MSTATE = { patrol = 0, investigate = 1, hunt = 2, search = 3, peek = 4 }
 -- key codes exactly as `rive schema KeyboardInput` reports
 local KEY = {
     a = 65, c = 67, d = 68, e = 69, f = 70, g = 71, h = 72, j = 74, l = 76, n = 78, q = 81, r = 82, s = 83, t = 84, w = 87, x = 88,
-    space = 32, enter = 257, tab = 258, kpEnter = 335, esc = 256, bs = 259, shiftL = 340, shiftR = 344,
+    space = 32, enter = 257, tab = 258, kpEnter = 335, esc = 256, bs = 259, f4 = 293, shiftL = 340, ctrlL = 341, shiftR = 344, ctrlR = 345,
     up = 265, down = 264, left = 263, right = 262,
     k0 = 48, k1 = 49, k2 = 50, k3 = 51, k4 = 52, k5 = 53, k6 = 54, k7 = 55,
     kp0 = 320, kp1 = 321, kp2 = 322, kp3 = 323, kp4 = 324, kp5 = 325, kp6 = 326, kp7 = 327,
@@ -254,6 +255,11 @@ type Game = {
     pos: Vec3,
     yaw: number,
     pitch: number,
+    freecamActive: boolean,
+    freecamLights: boolean,
+    freecamPos: Vec3,
+    freecamYaw: number,
+    freecamPitch: number,
     vel: Vec3,
     stamina: number,
     sprinting: boolean,
@@ -979,6 +985,9 @@ function L3.showFloor(self: Game, fl: number, bz: number): boolean
     if self.cctvRenderFloor4 then
         return fl == 4 or ((fl == 3 or fl == 2) and bz >= (self.cfg.l3ExitPos and self.cfg.l3ExitPos.z - 12 or 90))
     end
+    if self.freecamActive then
+        return true
+    end
     local splitZ = self.cfg.f2SplitZ
     local stairX = self.cfg.stairZoneXMin - 4.3
     local hospNear = self.cfg.l3ExitPos ~= nil and self.pos.z >= (self.cfg.l3ExitPos.z - 16.0)
@@ -1610,7 +1619,7 @@ function L3.build(self: Game)
     CoopMod.addPipeLeak(self, 46.5, fy, 76.5, true,  3, 0.08, -0.12)
     -- Level 4 Hospital Wing + Level 1 Front Exit Door
     HospMod.build(self)
-    addScrawledEasterEgg(self, 9.0, 99.4)
+    addScrawledEasterEgg(self, 18.0, 100.5)
 end
 
 -- the whole level: Floor 1 + Connecting Stairwell + Floor 2 + Level 3 + Props + Items + Grid + Waypoints
@@ -3132,7 +3141,7 @@ local function addViewModel(self: any, eye: Vec3, fwd: Vec3, right: Vec3, up: Ve
     local hiddenSpot = if self.hidden and self.hiddenSlot > 0 then self.closets[self.hiddenSlot] else nil
     local benchHide = hiddenSpot ~= nil and hiddenSpot.kind == "bench"
     local inWorld = self.phase == PHASE.play or self.phase == PHASE.paused or COOP.inLobby(self)
-    if not inWorld or (self.hidden and not benchHide) then
+    if not inWorld or self.freecamActive or (self.hidden and not benchHide) then
         return
     end
     local meshes = self.viewMeshes
@@ -3326,7 +3335,7 @@ local function drawScene(self: any, renderer: Renderer)
         pitch = clampN(pitch + sh * 0.009, -PITCH_MAX, PITCH_MAX)
     end
     local eye = v3(self.pos.x + math.cos(yaw) * bobSwayX, eyeY, self.pos.z - math.sin(yaw) * bobSwayX)
-    if inWorld and not self.hidden then
+    if inWorld and not self.hidden and not self.freecamActive then
         -- Collide camera position directly against walls/props/furniture + clamp vertically within room/stair bounds
         eye.x, eye.z = collide(self, eye.x, eye.z, CAM_R, eye.y)
         local floorBase = groundY(self, eye.x, eye.z, self.pos.y)
@@ -3372,6 +3381,10 @@ local function drawScene(self: any, renderer: Renderer)
         yaw = yaw + 0.048 * math.cos(self.time * 53)
         local fadeOut = 1 - clampN((self.deadT - 2.35) / 0.50, 0, 1)
         scareFlash = math.max(0.28, 0.80 - self.deadT * 0.22) * fadeOut
+    end
+    if self.freecamActive then
+        eye = v3(self.freecamPos.x, self.freecamPos.y, self.freecamPos.z)
+        yaw, pitch = self.freecamYaw, self.freecamPitch
     end
     local fwd, right, up = camBasis(yaw, pitch)
 
@@ -3466,7 +3479,7 @@ local function drawScene(self: any, renderer: Renderer)
         Vector.xyz(0, 0, 0):writeVec4(uboStag, 352, 0)
         Vector.xyz(0, 0, 1):writeVec4(uboStag, 368, 0)
     end
-    Vector.xyz(f1EmAmt, p2HitDist, myHitDist):writeVec4(uboStag, 384, 0)
+    Vector.xyz(f1EmAmt, p2HitDist, myHitDist):writeVec4(uboStag, 384, if self.freecamLights then 1 else 0)
     HospMod.writeLightsUbo(self, uboStag, 400)
 
     -- Update 1 offscreen CCTV camera texture per frame when inside Hospital Wing (scene bindGroup stays free of CCTV targets)
@@ -3542,6 +3555,7 @@ local function drawScene(self: any, renderer: Renderer)
         Vector.xyz(right.x, right.y, right.z):writeVec4(uboStag, 32, 0)
         Vector.xyz(up.x, up.y, up.z):writeVec4(uboStag, 48, 0)
         Vector.xyz(focal, w, h):writeVec4(uboStag, 64, self.time)
+        Vector.xyz(f1EmAmt, p2HitDist, myHitDist):writeVec4(uboStag, 384, if self.freecamLights then 1 else 0)
         Vector.xyz(if flash then 1 else 0, flicker, if self.signOn then 1 else 0):writeVec4(uboStag, 80, eyeGlow)
     end
     uboBuf:write(uboStag, 0, 0, UBO_SIZE)
@@ -3561,7 +3575,7 @@ local function drawScene(self: any, renderer: Renderer)
         addWorldItems(self, eye, fwd, right, up, w, h, focal)
         HospMod.emitWorldExtras(self, eye, fwd, right, up, w, h, focal)
     end
-    local usePlayerMesh = inWorld and not self.hidden
+    local usePlayerMesh = inWorld and not self.hidden and not self.freecamActive
         and self.pipeP ~= nil and self.playerVBuf ~= nil and self.playerIBuf ~= nil and self.playerIdxCount > 0
     if usePlayerMesh and self.playerUbo ~= nil then
         local pSy, pCy = math.sin(yaw), math.cos(yaw)
@@ -4335,7 +4349,9 @@ local function newGame(): Game
         context = nil, font = nil,
         size = Vector.xy(1280, 720), scale = 1, time = 0,
         phase = PHASE.menu, deadT = 0, scareDist = 1.64, wonT = 0, winTime = 0, pauseT = 0,
-        pos = v3(4.5, 0, 13.5), yaw = 0, pitch = 0, vel = v3(0, 0, 0),
+        pos = v3(4.5, 0, 13.5), yaw = 0, pitch = 0,
+        freecamActive = false, freecamLights = false, freecamPos = v3(0, 1.6, 0), freecamYaw = 0, freecamPitch = 0,
+        vel = v3(0, 0, 0),
         stamina = 100, sprinting = false, flashOn = false, hidden = false, hiddenSlot = -1, seenEntering = false,
         noiseLevel = 0, lightExposure = 0, lightPos = v3(4.5, 0, 13.5),
         walkBobPhase = 0, walkBobAmp = 0,
@@ -4474,6 +4490,8 @@ local function resetGame(self: any, keepCheckpoint: boolean?)
     self.pos = v3(spX, spY, spZ)
     self.yaw = spYaw
     self.pitch = 0
+    self.freecamActive = false
+    self.freecamLights = false
     self.vel = v3(0, 0, 0)
     self.stamina = 100
     self.sprinting = false
@@ -5194,8 +5212,31 @@ function L3.stepClosetDoors(self: Game, dt: number)
     end
 end
 
+local function updateFreecam(self: any, dt: number)
+    local fwd, strafe = 0, 0
+    if self.keys[KEY.w] then fwd += 1 end
+    if self.keys[KEY.s] then fwd -= 1 end
+    if self.keys[KEY.d] then strafe += 1 end
+    if self.keys[KEY.a] then strafe -= 1 end
+    local vertical = (if self.keys[KEY.space] then 1 else 0)
+        - (if self.keys[KEY.ctrlL] or self.keys[KEY.ctrlR] then 1 else 0)
+    local mag = math.sqrt(fwd * fwd + strafe * strafe + vertical * vertical)
+    if mag > 1 then
+        fwd, strafe, vertical = fwd / mag, strafe / mag, vertical / mag
+    end
+    local speed = if self.keys[KEY.shiftL] or self.keys[KEY.shiftR] then 20 else 8
+    local sy, cy = math.sin(self.freecamYaw), math.cos(self.freecamYaw)
+    self.freecamPos.x += (fwd * sy + strafe * cy) * speed * dt
+    self.freecamPos.y += vertical * speed * dt
+    self.freecamPos.z += (fwd * cy - strafe * sy) * speed * dt
+end
+
 local function updatePlayer(self: any, dt: number)
     if self.phase ~= PHASE.play and not COOP.inLobby(self) then
+        return
+    end
+    if self.freecamActive then
+        updateFreecam(self, dt)
         return
     end
     if self.grabT > 0 then
@@ -6918,6 +6959,11 @@ L3.LOOK_SENS = 0.0026
 function L3.applyLookDelta(self: Game, dx: number, dy: number, maxDelta: number)
     local sens = L3.LOOK_SENS * self.sensMult
     local inv = if self.invertY then -1 else 1
+    if self.freecamActive then
+        self.freecamYaw += clampN(dx, -maxDelta, maxDelta) * sens
+        self.freecamPitch = clampN(self.freecamPitch - clampN(dy, -maxDelta, maxDelta) * sens * inv, -1.35, 1.35)
+        return
+    end
     self.yaw = self.yaw + clampN(dx, -maxDelta, maxDelta) * sens
     self.pitch = clampN(self.pitch - clampN(dy, -maxDelta, maxDelta) * sens * inv, -1.35, 1.35)
     clampHiddenLook(self)
@@ -7163,6 +7209,20 @@ function L3.draw(self: Game, renderer: Renderer)
     end
 end
 
+local function toggleFreecam(self: any)
+    if self.freecamActive then
+        self.freecamActive = false
+        self.freecamLights = false
+    else
+        self.freecamActive = true
+        self.freecamLights = false
+        self.freecamPos = v3(self.pos.x, self.pos.y + 1.6, self.pos.z)
+        self.freecamYaw = self.yaw
+        self.freecamPitch = self.pitch
+    end
+    self.lastPointerX, self.lastPointerY = nil, nil
+end
+
 function L3.keyboardEvent(self: any, event: KeyboardEvent): boolean
     local key = event.key
     if event.phase == "down" or event.phase == "repeat" then
@@ -7171,6 +7231,18 @@ function L3.keyboardEvent(self: any, event: KeyboardEvent): boolean
         self.keys[key] = false
     end
     if event.phase ~= "down" then
+        return true
+    end
+    if key == KEY.f4 then
+        if self.freecamActive or self.phase == PHASE.play then
+            toggleFreecam(self)
+        end
+        return true
+    end
+    if self.freecamActive then
+        if key == KEY.l then
+            self.freecamLights = not self.freecamLights
+        end
         return true
     end
     if self.phase == PHASE.paused then

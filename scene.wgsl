@@ -911,7 +911,8 @@ fn fsO(v: VOut) -> @location(0) vec4<f32> {
     if (mi < 8) { ambM = MATABS[mi]; }
     // Subtle dark-adaptation close to the player when the flashlight is off (e.g. hiding under a bench)
     let darkAdapt = select(0.0, 0.055 * (1.0 - smoothstep(1.2, 4.5, d)), u.p1.x < 0.5);
-    let amb = (AMBIENT * ambM + darkAdapt) * (1.0 + 0.18 * nBump.y);
+    var amb = (AMBIENT * ambM + darkAdapt) * (1.0 + 0.18 * nBump.y);
+    if (u.fxMeta.w > 0.5) { amb = max(amb, 0.34); }
     var emTube = vec3<f32>(0.0);
     if (mi == M_CEILING && u.fxMeta.x > 0.005 && v.wp.y < 3.35 && v.normal.y < -0.5) {
         let cf = abs(fract(v.wp.xz / 6.0) - 0.5) * 6.0;
@@ -1078,7 +1079,8 @@ fn fsM(v: WMOut) -> @location(0) vec4<f32> {
     beam += evalPartnerBeam(v.wp, n, ATT_OUT, 0.18);
     let scare = clamp(wu.rotMisc.w, 0.0, 1.0);
     let darkAdapt = select(0.0, 0.055 * (1.0 - smoothstep(1.2, 4.5, d)), u.p1.x < 0.5);
-    let amb = (AMBIENT * 0.90 + darkAdapt) * (1.0 + 0.18 * n.y);
+    var amb = (AMBIENT * 0.90 + darkAdapt) * (1.0 + 0.18 * n.y);
+    if (u.fxMeta.w > 0.5) { amb = max(amb, 0.34); }
     let brGlow = evalBreakerGlow(v.wp, n, true) + evalFloor1Emergency(v.wp, n, true) + evalHospLights(v.wp, n, true);
     let fog = exp(-FOGD * d);
 
@@ -1124,7 +1126,8 @@ fn fsP(v: WMOut) -> @location(0) vec4<f32> {
     }
     beam += evalPartnerBeam(v.wp, n, ATT_OUT, 0.12);
     let darkAdapt = select(0.0, 0.095 * (1.0 - smoothstep(1.2, 4.8, d)), u.p1.x < 0.5);
-    let amb = (AMBIENT * 0.95 + darkAdapt) * (1.0 + 0.18 * n.y);
+    var amb = (AMBIENT * 0.95 + darkAdapt) * (1.0 + 0.18 * n.y);
+    if (u.fxMeta.w > 0.5) { amb = max(amb, 0.34); }
     let brGlow = evalBreakerGlow(v.wp, n, false) + evalFloor1Emergency(v.wp, n, false) + evalHospLights(v.wp, n, false);
     let fog = exp(-FOGD * d);
 
