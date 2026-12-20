@@ -514,41 +514,6 @@ function UiMod.menuButtons(self: any): { MenuBtn }
             }
         end
     end
-    if self.menuSub == "mods" then
-        local mods = self.installedMods or {}
-        local page = math.max(0, math.floor(self.modPage or 0))
-        local pageSize = 5
-        local first = page * pageSize + 1
-        local last = math.min(#mods, first + pageSize - 1)
-        local rowY = h * 0.285
-        local btns: { MenuBtn } = {}
-        for i = first, last do
-            local md = mods[i]
-            local y = rowY + (i - first) * 55
-            btns[#btns + 1] = {
-                id = "mods_toggle:" .. md.id,
-                label = if md.enabled then "DISABLE" else "ENABLE",
-                x = w * 0.68, y = y, w = 124, h = 40,
-                enabled = md.status ~= "ERROR" or md.enabled,
-                ready = md.enabled, danger = false,
-            }
-            btns[#btns + 1] = {
-                id = "mods_remove:" .. md.id, label = "REMOVE",
-                x = w * 0.79, y = y, w = 118, h = 40,
-                enabled = true, ready = false, danger = true,
-            }
-        end
-        if page > 0 then
-            btns[#btns + 1] = { id = "mods_prev", label = "PREVIOUS", x = w * 0.36 - 74, y = h * 0.73, w = 148, h = 42, enabled = true, ready = false, danger = false }
-        end
-        if last < #mods then
-            btns[#btns + 1] = { id = "mods_next", label = "NEXT", x = w * 0.52, y = h * 0.73, w = 148, h = 42, enabled = true, ready = false, danger = false }
-        end
-        btns[#btns + 1] = { id = "mods_import", label = "IMPORT", x = w * 0.18, y = h * 0.83, w = 170, h = 44, enabled = true, ready = false, danger = false }
-        btns[#btns + 1] = { id = "mods_reload", label = "RELOAD", x = w * 0.39, y = h * 0.83, w = 170, h = 44, enabled = true, ready = false, danger = false }
-        btns[#btns + 1] = { id = "sub_back", label = "BACK", x = w * 0.63, y = h * 0.83, w = 170, h = 44, enabled = true, ready = false, danger = false }
-        return btns
-    end
     if self.menuSub == "character" then
         local coop = OPS.COOP
         local names = OPS.skinNames or { "REMY", "SUIT", "DENIM", "CASUAL", "DARK" }
@@ -626,7 +591,7 @@ function UiMod.menuButtons(self: any): { MenuBtn }
         local modeLabel = if self.nightmare then "MODE: NIGHTMARE" else "MODE: NORMAL"
         local modLabel = if mCnt > 0 then string.format("MODIFIERS (%d)", mCnt) else "MODIFIERS"
         local rw, rGap = 190, 18
-        local rsx = w * 0.5 - (rw * 5 + rGap * 4) * 0.5
+        local rsx = w * 0.5 - (rw * 4 + rGap * 3) * 0.5
         return {
             { id = "solo",        label = "SOLO",        x = sx,                  y = by,      w = bw, h = bh, enabled = true, ready = false,    danger = false },
             { id = "multiplayer", label = "MULTIPLAYER", x = sx + bw + gap,       y = by,      w = bw, h = bh, enabled = true, ready = false,    danger = false },
@@ -634,7 +599,6 @@ function UiMod.menuButtons(self: any): { MenuBtn }
             { id = "modifiers",   label = modLabel,      x = rsx + rw + rGap,     y = by + 68, w = rw, h = 46, enabled = true, ready = mCnt > 0, danger = false },
             { id = "character",   label = "NAME / SKIN", x = rsx + (rw + rGap)*2, y = by + 68, w = rw, h = 46, enabled = true, ready = false,    danger = false },
             { id = "settings",    label = "SETTINGS",    x = rsx + (rw + rGap)*3, y = by + 68, w = rw, h = 46, enabled = true, ready = false,    danger = false },
-            { id = "mods",        label = "MODS",        x = rsx + (rw + rGap)*4, y = by + 68, w = rw, h = 46, enabled = true, ready = false,    danger = false },
         }
     elseif self.lobbySub == "mp" then
         local coop = OPS.COOP
@@ -868,52 +832,6 @@ local function drawModifiersPanel(self: any, renderer: Renderer)
     drawMenuButtons(self, renderer)
 end
 
-local function drawModManagerPanel(self: any, renderer: Renderer)
-    local rect, makeText, drawTextCentered, drawTextLeft =
-        OPS.rect, OPS.makeText, OPS.drawTextCentered, OPS.drawTextLeft
-    local w, h = self.size.x, self.size.y
-    renderer:save()
-    rect(self.rect, w * 0.5 - 500, h * 0.08, 1000, h * 0.83)
-    renderer:modulateOpacity(0.72)
-    renderer:drawPath(self.rect, self.overlay)
-    renderer:restore()
-    drawTextCentered(makeText(self, "M O D   M A N A G E R", 42, Color.rgb(215, 205, 180)), renderer, w * 0.5, h * 0.14)
-    drawTextCentered(makeText(self, "VALIDATED LOCAL MODS  •  ENABLED CONTENT APPLIES IMMEDIATELY", 18, Color.rgb(160, 155, 143)), renderer, w * 0.5, h * 0.205)
-
-    local mods = self.installedMods or {}
-    local pageSize = 5
-    local page = math.max(0, math.floor(self.modPage or 0))
-    local first = page * pageSize + 1
-    local last = math.min(#mods, first + pageSize - 1)
-    local rowY = h * 0.285
-    for i = first, last do
-        local md = mods[i]
-        local y = rowY + (i - first) * 55
-        rect(self.rect, w * 0.07, y - 5, w * 0.86, 47)
-        renderer:modulateOpacity(0.35)
-        renderer:drawPath(self.rect, self.overlay)
-        renderer:modulateOpacity(1)
-        local statusColor = if md.status == "ENABLED" then Color.rgb(140, 220, 145)
-            elseif md.status == "ERROR" then Color.rgb(230, 120, 100)
-            else Color.rgb(178, 174, 160)
-        drawTextLeft(makeText(self, md.name .. "  v" .. md.version, 19, Color.rgb(226, 218, 195)), renderer, w * 0.09, y)
-        drawTextLeft(makeText(self, "BY " .. md.author .. "  •  " .. string.sub(md.description, 1, 76), 14, Color.rgb(165, 160, 148)), renderer, w * 0.09, y + 20)
-        local detail = if md.error ~= "" then md.error else md.status
-        drawTextLeft(makeText(self, string.sub(detail, 1, 82), 13, statusColor), renderer, w * 0.09, y + 37)
-    end
-    if #mods == 0 then
-        drawTextCentered(makeText(self, "NO MODS INSTALLED", 22, Color.rgb(176, 172, 160)), renderer, w * 0.5, h * 0.48)
-        drawTextCentered(makeText(self, "IMPORT A MOD FOLDER TO ADD CONTENT", 17, Color.rgb(142, 138, 128)), renderer, w * 0.5, h * 0.53)
-    end
-    if self.modManagerError ~= "" then
-        drawTextCentered(makeText(self, "MOD ERROR: " .. self.modManagerError, 16, Color.rgb(232, 118, 100)), renderer, w * 0.5, h * 0.69)
-    end
-    if #mods > pageSize then
-        drawTextCentered(makeText(self, string.format("PAGE %d / %d", page + 1, math.ceil(#mods / pageSize)), 14, Color.rgb(148, 143, 132)), renderer, w * 0.5, h * 0.765)
-    end
-    drawMenuButtons(self, renderer)
-end
-
 local function formatRoster(roster: { string }, sep: string): string
     if #roster <= 4 then
         return table.concat(roster, sep)
@@ -1051,8 +969,6 @@ function UiMod.drawMenu(self: any, renderer: Renderer)
     renderer:restore()
     if isChar then
         drawCharacterPanel(self, renderer)
-    elseif self.menuSub == "mods" then
-        drawModManagerPanel(self, renderer)
     elseif self.menuSub == "modifiers" then
         drawModifiersPanel(self, renderer)
     elseif self.menuSub == "settings" then
@@ -1467,26 +1383,6 @@ function UiMod.handleMenuClick(self: any, x: number, y: number)
         self.menuHoverId = ""
     elseif id == "modifiers" then
         self.menuSub = "modifiers"; self.menuHoverId = ""
-    elseif id == "mods" then
-        self.menuSub = "mods"; self.modPage = 0; self.menuHoverId = ""
-        OPS.setNetCmd(self, "mods:list", "")
-    elseif id == "mods_prev" then
-        self.modPage = math.max(0, (self.modPage or 0) - 1)
-    elseif id == "mods_next" then
-        self.modPage = (self.modPage or 0) + 1
-    elseif id == "mods_import" then
-        OPS.setNetCmd(self, "mods:import", "")
-    elseif id == "mods_reload" then
-        OPS.setNetCmd(self, "mods:reload", "")
-    elseif string.sub(id, 1, 12) == "mods_toggle:" then
-        local modId = string.sub(id, 13)
-        local enabled = false
-        for _, md in self.installedMods do
-            if md.id == modId then enabled = not md.enabled; break end
-        end
-        OPS.setNetCmd(self, "mods:toggle:" .. modId .. ":" .. (if enabled then "1" else "0"), "")
-    elseif string.sub(id, 1, 12) == "mods_remove:" then
-        OPS.setNetCmd(self, "mods:remove:" .. string.sub(id, 13), "")
     elseif string.sub(id, 1, 4) == "mod_" and coop ~= nil then
         local bit = tonumber(string.sub(id, 5))
         if bit ~= nil then coop.toggleMod(self, bit) end
@@ -1502,109 +1398,4 @@ function UiMod.handleMenuClick(self: any, x: number, y: number)
     elseif id == "skin_next" and coop ~= nil then
         coop.editingName = false
         coop.applyLocalSkin(self, (coop.skinId % nSkins) + 1)
-        coop.saveLocalProfile(self)
-    elseif string.sub(id, 1, 5) == "skin_" and coop ~= nil then
-        local sid = tonumber(string.sub(id, 6))
-        if sid ~= nil then
-            coop.editingName = false
-            coop.applyLocalSkin(self, sid)
-            coop.saveLocalProfile(self)
-        end
-    elseif id == "invert_y" then
-        self.invertY = not self.invertY
-    elseif id == "mic_mode" and coop ~= nil and coop.Voice ~= nil then
-        coop.Voice.cycleMode()
-    elseif id == "nightmare" then
-        self.nightmare = not self.nightmare
-    elseif id == "cycle_map" and coop ~= nil then
-        coop.cycleMapOption(self)
-        local inLobFn: ((any) -> boolean)? = coop.inLobby
-        if inLobFn == nil or not inLobFn(self) then
-            OPS.rebuildMaze(self, self.coopMode == true)
-        elseif coop.lanMode == true then
-            local pNm = coop.sanitizeName(coop.playerName or "HOST", "HOST")
-            OPS.setNetCmd(self, "lanhost:" .. tostring(self.netRoom) .. "|" .. pNm .. "|" .. tostring(math.floor(self.mapPreset or 1)), self.netRoom)
-        end
-    elseif id == "sub_back" then
-        if coop ~= nil then
-            coop.playerName = coop.sanitizeName(coop.playerName, "PLAYER")
-            coop.editingName = false
-            if self.phase == P.menu and self.menuSub == "character" then coop.saveLocalProfile(self) end
-        end
-        if self.phase == P.menu then self.menuSub = "main" else self.pauseSub = "main" end
-        self.dragSlider = ""; self.menuHoverId = ""
-    elseif id == "restart_cp" then
-        if self.netRole ~= "guest" then
-            OPS.resetGame(self, self.checkpointLevel >= 2 and not (coop ~= nil and coop.noCheckpoints(self)) and not self.nightmare)
-            if self.coopMode then OPS.sendHostSnapshot(self) end
-        end
-    elseif id == "quit_title" then
-        OPS.stopAll(self)
-        self.pauseSub = "main"; self.menuSub = "main"; self.lobbySub = "root"
-        self.coopMode = false; self.netRole = ""; self.menuHoverId = ""
-        OPS.setNetCmd(self, "leave", ""); OPS.rebuildMaze(self, false)
-        self.phase = P.menu
-    elseif id == "solo" then
-        if coop ~= nil and coop.Lobby ~= nil then coop.Lobby.leaveLobby(self) end
-        if coop ~= nil then coop.lanMode = false end
-        self.coopMode = false; self.netRole = ""; OPS.setNetCmd(self, "leave", ""); OPS.resetGame(self, false)
-    elseif id == "multiplayer" then
-        self.lobbySub = "mp"; self.menuHoverId = ""
-    elseif id == "lan" then
-        self.lobbySub = "lan"; self.menuHoverId = ""
-        OPS.setNetCmd(self, "lanlist", "")
-    elseif id == "lan_refresh" then
-        OPS.setNetCmd(self, "lanlist", "")
-    elseif id == "copy_lan" and coop ~= nil and type(coop.lanUrl) == "string" and coop.lanUrl ~= "" then
-        OPS.setNetCmd(self, "copy:" .. coop.lanUrl, coop.lanUrl)
-    elseif id == "lan_host" then
-        local code = OPS.genRoomCode()
-        if coop ~= nil then coop.lanMode = true end
-        self.lobbySub = "host"; self.coopMode = true; self.netRole = "host"; self.menuHoverId = ""
-        if coop ~= nil and coop.Lobby ~= nil then coop.Lobby.enter(self, true) end
-        local pNm = if coop ~= nil then coop.sanitizeName(coop.playerName or "HOST", "HOST") else "HOST"
-        OPS.setNetCmd(self, "lanhost:" .. code .. "|" .. pNm .. "|" .. tostring(math.floor(self.mapPreset or 1)), code)
-    elseif string.sub(id, 1, 9) == "lan_join_" and coop ~= nil then
-        local idx = tonumber(string.sub(id, 10))
-        local list: { any } = if type(coop.lanLobbies) == "table" then coop.lanLobbies else {}
-        local chosen: { code: string }? = if idx ~= nil then list[idx] else nil
-        if chosen ~= nil and chosen.code ~= nil then
-            coop.lanMode = true
-            self.lobbySub = "join"; self.coopMode = true; self.netRole = "guest"; self.joinInput = chosen.code; self.menuHoverId = ""
-            OPS.setNetCmd(self, "lanjoin:" .. chosen.code, chosen.code)
-        end
-    elseif id == "mp_back" then
-        self.lobbySub = "mp"; self.menuHoverId = ""
-    elseif id == "host" then
-        local code = OPS.genRoomCode()
-        if coop ~= nil then coop.lanMode = false end
-        self.lobbySub = "host"; self.coopMode = true; self.netRole = "host"; self.menuHoverId = ""
-        if coop ~= nil and coop.Lobby ~= nil then coop.Lobby.enter(self, true) end
-        OPS.setNetCmd(self, "host:" .. code, code)
-    elseif id == "join" then
-        if coop ~= nil then coop.lanMode = false end
-        self.lobbySub = "join"; self.coopMode = true; self.netRole = "guest"; self.joinInput = ""; self.menuHoverId = ""
-        OPS.setNetCmd(self, "leave", "")
-    elseif id == "look_toggle" and coop ~= nil and coop.Lobby ~= nil then
-        coop.Lobby.lookLock = not coop.Lobby.lookLock
-        self.menuHoverId = ""
-    elseif id == "copy" then
-        OPS.setNetCmd(self, "copy:" .. self.netRoom, self.netRoom)
-    elseif id == "start" then
-        if coop ~= nil and coop.Lobby ~= nil then coop.Lobby.leaveLobby(self) end
-        OPS.resetGame(self, false)
-        if self.netStatus == "connected" then OPS.sendHostSnapshot(self) end
-    elseif id == "connect" then
-        if #self.joinInput >= 4 then OPS.setNetCmd(self, "join:" .. self.joinInput, self.joinInput) end
-    elseif id == "back" then
-        if coop ~= nil and coop.Lobby ~= nil then coop.Lobby.leaveLobby(self) end
-        if coop ~= nil then coop.lanMode = false end
-        self.lobbySub = "root"; self.coopMode = false; self.netRole = ""; self.menuHoverId = ""
-        OPS.setNetCmd(self, "leave", "")
-        if self.builtMapPreset == -1 or self.builtCoopMap then
-            OPS.rebuildMaze(self, false)
-        end
-    end
-end
-
-return UiMod
+   

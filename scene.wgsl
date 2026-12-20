@@ -62,10 +62,9 @@ const M_ITEM = 15;  // pickup tools, keys & hardware details
 const M_HAND = 16;  // first-person hands, sleeves & tool metals
 const M_GLOW = 17;  // thrown glowsticks & active neon beacons
 const M_PROP = 18;  // baked RGB static 3D medical props
-const M_MOD_COLOR = 19; // per-vertex mod color: flag + UV channels carry RGB
 
 // base albedo per material (matches MATCOLOR in game.luau)
-const ALBEDO = array<vec3<f32>, 20>(
+const ALBEDO = array<vec3<f32>, 19>(
     vec3<f32>(0.30, 0.26, 0.21),   // 0  damp carpet
     vec3<f32>(0.62, 0.50, 0.26),   // 1  yellow wallpaper
     vec3<f32>(0.42, 0.42, 0.40),   // 2  dropped ceiling
@@ -85,7 +84,6 @@ const ALBEDO = array<vec3<f32>, 20>(
     vec3<f32>(0.85, 0.85, 0.85),   // 16 hands, sleeves & tool metals
     vec3<f32>(0.28, 0.98, 0.44),   // 17 glowstick emerald base
     vec3<f32>(1.00, 1.00, 1.00),   // 18 baked RGB props (color passed via mf.zw + mf.y)
-    vec3<f32>(1.00, 1.00, 1.00),   // 19 mod color
 );
 
 // per-material ambient multiplier (matches MATAmb in game.luau)
@@ -751,13 +749,6 @@ fn evalSurface(mi: i32, flag: f32, wp: vec3<f32>, n: vec3<f32>, luv: vec2<f32>, 
         return out;
     }
 
-    if (mi == M_MOD_COLOR) {
-        out.tint = vec3<f32>(flag, luv.x, luv.y);
-        out.specPow = 8.0;
-        out.specAmp = 0.0;
-        return out;
-    }
-
     return out;
 }
 
@@ -880,7 +871,7 @@ fn evalFloor1Emergency(wp: vec3<f32>, n: vec3<f32>, twoSided: bool) -> vec3<f32>
 
 @fragment
 fn fsO(v: VOut) -> @location(0) vec4<f32> {
-    let mi = i32(clamp(v.mat, 0.0, 19.0));
+    let mi = i32(clamp(v.mat, 0.0, 18.0));
     let dvec = v.wp - u.eye.xyz;
     let d = max(length(dvec), 0.01);
     let L = dvec / d;
@@ -974,7 +965,7 @@ fn fsO(v: VOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fsE(v: VOut) -> @location(0) vec4<f32> {
-    let mi = i32(clamp(v.mat, 0.0, 19.0));
+    let mi = i32(clamp(v.mat, 0.0, 18.0));
     let d = max(length(v.wp - u.eye.xyz), 0.01);
     var c = vec3<f32>(0.0);
     if (mi >= M_LED && mi < M_SIGN) {

@@ -1484,15 +1484,7 @@ function CoopMod.applyIncoming(self: any, raw: string)
     local p3 = string.sub(raw, 1, 3)
     local p4 = string.sub(raw, 1, 4)
     local p7 = string.sub(raw, 1, 8)
-    if string.sub(raw, 1, 5) == "MODS|" then
-        if OPS.applyModState ~= nil then
-            OPS.applyModState(self, string.sub(raw, 6))
-        end
-        return
-    elseif string.sub(raw, 1, 7) == "MODERR|" then
-        self.modManagerError = string.sub(raw, 8)
-        return
-    elseif p7 == "LANINFO|" then
+    if p7 == "LANINFO|" then
         local info = string.sub(raw, 9)
         if info == "STEAM" then
             CoopMod.steamMode = true

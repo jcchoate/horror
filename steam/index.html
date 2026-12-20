@@ -358,9 +358,7 @@
         });
 
         bridge.onNetIn((msg) => {
-          const raw = String(msg || "");
-          if (raw.split("\n").some((line) => line.startsWith("MODS|") || line.startsWith("MODERR|"))) return;
-          enqueueIn(raw);
+          enqueueIn(msg);
         });
       }
 
@@ -470,88 +468,12 @@
         }
       };
 
-      const reportModError = (error) => {
-        const message = String(error || "Mod manager request failed").replace(/[~|\r\n]/g, " ").slice(0, 170);
-        enqueueIn("MODERR|" + message);
-      };
-
-      const refreshModState = async (action = "list") => {
-        if (!bridge || typeof bridge.manageMods !== "function") {
-          reportModError("MOD MANAGER IS UNAVAILABLE");
-          return;
-        }
-        try {
-          const result = await bridge.manageMods({ action });
-          if (result.error) {
-            reportModError(result.error);
-            return;
-          }
-          enqueueIn("MODS|" + (result.wire || ""));
-        } catch (error) {
-          reportModError(error && error.message ? error.message : error);
-        }
-      };
-
-      const playModSounds = async (event) => {
-        if (!bridge || typeof bridge.manageMods !== "function") return;
-        try {
-          const result = await bridge.manageMods({ action: "play", event });
-          if (result.error) {
-            reportModError(result.error);
-            return;
-          }
-          for (const sound of result.sounds || []) {
-            const data = sound.data instanceof Uint8Array ? sound.data : Uint8Array.from(sound.data || []);
-            const url = URL.createObjectURL(new Blob([data], { type: sound.mime || "audio/mpeg" }));
-            const audio = new Audio(url);
-            audio.volume = 0.75;
-            audio.addEventListener("ended", () => URL.revokeObjectURL(url), { once: true });
-            audio.play().catch((error) => {
-              URL.revokeObjectURL(url);
-              reportModError(error && error.message ? error.message : "A mod sound could not be played");
-            });
-          }
-        } catch (error) {
-          reportModError(error && error.message ? error.message : error);
-        }
-      };
-
-      const handleModCommand = async (cmd) => {
-        const fields = cmd.split(":");
-        const verb = fields[1];
-        if (verb === "list" || verb === "reload" || verb === "import") {
-          await refreshModState(verb);
-          if (verb === "list") void playModSounds("menu.mods.open");
-          return;
-        }
-        if (verb === "toggle" && fields.length === 4 && /^[a-z0-9._-]{1,64}$/.test(fields[2])
-          && (fields[3] === "0" || fields[3] === "1")) {
-          const result = await bridge.manageMods({ action: "toggle", id: fields[2], enabled: fields[3] === "1" });
-          if (result.error) reportModError(result.error);
-          else enqueueIn("MODS|" + (result.wire || ""));
-          return;
-        }
-        if (verb === "remove" && fields.length === 3 && /^[a-z0-9._-]{1,64}$/.test(fields[2])) {
-          const result = await bridge.manageMods({ action: "remove", id: fields[2] });
-          if (result.error) reportModError(result.error);
-          else enqueueIn("MODS|" + (result.wire || ""));
-          return;
-        }
-        reportModError("UNRECOGNIZED MOD MANAGER COMMAND");
-      };
-
       let lastCmdHandled = "";
       const flushNetCmd = () => {
         if (!netCmdProp) return;
         const cmd = String(netCmdProp.value || "");
         if (!cmd || cmd === lastCmdHandled) return;
         lastCmdHandled = cmd;
-        if (cmd.startsWith("mods:")) {
-          lastCmdHandled = "";
-          netCmdProp.value = "";
-          void handleModCommand(cmd).catch((error) => reportModError(error && error.message ? error.message : error));
-          return;
-        }
         if (cmd.startsWith("pref:")) {
           const rest = cmd.slice(5);
           const idx = rest.indexOf(":");
@@ -670,10 +592,7 @@
                 phaseProp = vmi.enum("phase");
                 if (phaseProp && typeof phaseProp.on === "function") {
                   phaseProp.on(() => {
-                    if (phaseProp.value === "play") {
-                      requestLock();
-                      void playModSounds("run.start");
-                    }
+                    if (phaseProp.value === "play") requestLock();
                     syncLockState();
                   });
                 }
@@ -698,7 +617,6 @@
                 if (netCmdProp && typeof netCmdProp.on === "function") {
                   netCmdProp.on(flushNetCmd);
                 }
-                void refreshModState();
 
                 enqueueIn("LANINFO|STEAM");
                 try {

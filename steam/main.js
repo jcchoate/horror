@@ -1,9 +1,8 @@
-const { app, BrowserWindow, ipcMain, session, clipboard, dialog } = require("electron");
+const { app, BrowserWindow, ipcMain, session, clipboard } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const steamworks = require("steamworks.js");
 const discovery = require("./discovery");
-const { createModManager } = require("./mod_manager");
 
 const GAME_TAG = "killthelight_v1";
 const PKT_GAME = 0x01;
@@ -43,7 +42,6 @@ app.commandLine.appendSwitch("enable-unsafe-webgpu");
 app.commandLine.appendSwitch("disable-gpu-sandbox");
 
 let win = null;
-let modManager = null;
 let myLobby = null;
 let role = ""; // "" | "host" | "guest"
 let hostSteamId = null; // bigint when guest
@@ -392,18 +390,6 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
-  modManager = createModManager({
-    userModsPath: path.join(app.getPath("userData"), "mods"),
-    bundledModsPath: resolveAsset(path.join("..", "mods"), "mods"),
-    showImportDialog: async () => {
-      if (!win) return null;
-      const result = await dialog.showOpenDialog(win, {
-        title: "Import a Kill the Light mod folder",
-        properties: ["openDirectory"],
-      });
-      return result.canceled ? null : result.filePaths[0];
-    },
-  });
   const allowedPerms = new Set(["media", "pointerLock", "fullscreen", "clipboard-read", "clipboard-sanitized-write"]);
   session.defaultSession.setPermissionCheckHandler((_wc, permission) => allowedPerms.has(permission));
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => {
@@ -423,14 +409,6 @@ app.whenReady().then(() => {
   ipcMain.handle("read-riv", async () => {
     const p = resolveAsset(path.join("..", "docs", "horror.riv"), "horror.riv");
     return fs.promises.readFile(p);
-  });
-
-  ipcMain.handle("manage-mods", async (_event, request) => {
-    try {
-      return await modManager.handle(request);
-    } catch (error) {
-      return { error: String((error && error.message) || error || "Mod manager request failed") };
-    }
   });
 
   ipcMain.on("steam-cmd", (_ev, cmdRaw) => {
@@ -468,32 +446,4 @@ app.whenReady().then(() => {
     }
   });
 
-  ipcMain.on("steam-voice-out", (_ev, pcm) => {
-    if (!steam || !pcm) return;
-    if (role === "host") {
-      for (const g of hostGuests.values()) sendVoiceRaw(g.steamId, 1, pcm);
-    } else if (role === "guest" && hostSteamId) {
-      sendVoiceRaw(hostSteamId, mySlot, pcm);
-    }
-  });
-
-  createWindow();
-  discovery.init(() => {
-    if (role !== "host") listLobbies();
-  });
-  setInterval(pumpSteam, 16);
-
-  // Support launching straight into a friend's lobby via Steam (+connect_lobby <lobbyId>)
-  const idx = process.argv.indexOf("+connect_lobby");
-  if (idx >= 0 && process.argv[idx + 1] && steam) {
-    try {
-      const lid = BigInt(process.argv[idx + 1]);
-      setTimeout(() => joinByLobbyId(lid), 1200);
-    } catch (_) {}
-  }
-});
-
-app.on("window-all-closed", () => {
-  leaveSession();
-  app.quit();
-});
+  ipcMain.on("steam-voice-out", (_ev, pc

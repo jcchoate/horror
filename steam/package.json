@@ -5,7 +5,6 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "test:mods": "node --test mod_manager.test.js",
     "pack": "electron-builder --dir",
     "pack:win": "electron-builder --win zip"
   },
@@ -38,10 +37,6 @@
       {
         "from": "../docs/horror.riv",
         "to": "horror.riv"
-      },
-      {
-        "from": "../mods",
-        "to": "mods"
       }
     ],
     "mac": {
