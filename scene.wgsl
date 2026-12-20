@@ -1274,4 +1274,11 @@ fn fsFX(v: FXOut) -> @location(0) vec4<f32> {
 
     // kind == 1 (beam dust mote) or kind == 3 (emerald glowstick dust mote)
     let r2 = dot(v.uv, v.uv);
-    if (
+    if (r2 > 1.0) { discard; }
+    let mote = exp(-r2 * 3.0);
+    let twinkle = 0.72 + 0.28 * sin(u.p0.w * 3.1 + seed * 17.3);
+    let a = mote * amp * twinkle * fog;
+    let col = select(vec3<f32>(0.96, 0.93, 0.80), vec3<f32>(0.32, 0.98, 0.50), kind == 3) * bri;
+    return vec4<f32>(col, a);
+}
+
