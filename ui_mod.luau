@@ -1,6 +1,6 @@
 -- HUD, Lobby/Menu, Jumpscare/Death, Victory & Pause UI screens
 
-local UiMod: any = {}
+local UiMod = {}
 local OPS: any = {}
 
 function UiMod.bind(ops: any)
@@ -1398,4 +1398,109 @@ function UiMod.handleMenuClick(self: any, x: number, y: number)
     elseif id == "skin_next" and coop ~= nil then
         coop.editingName = false
         coop.applyLocalSkin(self, (coop.skinId % nSkins) + 1)
-   
+        coop.saveLocalProfile(self)
+    elseif string.sub(id, 1, 5) == "skin_" and coop ~= nil then
+        local sid = tonumber(string.sub(id, 6))
+        if sid ~= nil then
+            coop.editingName = false
+            coop.applyLocalSkin(self, sid)
+            coop.saveLocalProfile(self)
+        end
+    elseif id == "invert_y" then
+        self.invertY = not self.invertY
+    elseif id == "mic_mode" and coop ~= nil and coop.Voice ~= nil then
+        coop.Voice.cycleMode()
+    elseif id == "nightmare" then
+        self.nightmare = not self.nightmare
+    elseif id == "cycle_map" and coop ~= nil then
+        coop.cycleMapOption(self)
+        local inLobFn: ((any) -> boolean)? = coop.inLobby
+        if inLobFn == nil or not inLobFn(self) then
+            OPS.rebuildMaze(self, self.coopMode == true)
+        elseif coop.lanMode == true then
+            local pNm = coop.sanitizeName(coop.playerName or "HOST", "HOST")
+            OPS.setNetCmd(self, "lanhost:" .. tostring(self.netRoom) .. "|" .. pNm .. "|" .. tostring(math.floor(self.mapPreset or 1)), self.netRoom)
+        end
+    elseif id == "sub_back" then
+        if coop ~= nil then
+            coop.playerName = coop.sanitizeName(coop.playerName, "PLAYER")
+            coop.editingName = false
+            if self.phase == P.menu and self.menuSub == "character" then coop.saveLocalProfile(self) end
+        end
+        if self.phase == P.menu then self.menuSub = "main" else self.pauseSub = "main" end
+        self.dragSlider = ""; self.menuHoverId = ""
+    elseif id == "restart_cp" then
+        if self.netRole ~= "guest" then
+            OPS.resetGame(self, self.checkpointLevel >= 2 and not (coop ~= nil and coop.noCheckpoints(self)) and not self.nightmare)
+            if self.coopMode then OPS.sendHostSnapshot(self) end
+        end
+    elseif id == "quit_title" then
+        OPS.stopAll(self)
+        self.pauseSub = "main"; self.menuSub = "main"; self.lobbySub = "root"
+        self.coopMode = false; self.netRole = ""; self.menuHoverId = ""
+        OPS.setNetCmd(self, "leave", ""); OPS.rebuildMaze(self, false)
+        self.phase = P.menu
+    elseif id == "solo" then
+        if coop ~= nil and coop.Lobby ~= nil then coop.Lobby.leaveLobby(self) end
+        if coop ~= nil then coop.lanMode = false end
+        self.coopMode = false; self.netRole = ""; OPS.setNetCmd(self, "leave", ""); OPS.resetGame(self, false)
+    elseif id == "multiplayer" then
+        self.lobbySub = "mp"; self.menuHoverId = ""
+    elseif id == "lan" then
+        self.lobbySub = "lan"; self.menuHoverId = ""
+        OPS.setNetCmd(self, "lanlist", "")
+    elseif id == "lan_refresh" then
+        OPS.setNetCmd(self, "lanlist", "")
+    elseif id == "copy_lan" and coop ~= nil and type(coop.lanUrl) == "string" and coop.lanUrl ~= "" then
+        OPS.setNetCmd(self, "copy:" .. coop.lanUrl, coop.lanUrl)
+    elseif id == "lan_host" then
+        local code = OPS.genRoomCode()
+        if coop ~= nil then coop.lanMode = true end
+        self.lobbySub = "host"; self.coopMode = true; self.netRole = "host"; self.menuHoverId = ""
+        if coop ~= nil and coop.Lobby ~= nil then coop.Lobby.enter(self, true) end
+        local pNm = if coop ~= nil then coop.sanitizeName(coop.playerName or "HOST", "HOST") else "HOST"
+        OPS.setNetCmd(self, "lanhost:" .. code .. "|" .. pNm .. "|" .. tostring(math.floor(self.mapPreset or 1)), code)
+    elseif string.sub(id, 1, 9) == "lan_join_" and coop ~= nil then
+        local idx = tonumber(string.sub(id, 10))
+        local list: { any } = if type(coop.lanLobbies) == "table" then coop.lanLobbies else {}
+        local chosen: { code: string }? = if idx ~= nil then list[idx] else nil
+        if chosen ~= nil and chosen.code ~= nil then
+            coop.lanMode = true
+            self.lobbySub = "join"; self.coopMode = true; self.netRole = "guest"; self.joinInput = chosen.code; self.menuHoverId = ""
+            OPS.setNetCmd(self, "lanjoin:" .. chosen.code, chosen.code)
+        end
+    elseif id == "mp_back" then
+        self.lobbySub = "mp"; self.menuHoverId = ""
+    elseif id == "host" then
+        local code = OPS.genRoomCode()
+        if coop ~= nil then coop.lanMode = false end
+        self.lobbySub = "host"; self.coopMode = true; self.netRole = "host"; self.menuHoverId = ""
+        if coop ~= nil and coop.Lobby ~= nil then coop.Lobby.enter(self, true) end
+        OPS.setNetCmd(self, "host:" .. code, code)
+    elseif id == "join" then
+        if coop ~= nil then coop.lanMode = false end
+        self.lobbySub = "join"; self.coopMode = true; self.netRole = "guest"; self.joinInput = ""; self.menuHoverId = ""
+        OPS.setNetCmd(self, "leave", "")
+    elseif id == "look_toggle" and coop ~= nil and coop.Lobby ~= nil then
+        coop.Lobby.lookLock = not coop.Lobby.lookLock
+        self.menuHoverId = ""
+    elseif id == "copy" then
+        OPS.setNetCmd(self, "copy:" .. self.netRoom, self.netRoom)
+    elseif id == "start" then
+        if coop ~= nil and coop.Lobby ~= nil then coop.Lobby.leaveLobby(self) end
+        OPS.resetGame(self, false)
+        if self.netStatus == "connected" then OPS.sendHostSnapshot(self) end
+    elseif id == "connect" then
+        if #self.joinInput >= 4 then OPS.setNetCmd(self, "join:" .. self.joinInput, self.joinInput) end
+    elseif id == "back" then
+        if coop ~= nil and coop.Lobby ~= nil then coop.Lobby.leaveLobby(self) end
+        if coop ~= nil then coop.lanMode = false end
+        self.lobbySub = "root"; self.coopMode = false; self.netRole = ""; self.menuHoverId = ""
+        OPS.setNetCmd(self, "leave", "")
+        if self.builtMapPreset == -1 or self.builtCoopMap then
+            OPS.rebuildMaze(self, false)
+        end
+    end
+end
+
+return UiMod

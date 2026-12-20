@@ -446,4 +446,32 @@ app.whenReady().then(() => {
     }
   });
 
-  ipcMain.on("steam-voice-out", (_ev, pc
+  ipcMain.on("steam-voice-out", (_ev, pcm) => {
+    if (!steam || !pcm) return;
+    if (role === "host") {
+      for (const g of hostGuests.values()) sendVoiceRaw(g.steamId, 1, pcm);
+    } else if (role === "guest" && hostSteamId) {
+      sendVoiceRaw(hostSteamId, mySlot, pcm);
+    }
+  });
+
+  createWindow();
+  discovery.init(() => {
+    if (role !== "host") listLobbies();
+  });
+  setInterval(pumpSteam, 16);
+
+  // Support launching straight into a friend's lobby via Steam (+connect_lobby <lobbyId>)
+  const idx = process.argv.indexOf("+connect_lobby");
+  if (idx >= 0 && process.argv[idx + 1] && steam) {
+    try {
+      const lid = BigInt(process.argv[idx + 1]);
+      setTimeout(() => joinByLobbyId(lid), 1200);
+    } catch (_) {}
+  }
+});
+
+app.on("window-all-closed", () => {
+  leaveSession();
+  app.quit();
+});

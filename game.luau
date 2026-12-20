@@ -17,6 +17,9 @@
 --             window border continues turning smoothly for endless 360° rotation
 
 type Vec3 = { x: number, y: number, z: number }
+type Text = any
+
+local Text: any = _G.Text
 
 -- material ids (drive the shading table)
 local MAT = {
@@ -4040,7 +4043,7 @@ local function buildGpu(self: any, context: Context): boolean
     local wIdx = context:blob("wraithIdx")
     local wSkel = context:blob("wraithSkel")
     local wImg = context:image("wraithAlbedo")
-    if wVerts ~= nil and wIdx ~= nil and wSkel ~= nil and wImg ~= nil then
+    if wVerts ~= nil and wIdx ~= nil and wSkel ~= nil and wSkel.data ~= nil and wImg ~= nil then
         local wLayout = GPUBindGroupLayout.new({shader = shader, groupIndex = 1})
         local wVLayout: VertexBufferLayout = {
             stride = 64,
@@ -4074,23 +4077,23 @@ local function buildGpu(self: any, context: Context): boolean
         self.wraithWorld = world
         self.wraithSkin = skin
         local wCrawl = context:blob("wraithCrawl")
-        if wCrawl ~= nil then
+        if wCrawl ~= nil and wCrawl.data ~= nil then
             self.wraithCrawl = Anim.loadClip(wCrawl.data)
         end
         local wDragCrawl = context:blob("wraithDragCrawl")
-        if wDragCrawl ~= nil then
+        if wDragCrawl ~= nil and wDragCrawl.data ~= nil then
             self.wraithDragCrawl = Anim.loadClip(wDragCrawl.data)
         end
         local wRun = context:blob("wraithRun")
-        if wRun ~= nil then
+        if wRun ~= nil and wRun.data ~= nil then
             self.wraithRun = Anim.loadClip(wRun.data)
         end
         local wBite = context:blob("wraithBite")
-        if wBite ~= nil then
+        if wBite ~= nil and wBite.data ~= nil then
             self.wraithBite = Anim.loadClip(wBite.data)
         end
         local wLook = context:blob("wraithLook")
-        if wLook ~= nil then
+        if wLook ~= nil and wLook.data ~= nil then
             self.wraithLook = Anim.loadClip(wLook.data)
         end
         local wSamp = GPUSampler.new({min = 'linear', mag = 'linear', mipmap = 'nearest', wrapU = 'repeat', wrapV = 'repeat'})
@@ -4147,7 +4150,7 @@ local function buildGpu(self: any, context: Context): boolean
         local pIdx = context:blob("playerIdx")
         local pSkel = context:blob("playerSkel")
         local pImg = context:image("playerAlbedo")
-        if pVerts ~= nil and pIdx ~= nil and pSkel ~= nil and pImg ~= nil then
+        if pVerts ~= nil and pIdx ~= nil and pSkel ~= nil and pSkel.data ~= nil and pImg ~= nil then
             self.pipeP = GPUPipeline.new({
                 vertex = {module = shader, entryPoint = 'vsM'},
                 fragment = {module = shader, entryPoint = 'fsP'},
@@ -4169,11 +4172,11 @@ local function buildGpu(self: any, context: Context): boolean
             self.playerWorld = pWorld
             self.playerSkin = pSkin
             local pWalk = context:blob("playerWalk")
-            if pWalk ~= nil then
+            if pWalk ~= nil and pWalk.data ~= nil then
                 L3.playerWalk = Anim.loadClip(pWalk.data)
             end
             local pDying = context:blob("playerDying")
-            if pDying ~= nil then
+            if pDying ~= nil and pDying.data ~= nil then
                 L3.playerDying = Anim.loadClip(pDying.data)
             end
             Anim.evalPlayer(pBones, pWorld, pSkin, self.playerUboStag, L3.playerWalk :: AnimClip?, L3.playerWalkT, 0, 0, 0)
@@ -4742,7 +4745,7 @@ local function buildHud(self: Game)
     })
     -- the flashlight pool: warm, additive, soft-edged (repositioned per frame)
     self.darkPaint = Paint.with({
-        color = Color.rgb(255, 220, 150), style = 'fill', blendMode = 'additive',
+        color = Color.rgb(255, 220, 150), style = 'fill', blendMode = ('additive' :: any),
         gradient = Gradient.radial(Vector.xy(0, 0), 1, {
             { position = 0.0, color = Color.rgba(255, 224, 160, 210) },
             { position = 0.7, color = Color.rgba(255, 210, 140, 90) },
@@ -7186,4 +7189,217 @@ function L3.keyboardEvent(self: any, event: KeyboardEvent): boolean
     elseif key == KEY.x then
         COOP.pickupOrPrompt(self, true)
     elseif key == KEY.g then
-        if not self.h
+        if not self.hidden then
+            dropHeldItem(self, false)
+        end
+    end
+    return true
+end
+
+
+function L3.pointerMove(self: any, event: PointerEvent)
+    if (self.phase == PHASE.menu or self.phase == PHASE.paused) and not COOP.inLobby(self) then
+        local x, y = event.position.x, event.position.y
+        self.hoverX, self.hoverY = x, y
+        if self.dragSlider ~= "" then
+            UiMod.applySliderX(self, self.dragSlider, x)
+            self.menuHoverId = self.dragSlider
+        else
+            local hid = UiMod.hitUiId(self, x, y)
+            self.menuHoverId = hid
+        end
+        return
+    end
+    if COOP.inLobby(self) then
+        local px, py = event.position.x, event.position.y
+        self.hoverX, self.hoverY = px, py
+        if self.vmPtrLock ~= nil and self.vmPtrLock.value == true then
+            self.menuHoverId = ""
+            self.lastPointerX, self.lastPointerY = nil, nil
+            return
+        end
+        if not COOP.Lobby.lookLock and not COOP.Lobby.dragDown then
+            self.menuHoverId = UiMod.hitUiId(self, px, py)
+            self.lastPointerX, self.lastPointerY = nil, nil
+            return
+        end
+        if COOP.Lobby.dragDown and not COOP.Lobby.dragMoved then
+            local dx = px - COOP.Lobby.dragStartX
+            local dy = py - COOP.Lobby.dragStartY
+            if dx * dx + dy * dy > 25 then
+                COOP.Lobby.dragMoved = true
+            end
+        end
+        local lx, ly = self.lastPointerX, self.lastPointerY
+        self.lastPointerX, self.lastPointerY = px, py
+        if lx ~= nil and ly ~= nil then
+            L3.applyLookDelta(self, px - lx, py - ly, 120)
+        end
+        return
+    end
+    self.dragSlider = ""
+    if self.phase ~= PHASE.play or (self.vmPtrLock ~= nil and self.vmPtrLock.value == true) then
+        self.lastPointerX = nil
+        self.lastPointerY = nil
+        return
+    end
+    local lx, ly = self.lastPointerX, self.lastPointerY
+    local px, py = event.position.x, event.position.y
+    self.lastPointerX, self.lastPointerY = px, py
+    if lx == nil or ly == nil then
+        return
+    end
+    L3.applyLookDelta(self, px - lx, py - ly, 120)
+end
+
+function L3.pointerExit(self: Game, event: PointerEvent)
+    self.lastPointerX = nil
+    self.lastPointerY = nil
+    self.menuHoverId = ""
+    self.dragSlider = ""
+end
+
+function L3.pointerUp(self: Game, event: PointerEvent)
+    self.dragSlider = ""
+    if COOP.inLobby(self) and COOP.Lobby.dragDown then
+        local wasMoved = COOP.Lobby.dragMoved
+        COOP.Lobby.dragDown = false
+        COOP.Lobby.dragMoved = false
+        if not wasMoved then
+            COOP.Lobby.clickAt(self, event.position.x, event.position.y)
+        end
+    end
+end
+
+function L3.pointerDown(self: any, event: PointerEvent)
+    if COOP.inLobby(self) then
+        event:hit()
+        local x, y = event.position.x, event.position.y
+        if not COOP.Lobby.lookLock and UiMod.hitMenuButton(self, x, y) ~= nil then
+            UiMod.handleMenuClick(self, x, y)
+            L3.writeVm(self)
+            return
+        end
+        if COOP.Lobby.lookLock or (self.vmPtrLock ~= nil and self.vmPtrLock.value == true) then
+            COOP.Lobby.interact(self)
+        elseif self.vmNetAvail ~= nil and self.vmNetAvail.value == true and y > 96 then
+            COOP.Lobby.lookLock = true
+            self.menuHoverId = ""
+            self.lastPointerX, self.lastPointerY = nil, nil
+            L3.writeVm(self)
+        else
+            COOP.Lobby.dragDown = true
+            COOP.Lobby.dragMoved = false
+            COOP.Lobby.dragStartX = x
+            COOP.Lobby.dragStartY = y
+            self.lastPointerX = x
+            self.lastPointerY = y
+        end
+        return
+    end
+    if self.phase == PHASE.menu or self.phase == PHASE.paused then
+        event:hit()
+        UiMod.handleMenuClick(self, event.position.x, event.position.y)
+        L3.writeVm(self)
+        return
+    end
+    if self.phase ~= PHASE.play or self.downed then
+        return
+    end
+    event:hit()
+    if COOP.handlePlayClick(self, event.position.x, event.position.y) then
+        return
+    end
+    if self.suppressLeftClick then
+        self.suppressLeftClick = false
+        return
+    end
+    if self.heldItem == 9 then
+        local fwd = camBasis(self.yaw, self.pitch)
+        HospMod.fireCureGun(self, v3(self.pos.x, self.pos.y + 1.56, self.pos.z), fwd)
+        return
+    end
+    COOP.toggleFlash(self)
+end
+
+function L3.init(self: Game, context: Context): boolean
+    self.context = context
+    self.font = (context :: any):font("vt323")
+    if #self.boxes == 0 then
+        buildMaze(self)
+    end
+    if #self.tMenu == 0 and self.font ~= nil then
+        buildHud(self)
+    end
+    self.hum.src = context:audio("backroomsHum")
+    self.tension.src = context:audio("tensionDrone")
+    self.breath.src = context:audio("monBreath")
+    self.heartbeat.src = context:audio("heartbeat")
+    self.sprint.src = context:audio("sprintNoise")
+    self.playerBreath.src = context:audio("playerBreath")
+    self.stepPatrol.src = context:audio("monStepPatrol")
+    self.stepFast.src = context:audio("monStepFast")
+    self.patrolSrc = context:audio("monPatrol")
+    L3.wadeVoice.src = context:audio("waterWade")
+    L3.pianoVoice.src = context:audio("titlePiano")
+    if self.canvas == nil then
+        buildGpu(self, context)
+    end
+    local vm = context:viewModel()
+    if vm ~= nil then
+        self.vmCursor = vm:getString("cursor")
+        self.vmPhase = vm:getEnum("phase")
+        self.vmMonster = vm:getEnum("monsterState")
+        self.vmBreakers = vm:getNumber("breakersOn")
+        self.vmStamina = vm:getNumber("stamina")
+        self.vmFlash = vm:getBoolean("flashlightOn")
+        self.vmHidden = vm:getBoolean("hidden")
+        self.vmMdist = vm:getNumber("monsterDist")
+        self.vmPx = vm:getNumber("playerX")
+        self.vmPz = vm:getNumber("playerZ")
+        self.vmMx = vm:getNumber("monsterX")
+        self.vmMz = vm:getNumber("monsterZ")
+        self.vmLookDX = vm:getNumber("lookDX")
+        self.vmLookDY = vm:getNumber("lookDY")
+        self.vmPtrLock = vm:getBoolean("pointerLock")
+        self.vmRightClick = vm:getNumber("rightClick")
+        if self.vmRightClick ~= nil then
+            self.lastRightClick = self.vmRightClick.value
+        end
+        self.vmNetAvail = vm:getBoolean("netAvailable")
+        self.vmNetCmd = vm:getString("netCmd")
+        self.vmNetStatus = vm:getString("netStatus")
+        self.vmNetRoom = vm:getString("netRoom")
+        self.vmNetOut = vm:getString("netOut")
+        self.vmNetIn = vm:getString("netIn")
+        self.vmNetSeqOut = vm:getNumber("netSeqOut")
+        self.vmNetSeqIn = vm:getNumber("netSeqIn")
+        if self.vmNetSeqIn ~= nil then
+            self.netSeqIn = self.vmNetSeqIn.value
+        end
+        COOP.bindVoiceVM(vm)
+    end
+    return true
+end
+
+-- ---------------------------------------------------------------------------
+-- the protocol return
+-- ---------------------------------------------------------------------------
+
+return function(context: Context): Layout<Game>
+    -- cast through any: the checker's intersection matching rejects the
+    -- Game alias against Node<Game> even though every field matches
+    local g = newGame() :: any
+    COOP.initRunFields(g)
+    g.init = L3.init
+    g.advance = L3.advance
+    g.draw = L3.draw
+    g.resize = L3.resize
+    g.keyboardEvent = L3.keyboardEvent
+    g.pointerMove = L3.pointerMove
+    g.pointerExit = L3.pointerExit
+    g.pointerUp = L3.pointerUp
+    g.pointerDown = L3.pointerDown
+    return g
+end
+
