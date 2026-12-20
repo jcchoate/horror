@@ -1,8 +1,9 @@
-const { app, BrowserWindow, ipcMain, session, clipboard } = require("electron");
+const { app, BrowserWindow, ipcMain, session, clipboard, dialog } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const steamworks = require("steamworks.js");
 const discovery = require("./discovery");
+const { createModManager } = require("./mod_manager");
 
 const GAME_TAG = "killthelight_v1";
 const PKT_GAME = 0x01;
@@ -42,6 +43,7 @@ app.commandLine.appendSwitch("enable-unsafe-webgpu");
 app.commandLine.appendSwitch("disable-gpu-sandbox");
 
 let win = null;
+let modManager = null;
 let myLobby = null;
 let role = ""; // "" | "host" | "guest"
 let hostSteamId = null; // bigint when guest
@@ -390,6 +392,18 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  modManager = createModManager({
+    userModsPath: path.join(app.getPath("userData"), "mods"),
+    bundledModsPath: resolveAsset(path.join("..", "mods"), "mods"),
+    showImportDialog: async () => {
+      if (!win) return null;
+      const result = await dialog.showOpenDialog(win, {
+        title: "Import a Kill the Light mod folder",
+        properties: ["openDirectory"],
+      });
+      return result.canceled ? null : result.filePaths[0];
+    },
+  });
   const allowedPerms = new Set(["media", "pointerLock", "fullscreen", "clipboard-read", "clipboard-sanitized-write"]);
   session.defaultSession.setPermissionCheckHandler((_wc, permission) => allowedPerms.has(permission));
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => {
@@ -409,6 +423,14 @@ app.whenReady().then(() => {
   ipcMain.handle("read-riv", async () => {
     const p = resolveAsset(path.join("..", "docs", "horror.riv"), "horror.riv");
     return fs.promises.readFile(p);
+  });
+
+  ipcMain.handle("manage-mods", async (_event, request) => {
+    try {
+      return await modManager.handle(request);
+    } catch (error) {
+      return { error: String((error && error.message) || error || "Mod manager request failed") };
+    }
   });
 
   ipcMain.on("steam-cmd", (_ev, cmdRaw) => {

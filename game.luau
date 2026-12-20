@@ -15,7 +15,6 @@
 --   keyboard  left/right arrows or Q / E yaw continuously, up/down arrows pitch
 --   mouse     1:1 mouse delta across the screen; holding against the outer ~24 pt
 --             window border continues turning smoothly for endless 360° rotation
---   freecam   F4 toggle; WASD fly, mouse look, Space/Ctrl vertical, Shift boost, L lights
 
 type Vec3 = { x: number, y: number, z: number }
 
@@ -30,6 +29,7 @@ local MAT = {
     item = 15.0,      -- puzzle item; flag 1..10 encodes kind/color
     hand = 16.0,      -- first-person hands, sleeves & tool metals
     glow = 17.0,      -- emissive thrown glowstick beacon
+    modColor = 19.0,  -- custom RGB carried in material, flag, and UV channels
 }
 
 local PHASE = { menu = 0, play = 1, dead = 2, won = 3, paused = 4 }
@@ -38,7 +38,7 @@ local MSTATE = { patrol = 0, investigate = 1, hunt = 2, search = 3, peek = 4 }
 -- key codes exactly as `rive schema KeyboardInput` reports
 local KEY = {
     a = 65, c = 67, d = 68, e = 69, f = 70, g = 71, h = 72, j = 74, l = 76, n = 78, q = 81, r = 82, s = 83, t = 84, w = 87, x = 88,
-    space = 32, enter = 257, tab = 258, kpEnter = 335, esc = 256, bs = 259, f4 = 293, shiftL = 340, ctrlL = 341, shiftR = 344, ctrlR = 345,
+    space = 32, enter = 257, tab = 258, kpEnter = 335, esc = 256, bs = 259, shiftL = 340, shiftR = 344,
     up = 265, down = 264, left = 263, right = 262,
     k0 = 48, k1 = 49, k2 = 50, k3 = 51, k4 = 52, k5 = 53, k6 = 54, k7 = 55,
     kp0 = 320, kp1 = 321, kp2 = 322, kp3 = 323, kp4 = 324, kp5 = 325, kp6 = 326, kp7 = 327,
@@ -52,6 +52,7 @@ type Box = {
     collide: boolean,
     tag: string,
     floor: number, -- 0 = shared/stairwell, 1 = floor 1, 2 = floor 2
+    color: Vec3?,
 }
 
 type Breaker = { pos: Vec3, on: boolean, ledIdx: number, faceYaw: number, leverAnim: number }
@@ -156,6 +157,21 @@ type RotBox = {
     sx: number, sy: number, sz: number,
     rx: number, ry: number, rz: number,
     mat: number, flag: number, floor: number,
+    tag: string?,
+    color: Vec3?,
+}
+type ModProp = {
+    id: string, map: number | string, x: number, y: number, z: number,
+    sx: number, sy: number, sz: number, mat: number, floor: number,
+}
+type ModStroke = {
+    id: string, map: number | string, x: number, y: number, z: number,
+    yaw: number, floor: number, color: Vec3,
+    x1: number, y1: number, x2: number, y2: number,
+}
+type InstalledMod = {
+    id: string, name: string, description: string, author: string, version: string,
+    enabled: boolean, status: string, error: string, removable: boolean,
 }
 type DrySpot = { x: number, z: number, hx: number, hz: number }
 type Keycard = { id: number, pos: Vec3, taken: boolean, boxIdx: number, gateTag: string }
@@ -255,11 +271,6 @@ type Game = {
     pos: Vec3,
     yaw: number,
     pitch: number,
-    freecamActive: boolean,
-    freecamLights: boolean,
-    freecamPos: Vec3,
-    freecamYaw: number,
-    freecamPitch: number,
     vel: Vec3,
     stamina: number,
     sprinting: boolean,
@@ -287,6 +298,13 @@ type Game = {
     mStepPhase: number,
 
     boxes: { Box },
+    modProps: { ModProp },
+    modStrokes: { ModStroke },
+    modTints: { [number]: Vec3 },
+    modMechanics: { [string]: number },
+    installedMods: { InstalledMod },
+    modManagerError: string,
+    modPage: number,
     grid: { [number]: { number } },
     navBlocked: { boolean },
     navGate: { number },
@@ -985,9 +1003,6 @@ function L3.showFloor(self: Game, fl: number, bz: number): boolean
     if self.cctvRenderFloor4 then
         return fl == 4 or ((fl == 3 or fl == 2) and bz >= (self.cfg.l3ExitPos and self.cfg.l3ExitPos.z - 12 or 90))
     end
-    if self.freecamActive then
-        return true
-    end
     local splitZ = self.cfg.f2SplitZ
     local stairX = self.cfg.stairZoneXMin - 4.3
     local hospNear = self.cfg.l3ExitPos ~= nil and self.pos.z >= (self.cfg.l3ExitPos.z - 16.0)
@@ -1098,9 +1113,13 @@ function L3.saveActiveMonster(self: Game, m: Monster)
 end
 
 local function addBox(self: Game, x: number, y: number, z: number,
-    sx: number, sy: number, sz: number, mat: number, flag: number, collide: boolean, tag: string, floorOpt: number?): number
+    sx: number, sy: number, sz: number, mat: number, flag: number, collide: boolean, tag: string,
+    floorOpt: number?, colorOpt: Vec3?): number
     local fl = if floorOpt ~= nil then floorOpt else (if y >= 2.2 then 2 else 1)
-    local b: Box = { x = x, y = y, z = z, sx = sx, sy = sy, sz = sz, mat = mat, flag = flag, collide = collide, tag = tag, floor = fl }
+    local b: Box = {
+        x = x, y = y, z = z, sx = sx, sy = sy, sz = sz, mat = mat, flag = flag,
+        collide = collide, tag = tag, floor = fl, color = colorOpt,
+    }
     local idx = #self.boxes + 1
     self.boxes[idx] = b
     return idx
@@ -1334,62 +1353,6 @@ function L3.addRotBox(self: Game, x: number, y: number, z: number, sx: number, s
     }
 end
 
-local function addScrawledEasterEgg(self: Game, wallX: number, startZ: number)
-    local glyphs = {
-        G = { { { 0.86, 0.78 }, { 0.66, 0.94 }, { 0.33, 0.91 }, { 0.13, 0.70 }, { 0.09, 0.35 }, { 0.25, 0.09 }, { 0.58, 0.05 }, { 0.85, 0.24 }, { 0.83, 0.48 }, { 0.58, 0.45 }, { 0.60, 0.34 }, { 0.84, 0.36 } } },
-        E = {
-            { { 0.82, 0.86 }, { 0.51, 0.93 }, { 0.18, 0.87 }, { 0.14, 0.53 }, { 0.17, 0.12 }, { 0.51, 0.07 }, { 0.82, 0.15 } },
-            { { 0.16, 0.53 }, { 0.61, 0.57 } },
-        },
-        O = { { { 0.48, 0.94 }, { 0.22, 0.84 }, { 0.10, 0.58 }, { 0.13, 0.27 }, { 0.35, 0.08 }, { 0.64, 0.10 }, { 0.86, 0.31 }, { 0.83, 0.67 }, { 0.65, 0.90 }, { 0.48, 0.94 } } },
-        W = { { { 0.10, 0.86 }, { 0.23, 0.12 }, { 0.43, 0.58 }, { 0.60, 0.10 }, { 0.86, 0.89 } } },
-        A = {
-            { { 0.10, 0.08 }, { 0.31, 0.62 }, { 0.50, 0.95 }, { 0.70, 0.55 }, { 0.90, 0.10 } },
-            { { 0.24, 0.43 }, { 0.72, 0.46 } },
-        },
-        S = { { { 0.83, 0.82 }, { 0.59, 0.94 }, { 0.30, 0.89 }, { 0.15, 0.69 }, { 0.32, 0.51 }, { 0.66, 0.43 }, { 0.83, 0.24 }, { 0.65, 0.08 }, { 0.34, 0.10 }, { 0.13, 0.21 } } },
-        H = {
-            { { 0.16, 0.92 }, { 0.13, 0.10 } },
-            { { 0.17, 0.52 }, { 0.56, 0.55 }, { 0.86, 0.48 } },
-            { { 0.84, 0.91 }, { 0.88, 0.08 } },
-        },
-        R = {
-            { { 0.16, 0.08 }, { 0.13, 0.91 }, { 0.53, 0.92 }, { 0.82, 0.78 }, { 0.80, 0.60 }, { 0.57, 0.49 }, { 0.18, 0.51 } },
-            { { 0.51, 0.49 }, { 0.91, 0.08 } },
-        },
-    }
-    local letters = { "G", "E", "O", " ", "W", "A", "S", " ", "H", "E", "R", "E" }
-    local widths = { 0.59, 0.53, 0.60, 0, 0.63, 0.58, 0.57, 0, 0.58, 0.54, 0.60, 0.53 }
-    local heights = { 0.57, 0.51, 0.58, 0, 0.55, 0.60, 0.52, 0, 0.57, 0.53, 0.60, 0.51 }
-    local cursor = 0
-    local baseY = FLOOR_H + 1.08
-
-    for ci, letter in letters do
-        if letter == " " then
-            cursor += 0.42
-            continue
-        end
-        local width, height = widths[ci], heights[ci]
-        for si, path in glyphs[letter] do
-            for pi = 1, #path - 1 do
-                local p0, p1 = path[pi], path[pi + 1]
-                local j0 = math.sin((ci * 13 + si * 7 + pi * 5) * 1.71) * 0.012
-                local j1 = math.cos((ci * 11 + si * 9 + pi * 3) * 1.47) * 0.010
-                local j2 = math.sin((ci * 17 + si * 5 + pi * 9) * 1.29) * 0.012
-                local j3 = math.cos((ci * 7 + si * 13 + pi * 4) * 1.83) * 0.010
-                local x0, y0 = cursor + p0[1] * width + j0, baseY + p0[2] * height + j1
-                local x1, y1 = cursor + p1[1] * width + j2, baseY + p1[2] * height + j3
-                local dx, dy = x1 - x0, y1 - y0
-                local length = math.sqrt(dx * dx + dy * dy)
-                local pressure = 0.025 + 0.010 * (0.5 + 0.5 * math.sin((ci * 19 + si * 11 + pi * 7) * 1.37))
-                L3.addRotBox(self, wallX + 0.003, (y0 + y1) * 0.5, startZ - (x0 + x1) * 0.5,
-                    length + 0.018, pressure, 0.008, 0, math.pi * 0.5, math.atan2(dy, dx), MAT.frame, 0)
-            end
-        end
-        cursor += width + 0.075 + 0.025 * math.sin(ci * 2.3)
-    end
-end
-
 function L3.addChairWall(self: Game, wx: number, wy: number, wz: number, faceDir: number, roll: number)
     -- Chair bolted horizontally out of the wall (backrest flush on wall, seat & legs jutting out)
     local cx, sx = math.cos(faceDir), math.sin(faceDir)
@@ -1490,7 +1453,6 @@ end
 function L3.build(self: Game)
     if self.cfg.coop then
         COOP.buildL3(self)
-        addScrawledEasterEgg(self, 3.0, 105.4)
         return
     end
     local fy = FLOOR_H
@@ -1619,12 +1581,125 @@ function L3.build(self: Game)
     CoopMod.addPipeLeak(self, 46.5, fy, 76.5, true,  3, 0.08, -0.12)
     -- Level 4 Hospital Wing + Level 1 Front Exit Door
     HospMod.build(self)
-    addScrawledEasterEgg(self, 18.0, 100.5)
 end
 
 -- the whole level: Floor 1 + Connecting Stairwell + Floor 2 + Level 3 + Props + Items + Grid + Waypoints
 local EXIT_C, EXIT_R = 14, 7      -- Floor 1 Breaker Door (opens to Stairwell)
 local ESCAPE_C, ESCAPE_R = 12, 9  -- Floor 2 True Escape Door (south boundary of Foyer)
+
+local function modMapMatches(map: number | string, preset: number): boolean
+    return map == "all" or map == preset
+end
+
+local function applyModsToWorld(self: any)
+    for i = #self.boxes, 1, -1 do
+        if string.sub(self.boxes[i].tag, 1, 4) == "mod:" then
+            table.remove(self.boxes, i)
+        end
+    end
+    for i = #self.rotBoxes, 1, -1 do
+        if self.rotBoxes[i].tag ~= nil and string.sub(self.rotBoxes[i].tag, 1, 4) == "mod:" then
+            table.remove(self.rotBoxes, i)
+        end
+    end
+
+    local preset = math.clamp(math.floor(self.mapPreset or 1), 1, 3)
+    for _, prop in self.modProps do
+        if modMapMatches(prop.map, preset) then
+            addBox(self, prop.x, prop.y, prop.z, prop.sx, prop.sy, prop.sz, prop.mat, 0,
+                false, "mod:" .. prop.id, prop.floor)
+        end
+    end
+    for index, stroke in self.modStrokes do
+        if not modMapMatches(stroke.map, preset) then continue end
+        local dx, dy = stroke.x2 - stroke.x1, stroke.y2 - stroke.y1
+        local length = math.sqrt(dx * dx + dy * dy)
+        if length < 0.01 then continue end
+        local localX, localY = (stroke.x1 + stroke.x2) * 0.5, (stroke.y1 + stroke.y2) * 0.5
+        local yaw = stroke.yaw
+        local cx = stroke.x + math.cos(yaw) * localX
+        local cz = stroke.z - math.sin(yaw) * localX
+        local weight = 0.020 + (index % 3) * 0.004
+        self.rotBoxes[#self.rotBoxes + 1] = {
+            x = cx, y = stroke.y + localY, z = cz, sx = length, sy = weight, sz = 0.012,
+            rx = 0, ry = yaw, rz = math.atan2(dy, dx), mat = MAT.modColor,
+            flag = stroke.color.x, floor = stroke.floor, color = stroke.color, tag = "mod:" .. stroke.id,
+        }
+    end
+end
+
+local function parseModColor(raw: string): Vec3?
+    if string.len(raw) ~= 7 or string.sub(raw, 1, 1) ~= "#" then return nil end
+    local r = tonumber(string.sub(raw, 2, 3), 16)
+    local g = tonumber(string.sub(raw, 4, 5), 16)
+    local b = tonumber(string.sub(raw, 6, 7), 16)
+    if r == nil or g == nil or b == nil then return nil end
+    return v3(r / 255, g / 255, b / 255)
+end
+
+local function applyModState(self: any, wire: string)
+    local installed: { InstalledMod } = {}
+    local tints: { [number]: Vec3 } = {}
+    local props: { ModProp } = {}
+    local strokes: { ModStroke } = {}
+    local mechanics: { [string]: number } = {
+        walkSpeedMultiplier = 1, sprintSpeedMultiplier = 1, monsterSpeedMultiplier = 1,
+    }
+    for _, row in string.split(wire, "~") do
+        local f = string.split(row, "|")
+        if f[1] == "M" and #f >= 10 then
+            installed[#installed + 1] = {
+                id = f[2], name = f[3], version = f[4], author = f[5], description = f[6],
+                enabled = f[7] == "1", status = f[8], error = f[9], removable = f[10] == "1",
+            }
+        elseif f[1] == "T" and #f >= 6 then
+            local mat, r, g, b = tonumber(f[3]), tonumber(f[4]), tonumber(f[5]), tonumber(f[6])
+            if mat ~= nil and mat >= 0 and mat <= 7 and r ~= nil and g ~= nil and b ~= nil then
+                tints[mat] = v3(math.clamp(r, 0, 1), math.clamp(g, 0, 1), math.clamp(b, 0, 1))
+            end
+        elseif f[1] == "P" and #f >= 11 then
+            local map = if f[3] == "all" then "all" else tonumber(f[3])
+            local values = { tonumber(f[4]), tonumber(f[5]), tonumber(f[6]), tonumber(f[7]), tonumber(f[8]), tonumber(f[9]), tonumber(f[10]), tonumber(f[11]) }
+            if map ~= nil and values[1] ~= nil and values[2] ~= nil and values[3] ~= nil
+                and values[4] ~= nil and values[5] ~= nil and values[6] ~= nil
+                and values[7] ~= nil and values[8] ~= nil and values[7] >= 0 and values[7] <= 7
+                and values[8] >= 1 and values[8] <= 4 then
+                props[#props + 1] = {
+                    id = f[2], map = map, x = values[1], y = values[2], z = values[3],
+                    sx = values[4], sy = values[5], sz = values[6], mat = values[7], floor = values[8],
+                }
+            end
+        elseif f[1] == "E" and #f >= 14 then
+            local map = if f[3] == "all" then "all" else tonumber(f[3])
+            local color = parseModColor(f[10])
+            local values = {
+                tonumber(f[4]), tonumber(f[5]), tonumber(f[6]), tonumber(f[7]), tonumber(f[8]),
+                tonumber(f[11]), tonumber(f[12]), tonumber(f[13]), tonumber(f[14]),
+            }
+            if map ~= nil and color ~= nil and values[1] ~= nil and values[2] ~= nil and values[3] ~= nil
+                and values[4] ~= nil and values[5] ~= nil and values[6] ~= nil and values[7] ~= nil
+                and values[8] ~= nil and values[9] ~= nil then
+                strokes[#strokes + 1] = {
+                    id = f[2], map = map, x = values[1], y = values[2], z = values[3], yaw = values[4],
+                    floor = values[5], color = color, x1 = values[6], y1 = values[7], x2 = values[8], y2 = values[9],
+                }
+            end
+        elseif f[1] == "G" and #f >= 4 and mechanics[f[3]] ~= nil then
+            local value = tonumber(f[4])
+            if value ~= nil then
+                mechanics[f[3]] = math.clamp(mechanics[f[3]] * value, 0.5, 2.0)
+            end
+        end
+    end
+    self.installedMods = installed
+    self.modTints = tints
+    self.modProps = props
+    self.modStrokes = strokes
+    self.modMechanics = mechanics
+    self.modPage = math.min(math.max(0, self.modPage or 0), math.max(0, math.ceil(#installed / 5) - 1))
+    self.modManagerError = ""
+    applyModsToWorld(self)
+end
 
 local function buildMaze(self: Game)
     if self.cfg.coop then
@@ -1919,6 +1994,7 @@ function COOP.rebuildMaze(self: any, coop: boolean)
         }
     end
     buildMaze(self)
+    applyModsToWorld(self)
     -- Transfer GPU uniform & bind groups onto ALL rebuilt monsters (including Level 4 Hospital roster) if GPU is ready
     if self.wraithBones ~= nil and self.wraithImg ~= nil and self.wraithLayout ~= nil and self.wraithSampler ~= nil then
         local bones = self.wraithBones :: { WraithBone }
@@ -2106,13 +2182,13 @@ local function shadeCell(self: Game, eyex: number, eyey: number, eyez: number,
 end
 
 -- upload the four corners of one face as two triangles (6 vertices in
--- triangle-list topology). 64-byte stride, all vec4: pos | normal | (mat, flag, 0, 0).
+-- triangle-list topology). 64-byte stride, all vec4: pos | normal | material data.
 -- The Rive buffer is written through Vector:writeVec4 (no raw float writer)
 local QUAD_VERTS = { 1, 2, 3, 1, 3, 4 }
 
 local function emitQuad(self: Game, st: buffer, base: number,
     cx: number, cy: number, cz: number, hx: number, hy: number, hz: number,
-    f: { number }, nx: number, ny: number, nz: number, mat: number, flag: number)
+    f: { number }, nx: number, ny: number, nz: number, mat: number, flag: number, color: Vec3?)
     local byteBase = base * VSTRIDE
     for i = 1, 6 do
         local c = CORNERS[f[QUAD_VERTS[i]] + 1]
@@ -2120,7 +2196,11 @@ local function emitQuad(self: Game, st: buffer, base: number,
         local off = byteBase + (i - 1) * VSTRIDE
         Vector.xyz(wx, wy, wz):writeVec4(st, off, 0)
         Vector.xyz(nx, ny, nz):writeVec4(st, off + 16, 0)
-        Vector.xyz(mat, flag, 0):writeVec4(st, off + 32, 0)
+        if color ~= nil then
+            Vector.xyz(MAT.modColor, color.x, color.y):writeVec4(st, off + 32, color.z)
+        else
+            Vector.xyz(mat, flag, 0):writeVec4(st, off + 32, 0)
+        end
     end
 end
 
@@ -2166,8 +2246,10 @@ local function addBoxFaces(self: Game, b: Box, eye: Vec3, fwd: Vec3, right: Vec3
     if cvz < -rad then
         return
     end
-    local mat = b.mat
-    local albedo = MATCOLOR[mat]
+    local baseMat = b.mat
+    local color = b.color or self.modTints[baseMat]
+    local mat = if color ~= nil then MAT.modColor else baseMat
+    local albedo = MATCOLOR[baseMat]
     local isGlow = albedo[1] < 0.05
     local flag = b.flag
     local hx, hy, hz = b.sx * 0.5, b.sy * 0.5, b.sz * 0.5
@@ -2230,7 +2312,7 @@ local function addBoxFaces(self: Game, b: Box, eye: Vec3, fwd: Vec3, right: Vec3
             end
             local fcx, fcy, fcz = cx + nx * hn, cy + ny * hn, cz + nz * hn
             if shadeCell(self, eye.x, eye.y, eye.z, fx, fy, fz, nx, ny, nz, fcx, fcy, fcz,
-                mat, flash, flicker) < CULL_BRIGHT then
+                baseMat, flash, flicker) < CULL_BRIGHT then
                 continue  -- fog-black face: invisible on the black background
             end
         end
@@ -2241,10 +2323,10 @@ local function addBoxFaces(self: Game, b: Box, eye: Vec3, fwd: Vec3, right: Vec3
         end
         if isGlow then
             self.vertE = n + 6
-            emitQuad(self, self.stageE, n, cx, cy, cz, hx, hy, hz, f, nx, ny, nz, mat, flag)
+            emitQuad(self, self.stageE, n, cx, cy, cz, hx, hy, hz, f, nx, ny, nz, mat, flag, color)
         else
             self.vertO = n + 6
-            emitQuad(self, self.stageO, n, cx, cy, cz, hx, hy, hz, f, nx, ny, nz, mat, flag)
+            emitQuad(self, self.stageO, n, cx, cy, cz, hx, hy, hz, f, nx, ny, nz, mat, flag, color)
         end
     end
 end
@@ -2326,7 +2408,11 @@ function L3.emitRotBoxes(self: Game, eye: Vec3, fwd: Vec3, right: Vec3, up: Vec3
                 local off = byteBase + (i - 1) * VSTRIDE
                 Vector.xyz(wxArr[ci], wyArr[ci], wzArr[ci]):writeVec4(self.stageO, off, 0)
                 Vector.xyz(wnx, wny, wnz):writeVec4(self.stageO, off + 16, 0)
-                Vector.xyz(mat, flag, 0):writeVec4(self.stageO, off + 32, 0)
+                if rb.color ~= nil then
+                    Vector.xyz(MAT.modColor, rb.color.x, rb.color.y):writeVec4(self.stageO, off + 32, rb.color.z)
+                else
+                    Vector.xyz(mat, flag, 0):writeVec4(self.stageO, off + 32, 0)
+                end
             end
         end
     end
@@ -3141,7 +3227,7 @@ local function addViewModel(self: any, eye: Vec3, fwd: Vec3, right: Vec3, up: Ve
     local hiddenSpot = if self.hidden and self.hiddenSlot > 0 then self.closets[self.hiddenSlot] else nil
     local benchHide = hiddenSpot ~= nil and hiddenSpot.kind == "bench"
     local inWorld = self.phase == PHASE.play or self.phase == PHASE.paused or COOP.inLobby(self)
-    if not inWorld or self.freecamActive or (self.hidden and not benchHide) then
+    if not inWorld or (self.hidden and not benchHide) then
         return
     end
     local meshes = self.viewMeshes
@@ -3335,7 +3421,7 @@ local function drawScene(self: any, renderer: Renderer)
         pitch = clampN(pitch + sh * 0.009, -PITCH_MAX, PITCH_MAX)
     end
     local eye = v3(self.pos.x + math.cos(yaw) * bobSwayX, eyeY, self.pos.z - math.sin(yaw) * bobSwayX)
-    if inWorld and not self.hidden and not self.freecamActive then
+    if inWorld and not self.hidden then
         -- Collide camera position directly against walls/props/furniture + clamp vertically within room/stair bounds
         eye.x, eye.z = collide(self, eye.x, eye.z, CAM_R, eye.y)
         local floorBase = groundY(self, eye.x, eye.z, self.pos.y)
@@ -3381,10 +3467,6 @@ local function drawScene(self: any, renderer: Renderer)
         yaw = yaw + 0.048 * math.cos(self.time * 53)
         local fadeOut = 1 - clampN((self.deadT - 2.35) / 0.50, 0, 1)
         scareFlash = math.max(0.28, 0.80 - self.deadT * 0.22) * fadeOut
-    end
-    if self.freecamActive then
-        eye = v3(self.freecamPos.x, self.freecamPos.y, self.freecamPos.z)
-        yaw, pitch = self.freecamYaw, self.freecamPitch
     end
     local fwd, right, up = camBasis(yaw, pitch)
 
@@ -3479,7 +3561,7 @@ local function drawScene(self: any, renderer: Renderer)
         Vector.xyz(0, 0, 0):writeVec4(uboStag, 352, 0)
         Vector.xyz(0, 0, 1):writeVec4(uboStag, 368, 0)
     end
-    Vector.xyz(f1EmAmt, p2HitDist, myHitDist):writeVec4(uboStag, 384, if self.freecamLights then 1 else 0)
+    Vector.xyz(f1EmAmt, p2HitDist, myHitDist):writeVec4(uboStag, 384, 0)
     HospMod.writeLightsUbo(self, uboStag, 400)
 
     -- Update 1 offscreen CCTV camera texture per frame when inside Hospital Wing (scene bindGroup stays free of CCTV targets)
@@ -3555,7 +3637,6 @@ local function drawScene(self: any, renderer: Renderer)
         Vector.xyz(right.x, right.y, right.z):writeVec4(uboStag, 32, 0)
         Vector.xyz(up.x, up.y, up.z):writeVec4(uboStag, 48, 0)
         Vector.xyz(focal, w, h):writeVec4(uboStag, 64, self.time)
-        Vector.xyz(f1EmAmt, p2HitDist, myHitDist):writeVec4(uboStag, 384, if self.freecamLights then 1 else 0)
         Vector.xyz(if flash then 1 else 0, flicker, if self.signOn then 1 else 0):writeVec4(uboStag, 80, eyeGlow)
     end
     uboBuf:write(uboStag, 0, 0, UBO_SIZE)
@@ -3575,7 +3656,7 @@ local function drawScene(self: any, renderer: Renderer)
         addWorldItems(self, eye, fwd, right, up, w, h, focal)
         HospMod.emitWorldExtras(self, eye, fwd, right, up, w, h, focal)
     end
-    local usePlayerMesh = inWorld and not self.hidden and not self.freecamActive
+    local usePlayerMesh = inWorld and not self.hidden
         and self.pipeP ~= nil and self.playerVBuf ~= nil and self.playerIBuf ~= nil and self.playerIdxCount > 0
     if usePlayerMesh and self.playerUbo ~= nil then
         local pSy, pCy = math.sin(yaw), math.cos(yaw)
@@ -4349,16 +4430,17 @@ local function newGame(): Game
         context = nil, font = nil,
         size = Vector.xy(1280, 720), scale = 1, time = 0,
         phase = PHASE.menu, deadT = 0, scareDist = 1.64, wonT = 0, winTime = 0, pauseT = 0,
-        pos = v3(4.5, 0, 13.5), yaw = 0, pitch = 0,
-        freecamActive = false, freecamLights = false, freecamPos = v3(0, 1.6, 0), freecamYaw = 0, freecamPitch = 0,
-        vel = v3(0, 0, 0),
+        pos = v3(4.5, 0, 13.5), yaw = 0, pitch = 0, vel = v3(0, 0, 0),
         stamina = 100, sprinting = false, flashOn = false, hidden = false, hiddenSlot = -1, seenEntering = false,
         noiseLevel = 0, lightExposure = 0, lightPos = v3(4.5, 0, 13.5),
         walkBobPhase = 0, walkBobAmp = 0,
         mpos = v3(37.5, 0, 7.5), mstate = MSTATE.patrol, mtarget = v3(31.5, 0, 7.5),
         mheadYaw = 0, mstateT = 0, mlistenT = 0, mSwirlT = 0, mangle = 0, mStuckT = 0,
         mProgPos = v3(37.5, 0, 7.5), mNoProgT = 0, mStepPhase = 0,
-        boxes = {}, grid = {}, navBlocked = {}, navGate = {}, waypoints = {}, waypoints2 = {}, waypoints3 = {},
+        boxes = {}, modProps = {}, modStrokes = {}, modTints = {},
+        modMechanics = { walkSpeedMultiplier = 1, sprintSpeedMultiplier = 1, monsterSpeedMultiplier = 1 },
+        installedMods = {}, modManagerError = "", modPage = 0,
+        grid = {}, navBlocked = {}, navGate = {}, waypoints = {}, waypoints2 = {}, waypoints3 = {},
         rotBoxes = {}, drySpots = {}, keycards = {}, glowPickups = {}, liveGlows = {}, secLights = {}, pipeLeaks = {},
         monsters = {
             L3.makeMonster(1, 0.0, 37.5, 0, 7.5, 31.5, 7.5),
@@ -4490,8 +4572,6 @@ local function resetGame(self: any, keepCheckpoint: boolean?)
     self.pos = v3(spX, spY, spZ)
     self.yaw = spYaw
     self.pitch = 0
-    self.freecamActive = false
-    self.freecamLights = false
     self.vel = v3(0, 0, 0)
     self.stamina = 100
     self.sprinting = false
@@ -5212,31 +5292,8 @@ function L3.stepClosetDoors(self: Game, dt: number)
     end
 end
 
-local function updateFreecam(self: any, dt: number)
-    local fwd, strafe = 0, 0
-    if self.keys[KEY.w] then fwd += 1 end
-    if self.keys[KEY.s] then fwd -= 1 end
-    if self.keys[KEY.d] then strafe += 1 end
-    if self.keys[KEY.a] then strafe -= 1 end
-    local vertical = (if self.keys[KEY.space] then 1 else 0)
-        - (if self.keys[KEY.ctrlL] or self.keys[KEY.ctrlR] then 1 else 0)
-    local mag = math.sqrt(fwd * fwd + strafe * strafe + vertical * vertical)
-    if mag > 1 then
-        fwd, strafe, vertical = fwd / mag, strafe / mag, vertical / mag
-    end
-    local speed = if self.keys[KEY.shiftL] or self.keys[KEY.shiftR] then 20 else 8
-    local sy, cy = math.sin(self.freecamYaw), math.cos(self.freecamYaw)
-    self.freecamPos.x += (fwd * sy + strafe * cy) * speed * dt
-    self.freecamPos.y += vertical * speed * dt
-    self.freecamPos.z += (fwd * cy - strafe * sy) * speed * dt
-end
-
 local function updatePlayer(self: any, dt: number)
     if self.phase ~= PHASE.play and not COOP.inLobby(self) then
-        return
-    end
-    if self.freecamActive then
-        updateFreecam(self, dt)
         return
     end
     if self.grabT > 0 then
@@ -5320,6 +5377,9 @@ local function updatePlayer(self: any, dt: number)
         and self.stamina > 0 and mag > 0
 
     local speed = if self.slowWalking then 1.25 elseif self.sprinting then SPRINT else WALK
+    if not self.cfg.coop then
+        speed *= if self.sprinting then self.modMechanics.sprintSpeedMultiplier else self.modMechanics.walkSpeedMultiplier
+    end
     -- W/S along the camera forward (sin, cos); A/D along its right (cos, -sin)
     local sy, cy = math.sin(self.yaw), math.cos(self.yaw)
     local dvx = (fwd * sy + strafe * cy) * speed
@@ -6136,6 +6196,9 @@ function L3.updateSingleMonster(self: Game, dt: number, m: Monster, idx: number)
     end
     if COOP.hasMod(self, COOP.MOD_PARANOID) and speed > 0 then
         speed *= 1.12
+    end
+    if not self.cfg.coop and speed > 0 then
+        speed *= self.modMechanics.monsterSpeedMultiplier
     end
     if m.hospKind == HospMod.KIND.limper then
         HospMod.stepDoorOpening(self, m, speed, dt)
@@ -6959,11 +7022,6 @@ L3.LOOK_SENS = 0.0026
 function L3.applyLookDelta(self: Game, dx: number, dy: number, maxDelta: number)
     local sens = L3.LOOK_SENS * self.sensMult
     local inv = if self.invertY then -1 else 1
-    if self.freecamActive then
-        self.freecamYaw += clampN(dx, -maxDelta, maxDelta) * sens
-        self.freecamPitch = clampN(self.freecamPitch - clampN(dy, -maxDelta, maxDelta) * sens * inv, -1.35, 1.35)
-        return
-    end
     self.yaw = self.yaw + clampN(dx, -maxDelta, maxDelta) * sens
     self.pitch = clampN(self.pitch - clampN(dy, -maxDelta, maxDelta) * sens * inv, -1.35, 1.35)
     clampHiddenLook(self)
@@ -7018,6 +7076,7 @@ CoopMod.bind({
     MAT = MAT, PHASE = PHASE, MSTATE = MSTATE, L3 = L3, KEY = KEY,
     camBasis = camBasis, floorForY = floorForY, dist2 = dist2, pointInBox = pointInBox, collide = collide,
     addBox = addBox, addL3Doors = addL3Doors, addIntDoor = addIntDoor, addLocker = addLocker,
+    applyModState = applyModState,
     addBench = addBench, addDesk = addDesk, addShelf = addShelf, addItem = addItem,
     toggleIntDoor = toggleIntDoor, sfxAt = sfxAt, rebuildMaze = COOP.rebuildMaze,
     resetGame = resetGame, alignLocalDeathCam = alignLocalDeathCam, stopAll = stopAll,
@@ -7209,20 +7268,6 @@ function L3.draw(self: Game, renderer: Renderer)
     end
 end
 
-local function toggleFreecam(self: any)
-    if self.freecamActive then
-        self.freecamActive = false
-        self.freecamLights = false
-    else
-        self.freecamActive = true
-        self.freecamLights = false
-        self.freecamPos = v3(self.pos.x, self.pos.y + 1.6, self.pos.z)
-        self.freecamYaw = self.yaw
-        self.freecamPitch = self.pitch
-    end
-    self.lastPointerX, self.lastPointerY = nil, nil
-end
-
 function L3.keyboardEvent(self: any, event: KeyboardEvent): boolean
     local key = event.key
     if event.phase == "down" or event.phase == "repeat" then
@@ -7231,18 +7276,6 @@ function L3.keyboardEvent(self: any, event: KeyboardEvent): boolean
         self.keys[key] = false
     end
     if event.phase ~= "down" then
-        return true
-    end
-    if key == KEY.f4 then
-        if self.freecamActive or self.phase == PHASE.play then
-            toggleFreecam(self)
-        end
-        return true
-    end
-    if self.freecamActive then
-        if key == KEY.l then
-            self.freecamLights = not self.freecamLights
-        end
         return true
     end
     if self.phase == PHASE.paused then

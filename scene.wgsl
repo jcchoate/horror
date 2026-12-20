@@ -62,9 +62,10 @@ const M_ITEM = 15;  // pickup tools, keys & hardware details
 const M_HAND = 16;  // first-person hands, sleeves & tool metals
 const M_GLOW = 17;  // thrown glowsticks & active neon beacons
 const M_PROP = 18;  // baked RGB static 3D medical props
+const M_MOD_COLOR = 19; // per-vertex mod color: flag + UV channels carry RGB
 
 // base albedo per material (matches MATCOLOR in game.luau)
-const ALBEDO = array<vec3<f32>, 19>(
+const ALBEDO = array<vec3<f32>, 20>(
     vec3<f32>(0.30, 0.26, 0.21),   // 0  damp carpet
     vec3<f32>(0.62, 0.50, 0.26),   // 1  yellow wallpaper
     vec3<f32>(0.42, 0.42, 0.40),   // 2  dropped ceiling
@@ -84,6 +85,7 @@ const ALBEDO = array<vec3<f32>, 19>(
     vec3<f32>(0.85, 0.85, 0.85),   // 16 hands, sleeves & tool metals
     vec3<f32>(0.28, 0.98, 0.44),   // 17 glowstick emerald base
     vec3<f32>(1.00, 1.00, 1.00),   // 18 baked RGB props (color passed via mf.zw + mf.y)
+    vec3<f32>(1.00, 1.00, 1.00),   // 19 mod color
 );
 
 // per-material ambient multiplier (matches MATAmb in game.luau)
@@ -749,6 +751,13 @@ fn evalSurface(mi: i32, flag: f32, wp: vec3<f32>, n: vec3<f32>, luv: vec2<f32>, 
         return out;
     }
 
+    if (mi == M_MOD_COLOR) {
+        out.tint = vec3<f32>(flag, luv.x, luv.y);
+        out.specPow = 8.0;
+        out.specAmp = 0.0;
+        return out;
+    }
+
     return out;
 }
 
@@ -871,7 +880,7 @@ fn evalFloor1Emergency(wp: vec3<f32>, n: vec3<f32>, twoSided: bool) -> vec3<f32>
 
 @fragment
 fn fsO(v: VOut) -> @location(0) vec4<f32> {
-    let mi = i32(clamp(v.mat, 0.0, 18.0));
+    let mi = i32(clamp(v.mat, 0.0, 19.0));
     let dvec = v.wp - u.eye.xyz;
     let d = max(length(dvec), 0.01);
     let L = dvec / d;
@@ -911,8 +920,7 @@ fn fsO(v: VOut) -> @location(0) vec4<f32> {
     if (mi < 8) { ambM = MATABS[mi]; }
     // Subtle dark-adaptation close to the player when the flashlight is off (e.g. hiding under a bench)
     let darkAdapt = select(0.0, 0.055 * (1.0 - smoothstep(1.2, 4.5, d)), u.p1.x < 0.5);
-    var amb = (AMBIENT * ambM + darkAdapt) * (1.0 + 0.18 * nBump.y);
-    if (u.fxMeta.w > 0.5) { amb = max(amb, 0.34); }
+    let amb = (AMBIENT * ambM + darkAdapt) * (1.0 + 0.18 * nBump.y);
     var emTube = vec3<f32>(0.0);
     if (mi == M_CEILING && u.fxMeta.x > 0.005 && v.wp.y < 3.35 && v.normal.y < -0.5) {
         let cf = abs(fract(v.wp.xz / 6.0) - 0.5) * 6.0;
@@ -966,7 +974,7 @@ fn fsO(v: VOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fsE(v: VOut) -> @location(0) vec4<f32> {
-    let mi = i32(clamp(v.mat, 0.0, 18.0));
+    let mi = i32(clamp(v.mat, 0.0, 19.0));
     let d = max(length(v.wp - u.eye.xyz), 0.01);
     var c = vec3<f32>(0.0);
     if (mi >= M_LED && mi < M_SIGN) {
@@ -1079,8 +1087,7 @@ fn fsM(v: WMOut) -> @location(0) vec4<f32> {
     beam += evalPartnerBeam(v.wp, n, ATT_OUT, 0.18);
     let scare = clamp(wu.rotMisc.w, 0.0, 1.0);
     let darkAdapt = select(0.0, 0.055 * (1.0 - smoothstep(1.2, 4.5, d)), u.p1.x < 0.5);
-    var amb = (AMBIENT * 0.90 + darkAdapt) * (1.0 + 0.18 * n.y);
-    if (u.fxMeta.w > 0.5) { amb = max(amb, 0.34); }
+    let amb = (AMBIENT * 0.90 + darkAdapt) * (1.0 + 0.18 * n.y);
     let brGlow = evalBreakerGlow(v.wp, n, true) + evalFloor1Emergency(v.wp, n, true) + evalHospLights(v.wp, n, true);
     let fog = exp(-FOGD * d);
 
@@ -1126,8 +1133,7 @@ fn fsP(v: WMOut) -> @location(0) vec4<f32> {
     }
     beam += evalPartnerBeam(v.wp, n, ATT_OUT, 0.12);
     let darkAdapt = select(0.0, 0.095 * (1.0 - smoothstep(1.2, 4.8, d)), u.p1.x < 0.5);
-    var amb = (AMBIENT * 0.95 + darkAdapt) * (1.0 + 0.18 * n.y);
-    if (u.fxMeta.w > 0.5) { amb = max(amb, 0.34); }
+    let amb = (AMBIENT * 0.95 + darkAdapt) * (1.0 + 0.18 * n.y);
     let brGlow = evalBreakerGlow(v.wp, n, false) + evalFloor1Emergency(v.wp, n, false) + evalHospLights(v.wp, n, false);
     let fog = exp(-FOGD * d);
 
@@ -1268,11 +1274,4 @@ fn fsFX(v: FXOut) -> @location(0) vec4<f32> {
 
     // kind == 1 (beam dust mote) or kind == 3 (emerald glowstick dust mote)
     let r2 = dot(v.uv, v.uv);
-    if (r2 > 1.0) { discard; }
-    let mote = exp(-r2 * 3.0);
-    let twinkle = 0.72 + 0.28 * sin(u.p0.w * 3.1 + seed * 17.3);
-    let a = mote * amp * twinkle * fog;
-    let col = select(vec3<f32>(0.96, 0.93, 0.80), vec3<f32>(0.32, 0.98, 0.50), kind == 3) * bri;
-    return vec4<f32>(col, a);
-}
-
+    if (
