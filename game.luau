@@ -15,6 +15,7 @@
 --   keyboard  left/right arrows or Q / E yaw continuously, up/down arrows pitch
 --   mouse     1:1 mouse delta across the screen; holding against the outer ~24 pt
 --             window border continues turning smoothly for endless 360° rotation
+--   freecam   F4 toggle; WASD + mouse to fly/look, Space/Ctrl vertical, Shift fast, L bright
 
 type Vec3 = { x: number, y: number, z: number }
 type Text = any
@@ -40,7 +41,8 @@ local MSTATE = { patrol = 0, investigate = 1, hunt = 2, search = 3, peek = 4 }
 -- key codes exactly as `rive schema KeyboardInput` reports
 local KEY = {
     a = 65, c = 67, d = 68, e = 69, f = 70, g = 71, h = 72, j = 74, l = 76, n = 78, q = 81, r = 82, s = 83, t = 84, w = 87, x = 88,
-    space = 32, enter = 257, tab = 258, kpEnter = 335, esc = 256, bs = 259, shiftL = 340, shiftR = 344,
+    space = 32, enter = 257, tab = 258, kpEnter = 335, esc = 256, bs = 259, f4 = 293,
+    ctrlL = 341, shiftL = 340, ctrlR = 345, shiftR = 344,
     up = 265, down = 264, left = 263, right = 262,
     k0 = 48, k1 = 49, k2 = 50, k3 = 51, k4 = 52, k5 = 53, k6 = 54, k7 = 55,
     kp0 = 320, kp1 = 321, kp2 = 322, kp3 = 323, kp4 = 324, kp5 = 325, kp6 = 326, kp7 = 327,
@@ -257,6 +259,12 @@ type Game = {
     pos: Vec3,
     yaw: number,
     pitch: number,
+    -- Render-only camera state; never included in multiplayer snapshots.
+    freecamActive: boolean,
+    freecamPos: Vec3,
+    freecamYaw: number,
+    freecamPitch: number,
+    freecamBright: boolean,
     vel: Vec3,
     stamina: number,
     sprinting: boolean,
@@ -982,23 +990,24 @@ function L3.showFloor(self: Game, fl: number, bz: number): boolean
     if self.cctvRenderFloor4 then
         return fl == 4 or ((fl == 3 or fl == 2) and bz >= (self.cfg.l3ExitPos and self.cfg.l3ExitPos.z - 12 or 90))
     end
+    local viewPos = if self.freecamActive then self.freecamPos else self.pos
     local splitZ = self.cfg.f2SplitZ
     local stairX = self.cfg.stairZoneXMin - 4.3
-    local hospNear = self.cfg.l3ExitPos ~= nil and self.pos.z >= (self.cfg.l3ExitPos.z - 16.0)
+    local hospNear = self.cfg.l3ExitPos ~= nil and viewPos.z >= (self.cfg.l3ExitPos.z - 16.0)
     if self.phase == PHASE.menu then
         return fl == 0 or fl == 1
     end
-    if hospNear and floorForY(self.pos.y) == 2 then
+    if hospNear and floorForY(viewPos.y) == 2 then
         return fl == 4 or ((fl == 3 or fl == 2) and bz >= self.cfg.l3ExitPos.z - 22.0)
     end
-    if self.pos.x >= stairX and self.pos.z < splitZ then
+    if viewPos.x >= stairX and viewPos.z < splitZ then
         return fl <= 2 or (fl == 3 and bz < splitZ + 15.0)
     end
-    local pFloor = floorForY(self.pos.y)
+    local pFloor = floorForY(viewPos.y)
     if pFloor == 1 then
         return fl == 0 or fl == 1
     end
-    if self.pos.z < splitZ then
+    if viewPos.z < splitZ then
         return fl == 0 or fl == 2 or (fl == 3 and bz < splitZ + 19.0)
     end
     return fl == 0 or fl == 3 or (fl == 2 and bz >= splitZ - 12.0) or (hospNear and fl == 4)
@@ -3318,6 +3327,11 @@ local function drawScene(self: any, renderer: Renderer)
         local fadeOut = 1 - clampN((self.deadT - 2.35) / 0.50, 0, 1)
         scareFlash = math.max(0.28, 0.80 - self.deadT * 0.22) * fadeOut
     end
+    if self.freecamActive then
+        eye = v3(self.freecamPos.x, self.freecamPos.y, self.freecamPos.z)
+        yaw, pitch = self.freecamYaw, self.freecamPitch
+        scareFlash = 0
+    end
     local fwd, right, up = camBasis(yaw, pitch)
 
     local flash = self.flashOn and (inWorld or (self.phase == PHASE.menu and self.menuSub == "character"))
@@ -3326,10 +3340,11 @@ local function drawScene(self: any, renderer: Renderer)
         flicker = (0.9 + 0.1 * math.sin(self.time * 31) + 0.06 * math.sin(self.time * 7.1)) * COOP.batteryFlicker(self)
     end
     local eyeGlow = if self.phase == PHASE.dead then 2.2 else 1.0
+    local cameraBrightness = if self.freecamActive and self.freecamBright then 3.0 else self.brightness
 
     -- the per-frame uniform (layout matches the U struct in scene.wgsl):
     -- three vec3 slots (16 B) + two vec4 slots, written through Vector
-    Vector.xyz(eye.x, eye.y, eye.z):writeVec4(uboStag, 0, self.brightness)
+    Vector.xyz(eye.x, eye.y, eye.z):writeVec4(uboStag, 0, cameraBrightness)
     Vector.xyz(fwd.x, fwd.y, fwd.z):writeVec4(uboStag, 16, 0)
     Vector.xyz(right.x, right.y, right.z):writeVec4(uboStag, 32, 0)
     Vector.xyz(up.x, up.y, up.z):writeVec4(uboStag, 48, 0)
@@ -3482,7 +3497,7 @@ local function drawScene(self: any, renderer: Renderer)
             gs.cctvRenderFloor4 = false
         end)
         -- Restore main camera uniform after offscreen CCTV pass
-        Vector.xyz(eye.x, eye.y, eye.z):writeVec4(uboStag, 0, self.brightness)
+        Vector.xyz(eye.x, eye.y, eye.z):writeVec4(uboStag, 0, cameraBrightness)
         Vector.xyz(fwd.x, fwd.y, fwd.z):writeVec4(uboStag, 16, 0)
         Vector.xyz(right.x, right.y, right.z):writeVec4(uboStag, 32, 0)
         Vector.xyz(up.x, up.y, up.z):writeVec4(uboStag, 48, 0)
@@ -3506,7 +3521,7 @@ local function drawScene(self: any, renderer: Renderer)
         addWorldItems(self, eye, fwd, right, up, w, h, focal)
         HospMod.emitWorldExtras(self, eye, fwd, right, up, w, h, focal)
     end
-    local usePlayerMesh = inWorld and not self.hidden
+    local usePlayerMesh = inWorld and not self.hidden and not self.freecamActive
         and self.pipeP ~= nil and self.playerVBuf ~= nil and self.playerIBuf ~= nil and self.playerIdxCount > 0
     if usePlayerMesh and self.playerUbo ~= nil then
         local pSy, pCy = math.sin(yaw), math.cos(yaw)
@@ -3548,7 +3563,7 @@ local function drawScene(self: any, renderer: Renderer)
         })
     end
     local benchHide = hiddenSpot ~= nil and hiddenSpot.kind == "bench"
-    local showArms = inWorld and (not self.hidden or benchHide) and not self.downed
+    local showArms = inWorld and (not self.hidden or benchHide) and not self.downed and not self.freecamActive
     local useArmsMesh = showArms
         and self.pipeP ~= nil and self.armsBG ~= nil and self.armsVBuf ~= nil and self.armsIBuf ~= nil
         and self.armsIdxCount > 0 and (self.flashRaise > 0.01 or self.itemRaise > 0.01
@@ -3566,7 +3581,9 @@ local function drawScene(self: any, renderer: Renderer)
         end
         self.armsUbo:write(self.armsUboStag, 0, 0, WRAITH_UBO_SIZE)
     end
-    addViewModel(self, eye, fwd, right, up, yaw)
+    if not self.freecamActive then
+        addViewModel(self, eye, fwd, right, up, yaw)
+    end
     local drawRemotes: { any } = COOP.prepareRemoteMeshes(self, Anim, emitGripTransformed, WRAITH_UBO_SIZE, eye, fwd)
     CoopMod.populatePreviewAndTags(self, Anim, drawRemotes, WRAITH_UBO_SIZE, FOGD, eye, fwd, right, up, focal, w, h)
     local useWraithMesh = self.pipeM ~= nil and self.wraithVBuf ~= nil and self.wraithIBuf ~= nil and self.wraithIdxCount > 0
@@ -4280,7 +4297,9 @@ local function newGame(): Game
         context = nil, font = nil,
         size = Vector.xy(1280, 720), scale = 1, time = 0,
         phase = PHASE.menu, deadT = 0, scareDist = 1.64, wonT = 0, winTime = 0, pauseT = 0,
-        pos = v3(4.5, 0, 13.5), yaw = 0, pitch = 0, vel = v3(0, 0, 0),
+        pos = v3(4.5, 0, 13.5), yaw = 0, pitch = 0,
+        freecamActive = false, freecamPos = v3(4.5, 1.6, 13.5), freecamYaw = 0, freecamPitch = 0, freecamBright = false,
+        vel = v3(0, 0, 0),
         stamina = 100, sprinting = false, flashOn = false, hidden = false, hiddenSlot = -1, seenEntering = false,
         noiseLevel = 0, lightExposure = 0, lightPos = v3(4.5, 0, 13.5),
         walkBobPhase = 0, walkBobAmp = 0,
@@ -5158,6 +5177,14 @@ local function updatePlayer(self: any, dt: number)
     end
     if (self.reviveGraceT or 0) > 0 then
         self.reviveGraceT = math.max(0, self.reviveGraceT - dt)
+    end
+    if self.freecamActive then
+        self.vel.x, self.vel.z = 0, 0
+        self.sprinting = false
+        self.slowWalking = false
+        self.walkBobAmp = 0
+        updateVoice(self.sprint, 0, dt)
+        return
     end
     if self.downed then
         self.downT = (self.downT or 0) + dt
@@ -6739,6 +6766,7 @@ L3.drawMenu = UiMod.drawMenu
 L3.drawDead = UiMod.drawDead
 L3.drawWon = UiMod.drawWon
 L3.drawPaused = UiMod.drawPaused
+local freecamIndicatorPaint = Paint.with({ color = Color.rgba(0, 0, 0, 180), style = 'fill' })
 
 
 
@@ -6868,6 +6896,55 @@ function L3.applyLookDelta(self: Game, dx: number, dy: number, maxDelta: number)
     clampHiddenLook(self)
 end
 
+function L3.applyFreecamLookDelta(self: Game, dx: number, dy: number, maxDelta: number)
+    local sens = L3.LOOK_SENS * self.sensMult
+    local inv = if self.invertY then -1 else 1
+    self.freecamYaw += clampN(dx, -maxDelta, maxDelta) * sens
+    self.freecamPitch = clampN(self.freecamPitch - clampN(dy, -maxDelta, maxDelta) * sens * inv, -1.55, 1.55)
+end
+
+function L3.toggleFreecam(self: any)
+    if self.freecamActive then
+        self.freecamActive = false
+        self.freecamBright = false
+    elseif self.phase == PHASE.play and not self.downed then
+        self.freecamActive = true
+        self.freecamPos = v3(self.pos.x, self.pos.y + 1.6, self.pos.z)
+        self.freecamYaw = self.yaw
+        self.freecamPitch = self.pitch
+        self.freecamBright = false
+    else
+        return
+    end
+    self.keys = {}
+    self.vel.x, self.vel.z = 0, 0
+    self.sprinting = false
+    self.slowWalking = false
+    self.lastPointerX, self.lastPointerY = nil, nil
+    local dx, dy = self.vmLookDX, self.vmLookDY
+    if dx ~= nil then dx.value = 0 end
+    if dy ~= nil then dy.value = 0 end
+end
+
+local function stepFreecam(self: Game, dt: number)
+    local forward, right = camBasis(self.freecamYaw, self.freecamPitch)
+    local mx, my, mz = 0, 0, 0
+    if self.keys[KEY.w] then mx += forward.x; my += forward.y; mz += forward.z end
+    if self.keys[KEY.s] then mx -= forward.x; my -= forward.y; mz -= forward.z end
+    if self.keys[KEY.d] then mx += right.x; mz += right.z end
+    if self.keys[KEY.a] then mx -= right.x; mz -= right.z end
+    if self.keys[KEY.space] then my += 1 end
+    if self.keys[KEY.ctrlL] or self.keys[KEY.ctrlR] then my -= 1 end
+    local magnitude = math.sqrt(mx * mx + my * my + mz * mz)
+    if magnitude <= 0 then
+        return
+    end
+    local speed = 8.0 * (if self.keys[KEY.shiftL] or self.keys[KEY.shiftR] then 3.0 else 1.0)
+    self.freecamPos.x += mx / magnitude * speed * dt
+    self.freecamPos.y += my / magnitude * speed * dt
+    self.freecamPos.z += mz / magnitude * speed * dt
+end
+
 function L3.applyPointerLockLook(self: Game)
     local ldx, ldy = self.vmLookDX, self.vmLookDY
     if ldx ~= nil and ldy ~= nil then
@@ -6875,7 +6952,9 @@ function L3.applyPointerLockLook(self: Game)
         if dx ~= 0 or dy ~= 0 then
             ldx.value = 0
             ldy.value = 0
-            if self.phase == PHASE.play or COOP.inLobby(self) then
+            if self.freecamActive then
+                L3.applyFreecamLookDelta(self, dx, dy, 240)
+            elseif self.phase == PHASE.play or COOP.inLobby(self) then
                 L3.applyLookDelta(self, dx, dy, 240)
             end
         end
@@ -6957,6 +7036,9 @@ function L3.advance(self: any, seconds: number): boolean
     self.time += seconds
     L3.masterVol = self.masterVol
     COOP.tickNet(self, dt)
+    if self.freecamActive and self.phase ~= PHASE.play then
+        L3.toggleFreecam(self)
+    end
     COOP.stepVoice(self, dt)
     if self.phase == PHASE.paused then
         self.pauseT += dt
@@ -6973,11 +7055,16 @@ function L3.advance(self: any, seconds: number): boolean
             if L3.suppressT == 0 then self.suppressLeftClick = false end
         end
         local rc = self.vmRightClick
-        if rc ~= nil and rc.value ~= self.lastRightClick then
+        if self.freecamActive then
+            if rc ~= nil then self.lastRightClick = rc.value end
+        elseif rc ~= nil and rc.value ~= self.lastRightClick then
             self.lastRightClick = rc.value
             self.suppressLeftClick = true
             L3.suppressT = 0.12
             COOP.pickupOrPrompt(self, true)
+        end
+        if self.freecamActive then
+            stepFreecam(self, dt)
         end
         updatePlayer(self, dt)
         if self.netRole ~= "guest" then
@@ -7097,6 +7184,11 @@ end
 function L3.draw(self: Game, renderer: Renderer)
     if self.phase == PHASE.play then
         L3.drawPlay(self, renderer)
+        if self.freecamActive then
+            rect(self.rect, 16, 16, 164, 30)
+            renderer:drawPath(self.rect, freecamIndicatorPaint)
+            drawTextLeft(makeText(self, "Freecam Enabled", 18, Color.rgb(135, 235, 155)), renderer, 24, 21)
+        end
     elseif self.phase == PHASE.paused then
         L3.drawPaused(self, renderer)
     elseif self.phase == PHASE.menu then
@@ -7116,6 +7208,16 @@ function L3.keyboardEvent(self: any, event: KeyboardEvent): boolean
         self.keys[key] = false
     end
     if event.phase ~= "down" then
+        return true
+    end
+    if key == KEY.f4 then
+        L3.toggleFreecam(self)
+        return true
+    end
+    if self.freecamActive then
+        if key == KEY.l then
+            self.freecamBright = not self.freecamBright
+        end
         return true
     end
     if self.phase == PHASE.paused then
@@ -7198,6 +7300,19 @@ end
 
 
 function L3.pointerMove(self: any, event: PointerEvent)
+    if self.freecamActive then
+        if self.vmPtrLock ~= nil and self.vmPtrLock.value == true then
+            self.lastPointerX, self.lastPointerY = nil, nil
+            return
+        end
+        local lx, ly = self.lastPointerX, self.lastPointerY
+        local px, py = event.position.x, event.position.y
+        self.lastPointerX, self.lastPointerY = px, py
+        if lx ~= nil and ly ~= nil then
+            L3.applyFreecamLookDelta(self, px - lx, py - ly, 120)
+        end
+        return
+    end
     if (self.phase == PHASE.menu or self.phase == PHASE.paused) and not COOP.inLobby(self) then
         local x, y = event.position.x, event.position.y
         self.hoverX, self.hoverY = x, y
@@ -7272,6 +7387,10 @@ function L3.pointerUp(self: Game, event: PointerEvent)
 end
 
 function L3.pointerDown(self: any, event: PointerEvent)
+    if self.freecamActive then
+        event:hit()
+        return
+    end
     if COOP.inLobby(self) then
         event:hit()
         local x, y = event.position.x, event.position.y
